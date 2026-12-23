@@ -66,6 +66,7 @@ import {
   setAgentNotificationsMutedRequested,
   setAgentPinnedRequested,
   setAgentPermissionPolicyRequested,
+  setAgentAutoApproveProposedWorkspacesRequested,
   setAgentBackgroundRequested,
   hydrateAgentsRequested,
   addAgent,
@@ -810,6 +811,49 @@ function* setPermissionPolicy(
   }
 }
 
+function* setAutoApproveProposedWorkspaces(
+  action: ReturnType<typeof setAgentAutoApproveProposedWorkspacesRequested>,
+): SagaGenerator<void> {
+  const [wsId, agentId, autoApproveProposedWorkspaces] = action.payload;
+  const previous = yield* selectAgentSession.effect(agentId);
+  if (previous !== undefined) {
+    yield* put(updateSession(agentId, { autoApproveProposedWorkspaces }));
+  }
+  let settled = false;
+  try {
+    const result = yield* call(
+      [appClient.agents, appClient.agents.setAutoApproveProposedWorkspaces],
+      {
+        agentId,
+        workspaceId: wsId,
+        autoApproveProposedWorkspaces,
+      },
+    );
+    if (!result.success) {
+      throw new Error(
+        result.error || m.agent_mutation_setAutoApproveProposedWorkspacesFailed_error(),
+      );
+    }
+    yield* put(action.success(undefined as never));
+    settled = true;
+  } catch (error) {
+    const failure = mutationError(
+      error,
+      m.agent_mutation_setAutoApproveProposedWorkspacesFailed_error(),
+    );
+    if (previous !== undefined) yield* spawn(refreshAgentSessionAfterEvent, agentId, wsId);
+    yield* call(showError, failure.message);
+    yield* put(action.failure(failure));
+    settled = true;
+  } finally {
+    if (!settled && (yield* cancelled())) {
+      yield* put(
+        action.failure(new Error(m.agent_mutation_setAutoApproveProposedWorkspacesFailed_error())),
+      );
+    }
+  }
+}
+
 function* dismissQuestions(
   action: ReturnType<typeof agentSessionDismissQuestionsRequested>,
 ): SagaGenerator<void> {
@@ -1258,6 +1302,7 @@ export function* agentMutationSaga(): SagaGenerator<void> {
     takeEvery(setAgentNotificationsMutedRequested, setNotificationsMuted),
     takeEvery(setAgentPinnedRequested, setPinned),
     takeEvery(setAgentPermissionPolicyRequested, setPermissionPolicy),
+    takeEvery(setAgentAutoApproveProposedWorkspacesRequested, setAutoApproveProposedWorkspaces),
     takeEvery(setAgentBackgroundRequested, setBackground),
     takeEvery(agentSessionDismissQuestionsRequested, dismissQuestions),
     takeEvery(agentProposalResolveRequested, resolveProposal),

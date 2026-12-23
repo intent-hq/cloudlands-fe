@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   setNotificationsMuted: vi.fn(),
   setPinned: vi.fn(),
   setPermissionPolicy: vi.fn(),
+  setAutoApproveProposedWorkspaces: vi.fn(),
   setBackground: vi.fn(),
   stop: vi.fn(),
   cancelSubscriptions: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock('$lib/client', () => ({
       setNotificationsMuted: mocks.setNotificationsMuted,
       setPinned: mocks.setPinned,
       setPermissionPolicy: mocks.setPermissionPolicy,
+      setAutoApproveProposedWorkspaces: mocks.setAutoApproveProposedWorkspaces,
       setBackground: mocks.setBackground,
       stop: mocks.stop,
       cancelSubscriptions: mocks.cancelSubscriptions,
@@ -104,6 +106,7 @@ import {
   setAgentNotificationsMutedRequested,
   setAgentPinnedRequested,
   setAgentPermissionPolicyRequested,
+  setAgentAutoApproveProposedWorkspacesRequested,
   setAgentBackgroundRequested,
   undoAgentDeletionRequested,
   undoAgentDeletionsRequested,
@@ -1306,6 +1309,42 @@ describe('agentMutationSaga', () => {
       updateSession(A1, { permissionPolicy: 'allow', effectivePermissionPolicy: 'allow' }),
     ]);
     expect(mocks.error).toHaveBeenCalledWith('policy rejected');
+    await stop(task);
+  });
+
+  it('applies autoApproveProposedWorkspaces optimistically and forwards agent.update params', async () => {
+    mocks.setAutoApproveProposedWorkspaces.mockResolvedValue({ success: true });
+    const { channel, dispatched, task } = start({
+      [A1]: session(A1, { autoApproveProposedWorkspaces: false }),
+    });
+    const action = setAgentAutoApproveProposedWorkspacesRequested(WS, A1, true);
+    channel.put(action);
+
+    await expect(action.promise).resolves.toBeUndefined();
+    expect(mocks.setAutoApproveProposedWorkspaces).toHaveBeenCalledWith({
+      agentId: A1,
+      workspaceId: WS,
+      autoApproveProposedWorkspaces: true,
+    });
+    expect(dispatched).toContainEqual(updateSession(A1, { autoApproveProposedWorkspaces: true }));
+    await stop(task);
+  });
+
+  it('reconciles a failed autoApproveProposedWorkspaces write and surfaces the error', async () => {
+    mocks.setAutoApproveProposedWorkspaces.mockResolvedValue({
+      success: false,
+      error: 'auto-approve rejected',
+    });
+    mocks.get.mockResolvedValueOnce(null);
+    const { channel, task } = start(
+      { [A1]: session(A1, { autoApproveProposedWorkspaces: false }) },
+      { live: true },
+    );
+    const action = setAgentAutoApproveProposedWorkspacesRequested(WS, A1, true);
+    channel.put(action);
+
+    await expect(action.promise).rejects.toThrow('auto-approve rejected');
+    expect(mocks.error).toHaveBeenCalledWith('auto-approve rejected');
     await stop(task);
   });
 

@@ -1207,6 +1207,7 @@ type SessionComparisonSnapshot = Pick<
   | 'sessionCorrupted'
   | 'permissionPolicy'
   | 'effectivePermissionPolicy'
+  | 'autoApproveProposedWorkspaces'
   | 'goal'
   | 'steerable'
   | 'compactable'
@@ -1282,6 +1283,8 @@ function toSessionComparisonSnapshot(session: StoredAgentSession): SessionCompar
     // re-reads the agent without bumping `updatedAt`; the read must still land.
     permissionPolicy: session.permissionPolicy,
     effectivePermissionPolicy: session.effectivePermissionPolicy,
+    // A preference toggle never advances `updatedAt`; a read carrying it must land.
+    autoApproveProposedWorkspaces: session.autoApproveProposedWorkspaces,
     // A goal write never advances `updatedAt`; a read carrying it must land.
     goal: session.goal,
     // A handshake flips `steerable` without advancing `updatedAt`.

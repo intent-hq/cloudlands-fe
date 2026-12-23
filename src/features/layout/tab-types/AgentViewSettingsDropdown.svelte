@@ -4,18 +4,27 @@
   import { toStore } from 'svelte/store';
   import { faSliders } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
-  import { faShield } from '$lib/icons/phosphor-icons';
+  import { faFolderPlus, faShield } from '$lib/icons/phosphor-icons';
   import * as Menu from '$lib/components/ui/menu';
   import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
-  import { setAgentPermissionPolicyRequested } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
+  import {
+    setAgentAutoApproveProposedWorkspacesRequested,
+    setAgentPermissionPolicyRequested,
+  } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
   import { store as appStore } from '$store/renderer/store';
   import { m } from '$shared/paraglide/messages.js';
 
   let {
     embedded = false,
+    hideWhenEmpty = false,
     workspaceId,
     agentId,
-  }: { embedded?: boolean; workspaceId?: string; agentId?: string } = $props();
+  }: {
+    embedded?: boolean;
+    hideWhenEmpty?: boolean;
+    workspaceId?: string;
+    agentId?: string;
+  } = $props();
   const agentSession = selectAgentSession(toStore(() => agentId));
   // Hidden on daemons without the per-chat override (`permissionPolicy`
   // absent) and for remote agents (`effectivePermissionPolicy` omitted).
@@ -25,6 +34,25 @@
     const effective = session.effectivePermissionPolicy;
     return typeof effective === 'string' ? effective === 'interactive' : undefined;
   });
+  // Shown only for foreground top-level agents (workspace coordinators &
+  // Assistant threads) on daemons that expose `autoApproveProposedWorkspaces`.
+  const autoApproveWorkspaces = $derived.by(() => {
+    const session = $agentSession;
+    if (!workspaceId || !session || typeof session.autoApproveProposedWorkspaces !== 'boolean') {
+      return undefined;
+    }
+    const isSubAgent =
+      Boolean(session.parentAgentId) ||
+      Boolean(session.metadata?.createdByAgentId) ||
+      (typeof session.metadata?.delegationDepth === 'number' &&
+        session.metadata.delegationDepth > 0);
+    const isBackground = session.isBackground === true || session.metadata?.isBackground === true;
+    if (isSubAgent || isBackground) return undefined;
+    return session.autoApproveProposedWorkspaces;
+  });
+  const hasVisibleSettings = $derived(
+    askBeforeTools !== undefined || autoApproveWorkspaces !== undefined,
+  );
   let open = $state(false);
 </script>
 
@@ -49,6 +77,23 @@
   {/if}
 {/snippet}
 
+{#snippet autoApproveWorkspacesItem()}
+  {#if autoApproveWorkspaces !== undefined && workspaceId && agentId}
+    <Menu.CheckboxItem
+      indicator="switch"
+      icon={faFolderPlus}
+      checked={autoApproveWorkspaces}
+      closeOnSelect={false}
+      onCheckedChange={(enabled) =>
+        appStore.dispatch(
+          setAgentAutoApproveProposedWorkspacesRequested(workspaceId, agentId, enabled),
+        )}
+    >
+      {m.ui_viewSettings_autoApproveProposedWorkspaces_label()}
+    </Menu.CheckboxItem>
+  {/if}
+{/snippet}
+
 {#snippet desktopPermission()}
   {#if workspaceId && agentId}
     {#key `${workspaceId}:${agentId}`}
@@ -59,8 +104,9 @@
 
 {#if embedded}
   {@render permissionPolicyItem()}
+  {@render autoApproveWorkspacesItem()}
   {@render desktopPermission()}
-{:else}
+{:else if !hideWhenEmpty || hasVisibleSettings}
   <Menu.Root bind:open>
     <Menu.Trigger>
       {#snippet child({ props })}
@@ -80,6 +126,7 @@
     </Menu.Trigger>
     <Menu.Content align="end" class="w-56" aria-label={m.ui_viewSettings_trigger_tooltip()}>
       {@render permissionPolicyItem()}
+      {@render autoApproveWorkspacesItem()}
       {@render desktopPermission()}
     </Menu.Content>
   </Menu.Root>

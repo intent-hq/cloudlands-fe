@@ -1651,6 +1651,33 @@ describe('LiveAgentsClient mutations (fake transport)', () => {
     expect(result.error).toContain('permissionPolicy not supported');
   });
 
+  it('setAutoApproveProposedWorkspaces forwards agent.update with the boolean (§5.5)', async () => {
+    backend.onRequest('agent.update', () => ({ success: true }));
+    const client = new LiveAgentsClient();
+
+    for (const autoApproveProposedWorkspaces of [true, false]) {
+      expect(
+        await client.setAutoApproveProposedWorkspaces({
+          agentId: 'agent-1',
+          workspaceId: 'ws-1',
+          autoApproveProposedWorkspaces,
+        }),
+      ).toEqual({ success: true });
+    }
+    expect(backend.requests.map((request) => request.params)).toEqual([
+      {
+        agentId: 'agent-1',
+        workspaceId: 'ws-1',
+        changes: { autoApproveProposedWorkspaces: true },
+      },
+      {
+        agentId: 'agent-1',
+        workspaceId: 'ws-1',
+        changes: { autoApproveProposedWorkspaces: false },
+      },
+    ]);
+  });
+
   it('setPinned folds a daemon rejection (older daemon, -32602) into {success:false,error}', async () => {
     backend.onRequest('agent.update', () => {
       throw new BackendError(
@@ -2091,6 +2118,43 @@ describe('LiveAgentsClient reads thread daemon activity flags (PROTOCOL §5.5)',
       [null, undefined],
       [undefined, undefined],
       [undefined, undefined],
+    ]);
+  });
+
+  it('list reads autoApproveProposedWorkspaces and drops non-boolean shapes', async () => {
+    backend.onRequest('agent.list', () => ({
+      agents: [
+        {
+          id: 'on',
+          workspaceId: 'ws-1',
+          name: 'A',
+          status: 'active',
+          autoApproveProposedWorkspaces: true,
+        },
+        {
+          id: 'off',
+          workspaceId: 'ws-1',
+          name: 'B',
+          status: 'active',
+          autoApproveProposedWorkspaces: false,
+        },
+        { id: 'older', workspaceId: 'ws-1', name: 'C', status: 'active' },
+        {
+          id: 'bad',
+          workspaceId: 'ws-1',
+          name: 'D',
+          status: 'active',
+          autoApproveProposedWorkspaces: 'yes',
+        },
+      ],
+    }));
+    const client = new LiveAgentsClient();
+    const agents = await client.list('ws-1');
+    expect(agents.map((agent) => agent.autoApproveProposedWorkspaces)).toEqual([
+      true,
+      false,
+      undefined,
+      undefined,
     ]);
   });
 

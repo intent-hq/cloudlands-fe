@@ -23,7 +23,10 @@ vi.mock('$store/renderer/store', async () => {
 
 import AgentViewSettingsDropdown from '../AgentViewSettingsDropdown.svelte';
 import { desktopPermissionRequested } from '$store/renderer/slices/desktop-control/desktop-control-slice';
-import { setAgentPermissionPolicyRequested } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
+import {
+  setAgentAutoApproveProposedWorkspacesRequested,
+  setAgentPermissionPolicyRequested,
+} from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
 
 describe('AgentViewSettingsDropdown', () => {
   beforeEach(() => {
@@ -135,5 +138,67 @@ describe('ask before using tools in the agent menu', () => {
     render(AgentViewSettingsDropdown);
     await fireEvent.click(screen.getByRole('button', { name: 'View settings' }));
     expect(screen.queryByRole('menuitemcheckbox', { name: ASK })).toBeNull();
+  });
+});
+
+describe('auto-approve workspaces in the agent menu', () => {
+  const AUTO_APPROVE = 'Auto-approve workspaces';
+  function agentSession(fields: Record<string, unknown>) {
+    return { id: 'agent', workspaceId: 'workspace', name: 'Agent', messages: [], ...fields };
+  }
+  beforeEach(() => {
+    mockState.dispatch.mockClear();
+    mockState.desktop = undefined;
+    mockState.session = undefined;
+  });
+  afterEach(cleanup);
+
+  it.each([false, true])(
+    'shows auto-approve switch (%s) for foreground top-level agents and toggles it',
+    async (enabled) => {
+      mockState.session = agentSession({ autoApproveProposedWorkspaces: enabled });
+      render(AgentViewSettingsDropdown, { workspaceId: 'workspace', agentId: 'agent' });
+      await fireEvent.click(screen.getByRole('button', { name: 'View settings' }));
+      const toggle = screen.getByRole('menuitemcheckbox', { name: AUTO_APPROVE });
+      expect(toggle.getAttribute('aria-checked')).toBe(String(enabled));
+      await fireEvent.click(toggle);
+      expect(mockState.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: setAgentAutoApproveProposedWorkspacesRequested.type,
+          payload: ['workspace', 'agent', !enabled],
+        }),
+      );
+    },
+  );
+
+  it.each([
+    ['an older daemon omits autoApproveProposedWorkspaces', {}],
+    [
+      'a delegated sub-agent has parentAgentId',
+      { autoApproveProposedWorkspaces: false, parentAgentId: 'parent-1' },
+    ],
+    [
+      'a delegated sub-agent has createdByAgentId',
+      { autoApproveProposedWorkspaces: false, metadata: { createdByAgentId: 'parent-1' } },
+    ],
+    [
+      'a background agent has isBackground',
+      { autoApproveProposedWorkspaces: false, isBackground: true },
+    ],
+  ])('hides the switch when %s', async (_label, fields) => {
+    mockState.session = agentSession(fields);
+    render(AgentViewSettingsDropdown, { workspaceId: 'workspace', agentId: 'agent' });
+    await fireEvent.click(screen.getByRole('button', { name: 'View settings' }));
+    expect(screen.queryByRole('menuitemcheckbox', { name: AUTO_APPROVE })).toBeNull();
+  });
+
+  it('hides the trigger when hideWhenEmpty is set and no settings are visible', () => {
+    mockState.session = agentSession({});
+    render(AgentViewSettingsDropdown, {
+      workspaceId: 'workspace',
+      agentId: 'agent',
+      hideWhenEmpty: true,
+    });
+    expect(screen.queryByTestId('agent-view-settings-trigger')).toBeNull();
   });
 });
