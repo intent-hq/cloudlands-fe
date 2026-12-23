@@ -24,6 +24,7 @@
   "bench_inbox_failed": "Error",
   "bench_inbox_open": "Abrir conversación",
   "bench_voice_retry": "Volver a grabar",
+  "bench_voice_sendHint": "Di «{command}» para terminar.",
   "bench_voice_recording_error": "Error de grabación. Comprueba el micrófono y los ajustes de voz e inténtalo de nuevo.",
   "bench_section_changed": "Secciones actualizadas",
   "bench_section_undo": "Deshacer",

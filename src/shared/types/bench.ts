@@ -173,6 +173,14 @@ export type BenchFrameCommand =
       action: string;
     };
 
+/** Main → the local machine's view: send `text` to its Assistant. */
+export interface LocalAssistantMessage {
+  requestId: string;
+  text: string;
+  /** Epoch ms after which the view must not send. */
+  deadline: number;
+}
+
 export function benchRepository(workspace: {
   repositoryOwner?: string | null;
   repositoryName?: string | null;

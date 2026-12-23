@@ -24,6 +24,7 @@
   "bench_inbox_failed": "Échec",
   "bench_inbox_open": "Ouvrir la conversation",
   "bench_voice_retry": "Réenregistrer",
+  "bench_voice_sendHint": "Dites « {command} » pour terminer.",
   "bench_voice_recording_error": "Échec de l’enregistrement. Vérifiez le micro et les réglages vocaux, puis réessayez.",
   "bench_section_changed": "Sections mises à jour",
   "bench_section_undo": "Annuler",

@@ -24,6 +24,7 @@
   "bench_inbox_failed": "失敗",
   "bench_inbox_open": "会話を開く",
   "bench_voice_retry": "再録音",
+  "bench_voice_sendHint": "「{command}」と言うと送信します。",
   "bench_voice_recording_error": "録音できませんでした。マイクと音声設定を確認してから再試行してください。",
   "bench_section_changed": "セクションを更新しました",
   "bench_section_undo": "取り消す",

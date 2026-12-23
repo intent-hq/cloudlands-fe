@@ -24,6 +24,7 @@
   "bench_inbox_failed": "실패",
   "bench_inbox_open": "대화 열기",
   "bench_voice_retry": "다시 녹음",
+  "bench_voice_sendHint": "“{command}”라고 말하면 전송됩니다.",
   "bench_voice_recording_error": "녹음하지 못했습니다. 마이크와 음성 설정을 확인한 후 다시 시도하세요.",
   "bench_section_changed": "섹션 업데이트됨",
   "bench_section_undo": "실행 취소",

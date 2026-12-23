@@ -163,11 +163,11 @@ import {
   type KeychainSyncLifecycle,
 } from './keychain-sync-lifecycle';
 import { setLocalPref } from '../../../main/local-prefs';
+import { normalizeFingerprint } from '$shared/backend-identity';
 import {
   extractSelfPairingInfo,
   getStoredSelfFingerprint,
   isAutoPublishSuppressed,
-  normalizeFingerprint,
   setAutoPublishSuppressed,
   setStoredSelfFingerprint,
   type SelfPairingInfo,

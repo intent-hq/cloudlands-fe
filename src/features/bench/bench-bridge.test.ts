@@ -26,3 +26,19 @@ it('delivers only the latest destination after leaving Settings', async () => {
     unsubscribe();
   }
 });
+
+it('returns to Bench from Settings before it starts voice', async () => {
+  const handler = vi.fn();
+  vi.mocked(navigateToAppRoute).mockClear();
+  const delivered = deliverBenchCommand({ type: 'toggleVoice' });
+  // The shell can mount a little after the route settles.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const unsubscribe = listenForBenchCommands(handler);
+  try {
+    expect(await delivered).toBe(true);
+    expect(navigateToAppRoute).toHaveBeenCalledWith('/?bench=1');
+    expect(handler).toHaveBeenCalledExactlyOnceWith({ type: 'toggleVoice' });
+  } finally {
+    unsubscribe();
+  }
+});

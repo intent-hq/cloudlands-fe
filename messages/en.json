@@ -24,6 +24,7 @@
   "bench_inbox_failed": "Failed",
   "bench_inbox_open": "Open conversation",
   "bench_voice_retry": "Record again",
+  "bench_voice_sendHint": "Say “{command}” to finish.",
   "bench_voice_recording_error": "Recording failed. Check your microphone and voice settings, then try again.",
   "bench_section_changed": "Sections updated",
   "bench_section_undo": "Undo",

@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ConnectionRecord } from '$shared/types/connections';
 import {
-  backendIdentity,
   buildBackendsReport,
   connectionForBackend,
   handleRelayCall,
   type RelayDeps,
 } from './assistant-backend-relay';
+import { assistantBackendId, backendIdentity } from '$shared/backend-identity';
 import { JsonRpcError } from './json-rpc-errors';
 import type { JsonRpcClient } from './json-rpc-client';
 
@@ -40,6 +40,22 @@ describe('assistant backend relay', () => {
     expect(backendIdentity({ host: 'h', port: 1, fingerprint: 'aabb' })).toBe('fp:AA:BB');
     expect(backendIdentity({ host: ' Home.Example ', port: 8843 })).toBe('addr:home.example:8843');
     expect(backendIdentity({ host: '', port: 0, tcAddress: 'route-1' })).toBe('tc:route-1');
+  });
+
+  it.each([
+    record({}),
+    record({ fingerprint: null, host: ' Home.Example ' }),
+    record({ fingerprint: null, host: null, port: null, tcAddress: 'route-1' }),
+  ])('gives views the id that a relayed call resolves', async (saved) => {
+    const id = assistantBackendId(saved);
+    expect(id).not.toBeNull();
+    expect(await connectionForBackend(id!, deps({}, [saved]))).toBe(saved.id);
+  });
+
+  it('gives no id for a machine the Assistant cannot call through the app', () => {
+    expect(assistantBackendId(record({ id: 'local' }))).toBeNull();
+    expect(assistantBackendId(record({ displayOnly: true }))).toBeNull();
+    expect(assistantBackendId(record({ host: null, fingerprint: null }))).toBeNull();
   });
 
   it('reports saved remotes and the local daemon without any token', () => {

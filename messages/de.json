@@ -24,6 +24,7 @@
   "bench_inbox_failed": "Fehlgeschlagen",
   "bench_inbox_open": "Unterhaltung öffnen",
   "bench_voice_retry": "Erneut aufnehmen",
+  "bench_voice_sendHint": "Sage „{command}“, um abzuschließen.",
   "bench_voice_recording_error": "Aufnahme fehlgeschlagen. Prüfe Mikrofon und Spracheinstellungen und versuche es erneut.",
   "bench_section_changed": "Abschnitte aktualisiert",
   "bench_section_undo": "Rückgängig",

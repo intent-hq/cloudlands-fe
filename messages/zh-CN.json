@@ -24,6 +24,7 @@
   "bench_inbox_failed": "失败",
   "bench_inbox_open": "打开对话",
   "bench_voice_retry": "重新录音",
+  "bench_voice_sendHint": "说“{command}”即可发送。",
   "bench_voice_recording_error": "录音失败。请检查麦克风和语音设置后重试。",
   "bench_section_changed": "分组已更新",
   "bench_section_undo": "撤销",

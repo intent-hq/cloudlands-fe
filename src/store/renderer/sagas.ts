@@ -108,7 +108,10 @@ import { panelLayoutSaga } from './slices/panel-layout/sagas/panel-layout-saga';
 import { permissionResponseSaga } from './slices/permission/sagas/permission-response-saga';
 import { powerSaga } from './slices/power/sagas/power-saga';
 import { devicePasskeysSaga } from './slices/device-passkeys/sagas/device-passkeys-saga';
-import { machineRailSaga } from './slices/machine-rail/sagas/machine-rail-saga';
+import {
+  localAssistantRequestSaga,
+  machineRailSaga,
+} from './slices/machine-rail/sagas/machine-rail-saga';
 import { browserViewsLabSaga } from './slices/browser-views-lab/sagas/browser-views-lab-saga';
 import { tabWindowSaga } from './slices/tab-window/sagas/tab-window-saga';
 import { recentAgentsSaga } from './slices/recent-agents/sagas/recent-agents-saga';
@@ -266,6 +269,7 @@ export const sagas = [
   powerSaga,
   devicePasskeysSaga,
   machineRailSaga,
+  localAssistantRequestSaga,
   browserViewsLabSaga,
   tabWindowSaga,
   recentAgentsSaga,
