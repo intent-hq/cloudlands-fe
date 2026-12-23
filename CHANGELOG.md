@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.498.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.3...v2.498.4) (2026-12-23)
+
+
+### 🐛 Bug Fixes
+
+* **settings:** reorganise tabs and make dropdowns and buttons consistent ([#6169](https://github.com/intent-hq/cloudlands-fe/issues/6169)) ([00c8e28](https://github.com/intent-hq/cloudlands-fe/commit/00c8e288a56da61eb33be542d477903061824d31))
+
 ## [2.498.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.2...v2.498.3) (2026-12-23)
 
 
