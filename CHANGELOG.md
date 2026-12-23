@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.498.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.497.6...v2.498.0) (2026-12-23)
+
+
+### 🚀 Features
+
+* **agents:** add per-agent auto-approve proposed workspaces switch ([#6185](https://github.com/intent-hq/cloudlands-fe/issues/6185)) ([e18d52e](https://github.com/intent-hq/cloudlands-fe/commit/e18d52ec5ba4c08e6280dcfb75902334883c93b7))
+* **terminal:** add Close terminal to the terminal tab context menu ([#6186](https://github.com/intent-hq/cloudlands-fe/issues/6186)) ([5069cd2](https://github.com/intent-hq/cloudlands-fe/commit/5069cd2c30735f41926188126d40487ab0187a97))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.544 ([#6190](https://github.com/intent-hq/cloudlands-fe/issues/6190)) ([cfb0465](https://github.com/intent-hq/cloudlands-fe/commit/cfb046573b89dd94926a11ed78aa77dc7e881164))
+
 ## [2.497.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.497.5...v2.497.6) (2026-12-23)
 
 
