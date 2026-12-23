@@ -64,6 +64,7 @@
     toggleExpandPanel,
   } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   import { openTabInOwnWindowRequested } from '$store/renderer/slices/tab-window/tab-window-slice';
+  import { closeTerminalRequested } from '$store/renderer/slices/terminals/terminals-slice';
   import { pageFullScreenFor } from '$lib/components/browser/page-full-screen';
   import { tabWindowsAvailable } from '$lib/tab-window/tab-window-availability';
   import { isIntentOsRenderer } from '$lib/utils/intent-os-renderer';
@@ -91,6 +92,7 @@
   import {
     selectIsWorkspaceHostLocal,
     selectHidesAgentLifecycleActions,
+    selectWorkspaceActionContext,
     selectWorkspaceById,
   } from '$store/renderer/slices/workspace/workspace-selectors';
   import {
@@ -290,6 +292,7 @@
   // machine (PROTOCOL §5.14 locality) AND the workspace checkout lives on the
   // daemon host, i.e. not a remote (SSH) workspace (monorepo#2171).
   const isWorkspaceHostLocal$ = selectIsWorkspaceHostLocal(workspaceIdStore);
+  const workspaceActionContext$ = selectWorkspaceActionContext(workspaceIdStore);
 
   // Reactive list of agent sessions for this workspace. Tab titles, avatar
   // state, specialist, and delegation info all derive from this store so the
@@ -648,6 +651,20 @@
         icon: faCopy,
         onClick: () => void copyTabTitle(tab),
       });
+      const terminalId = tab.terminalId;
+      const terminalWorkspaceId = tab.workspaceId ?? workspaceId;
+      const canCloseTerminal =
+        terminalWorkspaceId === workspaceId
+          ? $workspaceActionContext$
+          : selectWorkspaceActionContext.select(appStore.state, terminalWorkspaceId);
+      if (terminalId && !tab.scriptId && canCloseTerminal) {
+        items.push({
+          id: 'close-terminal',
+          label: m.terminal_sidebar_closeTerminal_label(),
+          icon: faXmark,
+          onClick: () => appStore.dispatch(closeTerminalRequested(terminalWorkspaceId, terminalId)),
+        });
+      }
     }
     if (
       benchTabs &&
