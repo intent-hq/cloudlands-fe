@@ -652,13 +652,17 @@
         onClick: () => void copyTabTitle(tab),
       });
       const terminalId = tab.terminalId;
-      if (terminalId && !tab.scriptId && $workspaceActionContext$) {
+      const terminalWorkspaceId = tab.workspaceId ?? workspaceId;
+      const canCloseTerminal =
+        terminalWorkspaceId === workspaceId
+          ? $workspaceActionContext$
+          : selectWorkspaceActionContext.select(appStore.state, terminalWorkspaceId);
+      if (terminalId && !tab.scriptId && canCloseTerminal) {
         items.push({
           id: 'close-terminal',
           label: m.terminal_sidebar_closeTerminal_label(),
           icon: faXmark,
-          onClick: () =>
-            appStore.dispatch(closeTerminalRequested(tab.workspaceId ?? workspaceId, terminalId)),
+          onClick: () => appStore.dispatch(closeTerminalRequested(terminalWorkspaceId, terminalId)),
         });
       }
     }

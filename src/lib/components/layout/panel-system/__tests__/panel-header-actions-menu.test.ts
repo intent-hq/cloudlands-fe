@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
     dispatch: vi.fn(),
     workspaceHostLocal: true,
     actionContext: 'owner' as string | null,
+    otherActionContext: 'owner' as string | null,
     panelColumnCount: {
       subscribe(run: (value: number) => void) {
         subscribers.add(run);
@@ -122,7 +123,9 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   selectIsWorkspaceHostLocal: () => readable(mocks.workspaceHostLocal),
   selectWorkspaceActionContext: (
     await import('$store/renderer/utils/test-helpers/selector-runtime')
-  ).createMockSelector(() => mocks.actionContext),
+  ).createMockSelector((wsId: unknown) =>
+    wsId === 'workspace-2' ? mocks.otherActionContext : mocks.actionContext,
+  ),
 }));
 vi.mock(
   '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
@@ -414,11 +417,38 @@ describe('traditional tab context commands', () => {
     expect(mocks.dispatch).toHaveBeenCalledWith(closeTerminalRequested('workspace-1', 'term-1'));
   });
 
+  it('closes a terminal tab in its own workspace', async () => {
+    const { container } = renderHeader('note', {
+      showTabStrip: true,
+      tabs: [
+        tab('note'),
+        {
+          id: 'shell',
+          type: 'terminal',
+          title: 'Terminal 1',
+          terminalId: 'term-1',
+          workspaceId: 'workspace-2',
+          closable: true,
+        },
+      ],
+    });
+    await fireEvent.contextMenu(container.querySelector('[data-tab-id="shell"]')!);
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Close terminal' }));
+    expect(mocks.dispatch).toHaveBeenCalledWith(closeTerminalRequested('workspace-2', 'term-1'));
+  });
+
   it.each([
-    ['a script tab', { scriptId: 'script-1' }, 'owner'],
-    ['a collaborator', { terminalId: 'term-1' }, null],
-  ])('omits Close terminal for %s', async (_case, target, context) => {
+    ['a script tab', { terminalId: 'term-1', scriptId: 'script-1' }, 'owner', 'owner'],
+    ['a collaborator', { terminalId: 'term-1' }, null, 'owner'],
+    [
+      'a collaborator on the tab workspace',
+      { terminalId: 'term-1', workspaceId: 'workspace-2' },
+      'owner',
+      null,
+    ],
+  ])('omits Close terminal for %s', async (_case, target, context, otherContext) => {
     mocks.actionContext = context;
+    mocks.otherActionContext = otherContext;
     try {
       const { container } = renderHeader('note', {
         showTabStrip: true,
@@ -432,6 +462,7 @@ describe('traditional tab context commands', () => {
       expect(screen.queryByRole('menuitem', { name: 'Close terminal' })).toBeNull();
     } finally {
       mocks.actionContext = 'owner';
+      mocks.otherActionContext = 'owner';
     }
   });
 
