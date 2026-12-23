@@ -118,11 +118,6 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_links_section_title(),
   },
   {
-    id: 'git-workspace',
-    tab: 'app-behavior',
-    title: () => m.settings_section_gitAndShell(),
-  },
-  {
     id: 'notifications',
     tab: 'app-behavior',
     title: () => m.settings_section_notifications(),
@@ -136,6 +131,11 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     id: 'licenses',
     tab: 'app-behavior',
     title: () => m.settings_licenses_title_label(),
+  },
+  {
+    id: 'reset',
+    tab: 'app-behavior',
+    title: () => m.settings_section_reset(),
   },
   {
     id: 'theme',
@@ -212,14 +212,19 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_sidebar_passkeys_label(),
   },
   {
+    id: 'workspace-storage',
+    tab: 'storage',
+    title: () => m.settings_sidebar_setup_label(),
+  },
+  {
     id: 'storage',
     tab: 'storage',
     title: () => m.settings_sidebar_storage_label(),
   },
   {
-    id: 'workspace-storage',
-    tab: 'storage',
-    title: () => m.settings_sidebar_setup_label(),
+    id: 'git-workspace',
+    tab: 'advanced',
+    title: () => m.settings_section_gitAndShell(),
   },
   {
     id: 'cloud-account',
@@ -250,11 +255,6 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     id: 'connection',
     tab: 'advanced',
     title: () => m.settings_section_connection(),
-  },
-  {
-    id: 'reset',
-    tab: 'advanced',
-    title: () => m.settings_section_reset(),
   },
 ];
 

@@ -65,12 +65,12 @@
           label={m.settings_updateChannel_label()}
           description={m.settings_updateChannel_description()}
         >
-          <div class="w-45 flex-shrink-0">
+          <div class="w-56 max-w-full flex-shrink-0">
             <Select.Root value={$updateChannel$} onchange={handleUpdateChannelChange}>
               <Select.Trigger aria-label={m.settings_updateChannel_ariaLabel()}>
                 <span class="truncate">{updateChannelLabel}</span>
               </Select.Trigger>
-              <Select.Content portal class="max-h-75 w-45">
+              <Select.Content portal class="max-h-75 w-56 max-w-full">
                 {#each updateChannelOptions as option (option.value)}
                   <Select.Item value={option.value}>
                     <span class="truncate">{option.label}</span>

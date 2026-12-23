@@ -6038,7 +6038,7 @@
   "settings_section_workspaceApi": "ツール出力と保持",
   "settings_shareUpdateStatistics_description": "プラットフォーム、バージョン、インストール元、国を識別子なしで送信します。",
   "settings_shareUpdateStatistics_label": "アップデート統計を共有",
-  "settings_sidebar_advanced_label": "詳細",
+  "settings_sidebar_advanced_label": "開発",
   "settings_agentBehavior_advanced_label": "詳細設定",
   "settings_sidebar_agentBehavior_label": "指示",
   "settings_sidebar_agents_label": "エージェント",

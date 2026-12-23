@@ -6038,7 +6038,7 @@
   "settings_section_workspaceApi": "도구 출력 및 보존",
   "settings_shareUpdateStatistics_description": "식별자 없이 플랫폼, 버전, 설치 출처, 국가를 보냅니다.",
   "settings_shareUpdateStatistics_label": "업데이트 통계 공유",
-  "settings_sidebar_advanced_label": "고급",
+  "settings_sidebar_advanced_label": "개발",
   "settings_agentBehavior_advanced_label": "고급",
   "settings_sidebar_agentBehavior_label": "지침",
   "settings_sidebar_agents_label": "에이전트",

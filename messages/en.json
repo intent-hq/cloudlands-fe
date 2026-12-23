@@ -6037,7 +6037,7 @@
   "settings_section_workspaceApi": "Tool Output & Retention",
   "settings_shareUpdateStatistics_description": "Sends platform, version, install source and country with no identifier.",
   "settings_shareUpdateStatistics_label": "Share update statistics",
-  "settings_sidebar_advanced_label": "Advanced",
+  "settings_sidebar_advanced_label": "Development",
   "settings_agentBehavior_advanced_label": "Advanced",
   "settings_sidebar_agentBehavior_label": "Instructions",
   "settings_sidebar_agents_label": "Agents",

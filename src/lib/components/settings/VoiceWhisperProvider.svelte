@@ -51,15 +51,15 @@
   <div class="flex items-center justify-between gap-3">
     <Select.Root value={selected} onchange={(next) => onSelectModel(next as VoiceWhisperModelId)}>
       <Select.Trigger
-        class="h-7 type-body min-w-0 flex-1"
+        class="min-w-0 flex-1"
         aria-label={m.settings_voice_whisper_model_ariaLabel()}
       >
-        {current ? modelName(current) : selected}
+        <span class="truncate">{current ? modelName(current) : selected}</span>
       </Select.Trigger>
       <Select.Content>
         {#each models as model (model.id)}
           <Select.Item value={model.id}>
-            <span class="type-body flex w-full items-center gap-2">
+            <span class="flex w-full items-center gap-2">
               <span>{modelName(model)}</span>
               <span class="text-subtle">{formatSize(model.sizeBytes)}</span>
               {#if model.state === 'ready'}

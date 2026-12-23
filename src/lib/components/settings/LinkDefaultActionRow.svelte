@@ -23,12 +23,12 @@
 
 <SettingsFieldRow {id} {label} {description}>
   {#snippet control({ labelId, descriptionId })}
-    <div class="w-[180px] flex-shrink-0">
+    <div class="w-56 max-w-full flex-shrink-0">
       <Select.Root {value} onchange={(next: string) => onchange(next as T)}>
         <Select.Trigger aria-labelledby={labelId} aria-describedby={descriptionId}
           ><span class="truncate">{selectedLabel}</span></Select.Trigger
         >
-        <Select.Content portal class="w-[180px]">
+        <Select.Content portal class="w-56 max-w-full">
           {#each options as option (option.value)}
             <Select.Item value={option.value}>{option.label}</Select.Item>
           {/each}

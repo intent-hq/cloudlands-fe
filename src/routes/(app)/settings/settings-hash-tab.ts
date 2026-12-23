@@ -59,9 +59,9 @@ const hashToTab: Record<string, SettingsTab> = {
   voice: 'input',
   'keyboard-shortcuts': 'input',
   'force-send-steers': 'display',
-  'git-workspace': 'app-behavior',
-  git: 'app-behavior',
-  shell: 'app-behavior',
+  'git-workspace': 'advanced',
+  git: 'advanced',
+  shell: 'advanced',
   'workspace-storage': 'storage',
   workspace: 'storage',
   archiving: 'storage',
@@ -112,8 +112,8 @@ const hashToTab: Record<string, SettingsTab> = {
   'web-view-import': 'advanced',
   'install-view': 'advanced',
   'intent-apps': 'advanced',
-  reset: 'advanced',
-  general: 'advanced',
+  reset: 'app-behavior',
+  general: 'app-behavior',
   developer: 'advanced',
 };
 

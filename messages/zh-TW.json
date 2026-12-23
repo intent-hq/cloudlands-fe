@@ -6038,7 +6038,7 @@
   "settings_section_workspaceApi": "工具輸出與保留",
   "settings_shareUpdateStatistics_description": "傳送平台、版本、安裝來源與國家/地區，不含任何識別碼。",
   "settings_shareUpdateStatistics_label": "分享更新統計",
-  "settings_sidebar_advanced_label": "進階",
+  "settings_sidebar_advanced_label": "開發",
   "settings_agentBehavior_advanced_label": "進階",
   "settings_sidebar_agentBehavior_label": "指示",
   "settings_sidebar_agents_label": "智慧體",
