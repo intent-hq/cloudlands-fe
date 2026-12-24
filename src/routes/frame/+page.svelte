@@ -31,7 +31,7 @@
 
   let backdrop = $state<MachineRailBackdrop | null>(null);
   let rail = $state<FrameRailSnapshot | null>(null);
-  let menuVisible = $state(false);
+  const windows = typeof navigator !== 'undefined' && navigator.userAgent.includes('Windows NT');
   let bench = $state<FrameBenchSnapshot | null>(null);
   let activeLocale = $state(getActiveLocale());
   let strip: { resetPointerState(): void } | undefined = $state();
@@ -44,7 +44,6 @@
 
   $effect(() => {
     if (!hasScrim) return;
-    menuVisible = false;
     strip?.resetPointerState();
     const bridge = getBridge();
     if (!bridge) return;
@@ -98,11 +97,7 @@
       backdrop = next;
       applyFrameTheme(next);
     });
-    const offMenu = bridge.onMenuVisible((visible) => {
-      menuVisible = visible && !hasScrim;
-    });
     const offRail = bridge.onRail((next) => {
-      if (!next.shown) menuVisible = false;
       railPushed = true;
       rail = next;
     });
@@ -139,13 +134,11 @@
       window.removeEventListener('keydown', onKeyDown);
       offBackdrop();
       offRail();
-      offMenu();
       offBench();
     };
   });
 
   function handleFramePointerDown(event: PointerEvent) {
-    menuVisible = false;
     if (hasScrim) {
       event.preventDefault();
       const bridge = getBridge();
@@ -263,15 +256,10 @@
       <div
         class="app-drag-region shrink-0"
         style="height: {WINDOW_TITLEBAR_HEIGHT_PX}px; -webkit-app-region: drag;"
-        aria-hidden="true"
+        inert={hasScrim}
       >
-        {#if menuVisible && !hasScrim}
-          <RailApplicationMenu
-            open={() => {
-              menuVisible = false;
-              void getBridge()?.openApplicationMenu();
-            }}
-          />
+        {#if windows}
+          <RailApplicationMenu open={() => void getBridge()?.openApplicationMenu()} />
         {/if}
       </div>
       <div class="flex min-h-0 flex-1 bg-transparent pb-2 pl-2" inert={hasScrim}>

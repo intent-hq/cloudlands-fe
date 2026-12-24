@@ -17,7 +17,6 @@ const OPEN_ITEM_MENU = 'machine-rail:open-item-menu';
 const SET_TOOLTIP = 'machine-rail:set-tooltip';
 const CLOSE_POPUPS = 'machine-rail:close-popups';
 const FOCUS_SHOWN = 'machine-rail:focus-shown';
-const MENU_VISIBLE = 'machine-rail:menu-visible';
 const OPEN_APPLICATION_MENU = 'machine-rail:open-application-menu';
 const GET_FRAME_BENCH = 'machine-rail:get-frame-bench';
 const FRAME_BENCH_CHANGED = 'machine-rail:frame-bench-changed';
@@ -26,11 +25,6 @@ const BENCH_ACTION = 'machine-rail:bench-action';
 const TRUSTED_SHELL = 'machine-rail:trusted-shell';
 
 const bridge: FrameBridge = {
-  onMenuVisible: (callback) => {
-    const listener = (_event: unknown, visible: boolean) => callback(visible);
-    ipcRenderer.on(MENU_VISIBLE, listener);
-    return () => ipcRenderer.removeListener(MENU_VISIBLE, listener);
-  },
   openApplicationMenu: async () => {
     await ipcRenderer.invoke(OPEN_APPLICATION_MENU, {});
   },

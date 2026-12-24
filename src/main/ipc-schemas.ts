@@ -865,7 +865,6 @@ export const MachineRailForwardToastSchema = z
 
 export const MachineRailSetEnabledSchema = z.object({ enabled: z.boolean() }).strict();
 
-export const MachineRailMenuVisibleSchema = z.object({ visible: z.boolean() }).strict();
 export const MachineRailHealthSchema = z.object({ degraded: z.boolean() }).strict();
 
 /** CSS colour/token values (resolved by the renderer); bounded, never markup or url(). */

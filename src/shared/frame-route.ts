@@ -38,7 +38,6 @@ export interface FrameBridge {
   setTooltip(tooltip: FrameRailTooltipPayload | null): Promise<void>;
   closePopups(): Promise<void>;
   focusShown(): Promise<void>;
-  onMenuVisible(callback: (visible: boolean) => void): () => void;
   openApplicationMenu(): Promise<void>;
   getBench(): Promise<FrameBenchSnapshot | null>;
   /** Follow main-owned Bench sidebar snapshot changes; returns the unsubscribe. */

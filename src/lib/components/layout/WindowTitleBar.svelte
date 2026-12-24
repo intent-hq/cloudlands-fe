@@ -180,74 +180,12 @@
     });
   });
 
-  let menuVisible = $state(false);
-
-  $effect(() => {
-    if (!windowsOverlay || bench || !$machineRailShown$ || !menuVisible) return;
-    const setVisible = (visible: boolean) => {
-      void invoke(IPC_CHANNELS.MACHINE_RAIL.SET_MENU_VISIBLE, { visible });
-    };
-    setVisible(true);
-    return () => setVisible(false);
-  });
-
-  $effect(() => {
-    if (!windowsOverlay || bench) {
-      menuVisible = false;
-      return;
-    }
-    const controller = new AbortController();
-    const options = { capture: true, signal: controller.signal };
-    let altOnly = false;
-    function dismiss() {
-      altOnly = false;
-      menuVisible = false;
-    }
-    window.addEventListener(
-      'keydown',
-      (event) => {
-        if (event.key === 'Alt') {
-          if (!event.repeat)
-            altOnly = !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.isComposing;
-          return;
-        }
-        altOnly = false;
-        if (event.key === 'Escape' && menuVisible) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          dismiss();
-        } else if (event.altKey) dismiss();
-      },
-      options,
-    );
-    window.addEventListener(
-      'keyup',
-      (event) => {
-        if (altOnly && event.key === 'Alt') menuVisible = !menuVisible;
-        altOnly = false;
-      },
-      options,
-    );
-    window.addEventListener(
-      'pointerdown',
-      (event) => {
-        altOnly = false;
-        if (!(event.target instanceof Element && event.target.closest('[data-titlebar-menu]')))
-          dismiss();
-      },
-      options,
-    );
-    window.addEventListener('blur', dismiss, { signal: controller.signal });
-    return () => controller.abort();
-  });
-
   function showApplicationMenu(event: MouseEvent) {
     const button = event.currentTarget as HTMLElement;
     const offsetFromRight = Math.round(
       (window.innerWidth - button.getBoundingClientRect().left) * $zoomFactor,
     );
     void invoke(IPC_CHANNELS.WINDOW.SHOW_APPLICATION_MENU, { offsetFromRight });
-    menuVisible = false;
   }
 
   async function handleSettings() {
@@ -282,12 +220,12 @@
 {/snippet}
 
 {#snippet applicationMenu()}
-  <div class="app-no-drag absolute left-0 z-10 self-center">
+  <div class="app-no-drag absolute left-1 z-10 self-center">
     <Button
       variant="ghost"
       size="icon"
       iconOnly
-      class={TITLEBAR_NAVIGATION_CONTROL_CLASS}
+      class="size-7! text-muted-foreground hover:text-foreground"
       onclick={showApplicationMenu}
       aria-label={m.ui_dropdownMenu_ariaLabel()}
       aria-haspopup="menu"
@@ -330,7 +268,7 @@
     >
       <!-- Left column -->
       <div class={TITLEBAR_LEFT_DRAG_SURFACE_CLASS} data-title-bar-navigation>
-        {#if windowsOverlay && menuVisible && !$machineRailShown$}
+        {#if windowsOverlay && !$machineRailShown$}
           {@render applicationMenu()}
         {/if}
         <div

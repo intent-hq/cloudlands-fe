@@ -41,7 +41,6 @@ describe('frame page preload', () => {
       'getRail',
       'onBackdrop',
       'onBench',
-      'onMenuVisible',
       'onRail',
       'openAddMenu',
       'openApplicationMenu',

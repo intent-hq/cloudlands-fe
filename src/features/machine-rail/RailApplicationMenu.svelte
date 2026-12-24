@@ -2,7 +2,6 @@
   import { Button } from '$lib/components/ui/button';
   import IntentNavigationIcon from '$lib/icons/IntentNavigationIcon.svelte';
   import { m } from '$shared/paraglide/messages.js';
-  import { TITLEBAR_NAVIGATION_CONTROL_CLASS } from '$lib/components/layout/titlebar-navigation';
   let { open }: { open: () => void } = $props();
 </script>
 
@@ -11,7 +10,7 @@
     variant="ghost"
     size="icon"
     iconOnly
-    class={TITLEBAR_NAVIGATION_CONTROL_CLASS}
+    class="size-7! text-foreground"
     aria-label={m.ui_dropdownMenu_ariaLabel()}
     aria-haspopup="menu"
     data-titlebar-menu

@@ -167,7 +167,6 @@ import {
   MachineRailBackdropSchema,
   MachineRailForwardToastSchema,
   MachineRailHealthSchema,
-  MachineRailMenuVisibleSchema,
   MachineRailMachineSchema,
   MachineRailOpenAddMenuSchema,
   MachineRailOpenItemMenuSchema,
@@ -2032,24 +2031,6 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
         return reorderMachines(railCallerWindowOf(event.sender), machineIds);
       },
       MACHINE_RAIL.REORDER,
-    ),
-  );
-  ipcMain.handle(
-    MACHINE_RAIL.SET_MENU_VISIBLE,
-    createValidatedHandler(
-      MachineRailMenuVisibleSchema,
-      async (event, { visible }) => {
-        const window = viewWindowOf(event.sender);
-        if (
-          process.platform === 'win32' &&
-          isRailShown(window) &&
-          isShownRenderer(window, event.sender)
-        ) {
-          window.webContents.send(MACHINE_RAIL.MENU_VISIBLE, visible);
-        }
-        return { ok: true };
-      },
-      MACHINE_RAIL.SET_MENU_VISIBLE,
     ),
   );
   ipcMain.handle(
