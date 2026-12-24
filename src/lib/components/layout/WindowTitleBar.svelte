@@ -70,6 +70,7 @@
     workspaceId,
     windowsOverlay = typeof navigator !== 'undefined' &&
       hasCapability('windowChrome') &&
+      // i18n-ignore (Windows user-agent token)
       navigator.userAgent.includes('Windows NT'),
   }: Props = $props();
   let activeTabBounds = $state<WorkspaceTabBorderMaskBounds | null>(null);
