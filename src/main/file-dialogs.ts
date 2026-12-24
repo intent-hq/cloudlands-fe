@@ -37,6 +37,7 @@ import type {
 import { z } from 'zod';
 
 import { IPC_CHANNELS } from '../shared/ipc-registry';
+import { isBackgroundBrowserHostWindow } from './background-browser-host';
 import {
   extensionsFromAccept,
   extensionsFromFilters,
@@ -176,7 +177,9 @@ function ownerFor(win: OwnerWindow): BrowserWindow | null {
   const candidate =
     win && !win.isDestroyed()
       ? win
-      : (BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null);
+      : (BrowserWindow.getFocusedWindow() ??
+        BrowserWindow.getAllWindows().find((window) => !isBackgroundBrowserHostWindow(window)) ??
+        null);
   return candidate && !candidate.isDestroyed() ? candidate : null;
 }
 

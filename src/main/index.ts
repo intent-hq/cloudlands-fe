@@ -165,6 +165,12 @@ import {
 } from './browser-website-dark-mode';
 import { setupBrowserChromeIdentity } from './browser-chrome-identity';
 import { getAppWindows, isOffscreenWindow } from './offscreen-window';
+import {
+  destroyAllBackgroundBrowserHosts,
+  getBackgroundBrowserHostBackendIds,
+  isBackgroundBrowserHostWindow,
+  setBackgroundBrowserHostCreator,
+} from './background-browser-host';
 import { attachAppCommandHistoryNavigation } from './app-command-navigation';
 import { attachSwipeHistoryNavigation } from './swipe-navigation';
 import { attachRendererHangMonitor } from './renderer-hang-monitor';
@@ -533,6 +539,7 @@ import { buildAboutDialogOptions, formatThirdPartyCredits } from './about-dialog
 import { getMainWindow } from './state';
 import {
   captureWindowSessionsSnapshot,
+  createBackgroundBrowserHostWindow,
   createWindow,
   createWindowForDeepLink,
   discardSavedWindowFrames,
@@ -708,6 +715,9 @@ async function performGracefulShutdown() {
 
     const mainWindow = getMainWindow();
 
+    // Destroy any hidden background browser host windows before exit.
+    destroyAllBackgroundBrowserHosts();
+
     // Close all windows
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.close();
@@ -830,6 +840,19 @@ const bootFlow = app.whenReady().then(async () => {
     // Log renderer hangs with window context + a JS stack and offer
     // Reload / Wait (see src/main/renderer-hang-monitor.ts).
     attachRendererHangMonitor(window);
+    // Hidden background browser host windows keep Electron's window count
+    // above zero after the last visible app window closes: on non-macOS tear
+    // them down so window-all-closed quits normally; on macOS keep them alive
+    // for agents while still discarding saved frames like window-all-closed.
+    window.on('closed', () => {
+      if (isBackgroundBrowserHostWindow(window) || isShuttingDown || isInstallingUpdate) return;
+      if (getAppWindows().length > 0 || getBackgroundBrowserHostBackendIds().length === 0) return;
+      if (process.platform === 'darwin') {
+        discardSavedWindowFrames();
+      } else {
+        destroyAllBackgroundBrowserHosts();
+      }
+    });
   });
 
   // Set application menu with correct app name on macOS
@@ -1948,6 +1971,7 @@ const bootFlow = app.whenReady().then(async () => {
 
     // Setup browser debugger IPC handlers for CDP access to embedded browser tabs
     const { registerBrowserHandlers } = await import('../features/browser/main/browser.ipc');
+    setBackgroundBrowserHostCreator(createBackgroundBrowserHostWindow);
     registerBrowserHandlers();
 
     // Show this version's release notes on the first launch after an update.

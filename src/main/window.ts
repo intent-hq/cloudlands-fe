@@ -59,6 +59,7 @@ const logger = new Logger('Main');
 // hud-window.ts and other small modules can read stamps without this
 // module's graph); re-exported here for the existing import sites.
 import { getAppWindows } from './offscreen-window';
+import { markBackgroundBrowserHostWindow } from './background-browser-host';
 import {
   addMachineToFrame,
   getMachineRailSession,
@@ -909,6 +910,35 @@ async function createMachineFrame(opts: {
     setAsMain: false,
     show: opts.show,
   });
+}
+
+/**
+ * Create a hidden renderer window bound to `backendId` so background agent
+ * browser ops keep working when no visible window/frame holds that backend
+ * (e.g. macOS with all windows closed, intent-hq/intent#11974). Boots on Home
+ * (`/`) so it mounts the workspace shell and OffscreenWebviewHost without
+ * navigating into or claiming visibility on any workspace.
+ */
+export async function createBackgroundBrowserHostWindow(
+  backendId: string,
+): Promise<BrowserWindowType> {
+  await whenRendererWindowsAllowed();
+  const window = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    show: false,
+    skipTaskbar: true,
+    focusable: false,
+    hiddenInMissionControl: true,
+    webPreferences: buildRendererWebPreferences(),
+  });
+  markBackgroundBrowserHostWindow(window, backendId);
+  stampWindowWithBackend(window, backendId);
+  forwardRendererConsoleToMainLog(window);
+  window.loadURL(buildLoadUrl('/')).catch((error: unknown) => {
+    logger.error('Failed to load background browser host window', error as Error);
+  });
+  return window;
 }
 
 /**
