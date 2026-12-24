@@ -241,7 +241,7 @@ for (const environment of [
     await page.setViewportSize(environment);
     await open(page, 'backend-update-failed', 'dark');
     const card = cards(page).first();
-    await expect(card.locator('[data-title]')).toContainText('Backend update failed');
+    await expect(card.locator('[data-title]')).toContainText('Host update failed');
     await expect(card.locator('[data-description]')).toContainText('installation is incomplete');
     await bounded(page, info, `backend-update-failed-${environment.name}`);
     const clipped = await card
@@ -258,7 +258,7 @@ for (const environment of [
     await page.setViewportSize(environment);
     await open(page, 'workspace-create-failed', 'dark');
     const card = cards(page).first();
-    await expect(card.locator('[data-title]')).toContainText('Failed to create workspace');
+    await expect(card.locator('[data-title]')).toContainText("Couldn't create workspace");
     await expect(card.locator('[data-description]')).toContainText(
       "git clone failed: Cloning into 'clementos'",
     );

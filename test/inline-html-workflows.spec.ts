@@ -594,7 +594,7 @@ test('retries failed reads, saves and exports while retaining current edits', as
   await expect(number(page, 'thickness')).toHaveValue('36');
   await fault(page, false, true);
   await visualMenu(page, 'Export JSON');
-  await expect(page.locator('[data-inline-html]')).toContainText('Could not export');
+  await expect(page.locator('[data-inline-html]')).toContainText("Couldn't export");
   expect(
     (await inspect(page)).files.some((file) =>
       file.scope[1].startsWith('.intent/artifacts/visuals/'),
