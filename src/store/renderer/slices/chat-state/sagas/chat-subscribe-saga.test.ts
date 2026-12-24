@@ -5551,5 +5551,114 @@ describe('chatSubscribeSaga (fake seam, real store)', () => {
         stopObserver();
       }
     });
+
+    it('does not resurrect a streaming row dropped by removedIds via storeOnly on a steer split', () => {
+      const agentId = 'agent_steer_drop_1';
+      seedSession(agentId, { messages: [] });
+      const sub = openChat(agentId);
+      const reconciler = new ChatTranscriptReconciler(agentId);
+
+      // 1. Seed snapshot with a user prompt.
+      reconciler.applySnapshot(0, {
+        agentId,
+        deltaEncoding: 'incremental',
+        messages: [
+          {
+            id: 'msg_user_1',
+            role: 'user',
+            seq: 1,
+            timestamp: '2026-01-01T00:00:00.000Z',
+            contentBlocks: [{ type: 'text', id: 'msg_user_1:0', text: 'Work' }],
+          },
+        ],
+        truncated: false,
+        totalMessages: 1,
+        nextToken: null,
+      });
+      sub.handler({ ...reconciler.transcript(), fromSnapshot: true });
+
+      // 2. Open text block streams on the pre-steer assistant row.
+      reconciler.applyDelta(1, {
+        added: [
+          {
+            agentId,
+            messageId: 'msg_asst_before',
+            role: 'assistant',
+            block: { type: 'text', id: 'msg_asst_before:0', textDelta: '1. **PR #404 (`LUL' },
+          },
+        ],
+        updated: [],
+        removedIds: [],
+      });
+      sub.handler(reconciler.transcript());
+      expect(selectAgentMessages.select(appStore.state, agentId).map((m) => m.id)).toEqual([
+        'msg_user_1',
+        'msg_asst_before',
+      ]);
+
+      // 3. Steer moves the open block to `msg_asst_after` and removes `msg_asst_before:0`.
+      // Redux must NOT preserve `msg_asst_before` in `storeOnly`.
+      reconciler.applyDelta(2, {
+        added: [
+          {
+            agentId,
+            messageId: 'msg_asst_after',
+            role: 'assistant',
+            block: { type: 'text', id: 'msg_asst_after:0', textDelta: '1. **PR #404 (`LUL' },
+          },
+        ],
+        updated: [],
+        removedIds: ['msg_asst_before:0'],
+      });
+      sub.handler(reconciler.transcript());
+      expect(selectAgentMessages.select(appStore.state, agentId).map((m) => m.id)).toEqual([
+        'msg_user_1',
+        'msg_asst_after',
+      ]);
+
+      // 4. Steered user row + remaining text + terminal settle.
+      reconciler.applyDelta(3, {
+        added: [
+          {
+            agentId,
+            messageId: 'msg_steer_1',
+            role: 'user',
+            messageSeq: 2,
+            timestamp: '2026-01-01T00:00:02.000Z',
+            streamingComplete: true,
+            metadata: { delivery: 'steer' },
+            block: { type: 'text', id: 'msg_steer_1:0', text: 'already done' },
+          },
+        ],
+        updated: [],
+        removedIds: [],
+      });
+      sub.handler(reconciler.transcript());
+
+      reconciler.applyDelta(4, {
+        added: [],
+        updated: [
+          {
+            agentId,
+            messageId: 'msg_asst_after',
+            role: 'assistant',
+            messageSeq: 3,
+            timestamp: '2026-01-01T00:00:05.000Z',
+            streamingComplete: true,
+            block: {
+              type: 'text',
+              id: 'msg_asst_after:0',
+              text: '1. **PR #404 (`LUL-111`):** done',
+            },
+          },
+        ],
+        removedIds: [],
+      });
+      sub.handler(reconciler.transcript());
+
+      const finalRows = selectAgentMessages.select(appStore.state, agentId);
+      expect(finalRows.map((m) => m.id)).toEqual(['msg_user_1', 'msg_steer_1', 'msg_asst_after']);
+      expect(finalRows.some((m) => m.isStreaming === true)).toBe(false);
+    });
   });
 });
