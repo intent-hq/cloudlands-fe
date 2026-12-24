@@ -185,4 +185,42 @@ describe('MachineRunOutput', () => {
     await vi.waitFor(() => expect(scroller3.scrollTop).toBe(900));
     third.unmount();
   });
+
+  it('re-applies bottom scroll and keeps tracking scroll when a restarted run emits identical output', async () => {
+    function configureScrollMetrics(el: HTMLElement, scrollHeight: number, clientHeight = 200) {
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => scrollHeight });
+      Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => clientHeight });
+    }
+
+    const view = render(MachineRunOutput, { workspaceId: WS, scriptId: ID, run: running });
+    const scroller = view.container.querySelector<HTMLElement>('[data-machine-run-output]')!;
+    configureScrollMetrics(scroller, 1000);
+    store.dispatch(scriptOutputSnapshotReceived(WS, ID, viewerId(), 'identical output'));
+    await vi.waitFor(() => expect(scroller.scrollTop).toBe(1000));
+
+    // Scroll up in run 1.
+    scroller.scrollTop = 200;
+    await fireEvent.scroll(scroller);
+
+    // Restart run in-place (new startedAt), returning the exact same output text.
+    const restarted: ScriptMachineRun = {
+      ...running,
+      runtime: { ...running.runtime, startedAt: '2026-11-03T10:00:00Z' },
+    };
+    await view.rerender({ run: restarted });
+    store.dispatch(scriptOutputSnapshotReceived(WS, ID, viewerId(), 'identical output'));
+    await vi.waitFor(() => expect(scroller.scrollTop).toBe(1000));
+
+    // Scroll up in run 2, unmount, and remount: run 2's scroll position must be tracked and restored.
+    scroller.scrollTop = 340;
+    await fireEvent.scroll(scroller);
+    view.unmount();
+
+    const remounted = render(MachineRunOutput, { workspaceId: WS, scriptId: ID, run: restarted });
+    const scroller2 = remounted.container.querySelector<HTMLElement>('[data-machine-run-output]')!;
+    configureScrollMetrics(scroller2, 1000);
+    store.dispatch(scriptOutputSnapshotReceived(WS, ID, viewerId(), 'identical output'));
+    await vi.waitFor(() => expect(scroller2.scrollTop).toBe(340));
+    remounted.unmount();
+  });
 });

@@ -115,9 +115,9 @@ export class TerminalAdapter {
   private isVisible: boolean = true;
   private lastFittedSize: { width: number; height: number } | null = null;
   private savedScrollState: CachedTerminalScroll | null = null;
-  private pendingScrollSyncTarget: CachedTerminalScroll | null = null;
   private scrollSyncRafId: number | null = null;
-  private isRestoringScroll: boolean = false;
+  private scrollSyncToken: number = 0;
+  private scrollGestureCleanup: (() => void) | null = null;
   private resizeDebounceTimer: NodeJS.Timeout | null = null;
   private bufferSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private bufferDirty: boolean = false;
@@ -125,7 +125,6 @@ export class TerminalAdapter {
   private dataDisposable: IDisposable | null = null;
   private resizeDisposable: IDisposable | null = null;
   private selectionDisposable: IDisposable | null = null;
-  private scrollDisposable: IDisposable | null = null;
   private ipcCleanup: (() => void) | null = null; // Cleanup function for IPC handlers
   /** Last PTY output byte written to xterm; survives detach so reattach replays only the gap. */
   private readonly outputCursor: TerminalOutputCursor = {};
@@ -342,6 +341,7 @@ export class TerminalAdapter {
 
       // Setup resize observer with debouncing
       this.setupResizeObserver();
+      this.setupScrollGestureListeners();
 
       // Setup XTerm event handlers
       this.setupXTermEventHandlers();
@@ -515,10 +515,6 @@ export class TerminalAdapter {
       this.selectionDisposable.dispose();
       this.selectionDisposable = null;
     }
-    if (this.scrollDisposable) {
-      this.scrollDisposable.dispose();
-      this.scrollDisposable = null;
-    }
 
     // Handle custom keyboard shortcuts
     this.xterm.attachCustomKeyEventHandler((event: KeyboardEvent) => {
@@ -640,27 +636,6 @@ export class TerminalAdapter {
 
     // Handle selection - no-op for now, but keep the listener for future features
     this.selectionDisposable = this.xterm.onSelectionChange(() => {});
-
-    // Cancel pending post-fit scroll sync if the user scrolls away before the next frame.
-    this.scrollDisposable =
-      this.xterm.onScroll?.(() => {
-        if (this.isDisposed || this.isRestoringScroll) return;
-        const active = this.xterm.buffer?.active;
-        if (!active) return;
-        const isConsistentWith = (target: CachedTerminalScroll): boolean =>
-          target.following
-            ? active.viewportY >= active.baseY
-            : active.viewportY === Math.min(target.viewportY, active.baseY);
-        if (this.pendingScrollSyncTarget && !isConsistentWith(this.pendingScrollSyncTarget)) {
-          this.cancelPendingScrollSync();
-        }
-        if (this.savedScrollState && this.isVisible && !isConsistentWith(this.savedScrollState)) {
-          const rect = this.container?.getBoundingClientRect();
-          if (rect && rect.width > 0 && rect.height > 0) {
-            this.savedScrollState = null;
-          }
-        }
-      }) ?? null;
   }
 
   /**
@@ -1390,33 +1365,66 @@ export class TerminalAdapter {
   }
 
   private cancelPendingScrollSync(): void {
-    this.pendingScrollSyncTarget = null;
+    this.scrollSyncToken += 1;
     if (this.scrollSyncRafId !== null) {
       cancelAnimationFrame(this.scrollSyncRafId);
       this.scrollSyncRafId = null;
     }
   }
 
-  private applyScrollTarget(target: CachedTerminalScroll): void {
-    this.isRestoringScroll = true;
-    try {
-      restoreXtermScroll(this.xterm, target);
-    } finally {
-      this.isRestoringScroll = false;
-    }
+  private clearScrollGestureListeners(): void {
+    this.scrollGestureCleanup?.();
+    this.scrollGestureCleanup = null;
+  }
+
+  private setupScrollGestureListeners(): void {
+    this.clearScrollGestureListeners();
+    if (!this.container) return;
+    const container = this.container;
+    const scrollKeys = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown']);
+    const onUserScrollGesture = () => {
+      if (this.isDisposed) return;
+      this.cancelPendingScrollSync();
+      if (this.isVisible) {
+        const rect = container.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          this.savedScrollState = null;
+          clearCachedTerminalScroll(this.workspaceId, this.terminalId);
+        }
+      }
+    };
+    const onGestureKeyDown = (event: KeyboardEvent) => {
+      if (scrollKeys.has(event.key)) {
+        onUserScrollGesture();
+      }
+    };
+    container.addEventListener('wheel', onUserScrollGesture, { passive: true, capture: true });
+    container.addEventListener('pointerdown', onUserScrollGesture, {
+      passive: true,
+      capture: true,
+    });
+    container.addEventListener('touchstart', onUserScrollGesture, {
+      passive: true,
+      capture: true,
+    });
+    container.addEventListener('keydown', onGestureKeyDown, { capture: true });
+    this.scrollGestureCleanup = () => {
+      container.removeEventListener('wheel', onUserScrollGesture, { capture: true });
+      container.removeEventListener('pointerdown', onUserScrollGesture, { capture: true });
+      container.removeEventListener('touchstart', onUserScrollGesture, { capture: true });
+      container.removeEventListener('keydown', onGestureKeyDown, { capture: true });
+    };
   }
 
   private restoreScrollAfterFit(target: CachedTerminalScroll | null): void {
     if (!target || this.isDisposed) return;
     this.cancelPendingScrollSync();
-    this.applyScrollTarget(target);
-    this.pendingScrollSyncTarget = target;
+    restoreXtermScroll(this.xterm, target);
+    const token = this.scrollSyncToken;
     this.scrollSyncRafId = requestAnimationFrame(() => {
-      const pending = this.pendingScrollSyncTarget;
       this.scrollSyncRafId = null;
-      this.pendingScrollSyncTarget = null;
-      if (this.isDisposed || !pending) return;
-      this.applyScrollTarget(pending);
+      if (this.isDisposed || token !== this.scrollSyncToken) return;
+      restoreXtermScroll(this.xterm, target);
     });
   }
 
@@ -1428,6 +1436,7 @@ export class TerminalAdapter {
     if (this.lastFittedSize?.width === width && this.lastFittedSize.height === height) {
       if (saved) {
         this.savedScrollState = null;
+        clearCachedTerminalScroll(this.workspaceId, this.terminalId);
         this.restoreScrollAfterFit(saved);
       }
       return true;
@@ -1436,6 +1445,9 @@ export class TerminalAdapter {
     this.fitAddon.fit();
     this.lastFittedSize = { width, height };
     this.savedScrollState = null;
+    if (saved) {
+      clearCachedTerminalScroll(this.workspaceId, this.terminalId);
+    }
     if (saved || target?.following) {
       this.restoreScrollAfterFit(target);
     }
@@ -1504,6 +1516,7 @@ export class TerminalAdapter {
     this.lastFittedSize = { width, height };
     this.xterm.refresh(0, this.xterm.rows - 1);
     this.savedScrollState = null;
+    clearCachedTerminalScroll(this.workspaceId, this.terminalId);
     this.restoreScrollAfterFit(target);
     return true;
   }
@@ -1546,6 +1559,16 @@ export class TerminalAdapter {
     this.autoReconnectAttempts = 0;
     this.webglRecoveryAttempts = 0;
     this.exitedNormally = false;
+
+    // Live surface handoff without a prior detach(): capture the live scroll
+    // state now so a stale cached entry from an earlier detach cannot win.
+    if (this.container !== null && !this.savedScrollState) {
+      const liveScroll = captureXtermScroll(this.xterm);
+      if (liveScroll) {
+        this.savedScrollState = liveScroll;
+      }
+    }
+    this.clearScrollGestureListeners();
 
     // Ensure IPC handlers are set up (they may have been cleaned up on detach or during refresh)
     this.setupIpcEventHandlers();
@@ -1609,6 +1632,7 @@ export class TerminalAdapter {
 
       // Setup resize observer for new container
       this.setupResizeObserver();
+      this.setupScrollGestureListeners();
 
       // Re-setup XTerm event handlers to ensure input works after reattachment
       this.setupXTermEventHandlers();
@@ -1677,6 +1701,7 @@ export class TerminalAdapter {
 
     // Setup resize observer for new container
     this.setupResizeObserver();
+    this.setupScrollGestureListeners();
 
     // Reset command buffer state when reattaching
     this.commandBuffer = '';
@@ -2055,6 +2080,7 @@ export class TerminalAdapter {
       setCachedTerminalScroll(this.workspaceId, this.terminalId, scroll);
     }
     this.cancelPendingScrollSync();
+    this.clearScrollGestureListeners();
 
     this.clearBufferSaveTimer();
     if (this.bufferDirty) {
@@ -2116,6 +2142,7 @@ export class TerminalAdapter {
 
     // Cancel any pending auto-reconnect and heartbeat
     this.cancelPendingScrollSync();
+    this.clearScrollGestureListeners();
     this.savedScrollState = null;
     this.cancelAutoReconnect();
     this.stopHeartbeat();
@@ -2172,14 +2199,6 @@ export class TerminalAdapter {
         logger.error('Error disposing selection handler:', error);
       }
       this.selectionDisposable = null;
-    }
-    if (this.scrollDisposable) {
-      try {
-        this.scrollDisposable.dispose();
-      } catch (error) {
-        logger.error('Error disposing scroll handler:', error);
-      }
-      this.scrollDisposable = null;
     }
 
     // Clean up IPC handlers

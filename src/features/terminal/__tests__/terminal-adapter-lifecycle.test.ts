@@ -264,6 +264,10 @@ describe('TerminalAdapter lifecycle cleanup', () => {
       configurable: true,
       value: (callback: FrameRequestCallback) => setTimeout(callback, 0),
     });
+    Object.defineProperty(window, 'cancelAnimationFrame', {
+      configurable: true,
+      value: (id: number) => clearTimeout(id),
+    });
     (globalThis as any).ResizeObserver = class {
       observe = vi.fn();
       disconnect = vi.fn();
@@ -587,6 +591,10 @@ describe('TerminalAdapter reattach refit', () => {
       configurable: true,
       value: (callback: FrameRequestCallback) => setTimeout(callback, 0),
     });
+    Object.defineProperty(window, 'cancelAnimationFrame', {
+      configurable: true,
+      value: (id: number) => clearTimeout(id),
+    });
     (globalThis as any).ResizeObserver = FakeResizeObserver;
     (globalThis as any).IntersectionObserver = class {
       observe = vi.fn();
@@ -747,6 +755,10 @@ describe('TerminalAdapter cursor suppression on exit', () => {
     Object.defineProperty(window, 'requestAnimationFrame', {
       configurable: true,
       value: (callback: FrameRequestCallback) => setTimeout(callback, 0),
+    });
+    Object.defineProperty(window, 'cancelAnimationFrame', {
+      configurable: true,
+      value: (id: number) => clearTimeout(id),
     });
     (globalThis as any).ResizeObserver = class {
       observe = vi.fn();
@@ -1171,6 +1183,10 @@ describe('TerminalAdapter link clicks', () => {
       configurable: true,
       value: (callback: FrameRequestCallback) => setTimeout(callback, 0),
     });
+    Object.defineProperty(window, 'cancelAnimationFrame', {
+      configurable: true,
+      value: (id: number) => clearTimeout(id),
+    });
     (globalThis as any).ResizeObserver = class {
       observe = vi.fn();
       disconnect = vi.fn();
@@ -1355,6 +1371,10 @@ describe('TerminalAdapter output replay against the daemon cursor contract', () 
       configurable: true,
       value: (callback: FrameRequestCallback) => setTimeout(callback, 0),
     });
+    Object.defineProperty(window, 'cancelAnimationFrame', {
+      configurable: true,
+      value: (id: number) => clearTimeout(id),
+    });
     (globalThis as any).ResizeObserver = class {
       observe = vi.fn();
       disconnect = vi.fn();
@@ -1477,15 +1497,40 @@ describe('TerminalAdapter output replay against the daemon cursor contract', () 
     expect(xterm.scrollToBottom).toHaveBeenCalled();
     expect(xterm.buffer.active.viewportY).toBe(240);
 
-    // 4. User scrolls up immediately after reattach before the post-fit rAF fires:
-    // the pending follow-bottom rAF must be cancelled rather than snapping back to bottom.
+    // 4. Deferred xterm Viewport._sync() onScroll (no user gesture) before the post-fit rAF
+    // must NOT cancel the rAF — the rAF still restores following bottom.
     xterm.buffer.active.baseY = 240;
     xterm.buffer.active.viewportY = 240;
     adapter.detach();
-    await adapter.reattach(sized(800, 180));
+    const c4 = sized(800, 180);
+    await adapter.reattach(c4);
+    xterm.scrollToBottom.mockClear();
+    xterm.buffer.active.viewportY = 180;
+    xterm.scrollHandler?.(180);
+    await settle();
+    expect(xterm.scrollToBottom).toHaveBeenCalled();
+    expect(xterm.buffer.active.viewportY).toBe(240);
+
+    // 5. Real user scroll gesture (wheel) immediately after reattach cancels the pending
+    // post-fit rAF so it does not snap back to bottom.
+    xterm.buffer.active.baseY = 240;
+    xterm.buffer.active.viewportY = 240;
+    adapter.detach();
+    const c5 = sized(800, 180);
+    await adapter.reattach(c5);
+    c5.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
     xterm.scrollToLine(40);
     await settle();
     expect(xterm.buffer.active.viewportY).toBe(40);
+
+    // 6. Live surface handoff (reattach without detach) uses the current live scroll state,
+    // never an older cached entry left over from an earlier detach.
+    xterm.buffer.active.baseY = 240;
+    xterm.buffer.active.viewportY = 90;
+    const c6 = sized(800, 180);
+    await adapter.reattach(c6);
+    await settle();
+    expect(xterm.buffer.active.viewportY).toBe(90);
 
     adapter.dispose();
   });

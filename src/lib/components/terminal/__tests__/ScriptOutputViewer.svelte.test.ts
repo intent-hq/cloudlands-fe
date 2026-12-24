@@ -1391,4 +1391,95 @@ describe('retained output viewer lifecycle', () => {
     expect(t3.buffer.active.viewportY).toBe(90);
     third.unmount();
   });
+
+  it('survives a deferred xterm viewport clamp before post-fit rAF, cancels on user wheel, and does not clobber cache if unmounted mid-reset', async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    const flushOneRaf = () => {
+      const cb = rafQueue.shift();
+      cb?.(performance.now());
+    };
+    const flushRaf = () => {
+      while (rafQueue.length > 0) {
+        flushOneRaf();
+      }
+    };
+
+    const cursor = { runId: 'run-1', bootId: 'boot-1', start: 0, end: 20, logStart: 0 };
+    const snapshot = {
+      scriptId: 's-1',
+      status: 'available' as const,
+      text: '[200 lines]\nline 1\n',
+      data: btoa('line 1\n'),
+      liveOffset: 0,
+      cursor,
+    };
+    retainedReadableRef.value.set(snapshot);
+    const first = render(ScriptOutputViewer, {
+      props: { workspaceId: 'ws-failed', scriptId: 's-1' },
+    });
+    await tick();
+    // Run only initRafId so initXterm() writes output and schedules postFitRafId (pending).
+    flushOneRaf();
+    const t1 = xtermMock.instances[0];
+    t1.buffer.active = { viewportY: 180, baseY: 180 };
+    t1.emitViewport();
+    // Simulate a deferred xterm Viewport._sync() clamp firing onScroll before postFitRafId runs:
+    // without a user gesture, post-fit rAF still runs and restores following/bottom.
+    t1.scrollToBottom.mockClear();
+    t1.buffer.active = { viewportY: 120, baseY: 180 };
+    t1.emitViewport();
+    flushRaf();
+    expect(t1.scrollToBottom).toHaveBeenCalled();
+    expect(t1.buffer.active.viewportY).toBe(180);
+
+    // Now the user scrolls up (real wheel gesture) and we settle on line 45.
+    const host = first.container.querySelector('.xterm-output')!;
+    host.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    t1.buffer.active = { viewportY: 45, baseY: 180 };
+    t1.emitViewport();
+
+    // Start a snapshot replacement that resets xterm (zeroing viewportY/baseY) and holds the write
+    // callback pending; unmounting mid-write must NOT clobber cached line 45 with { following: true, 0 }.
+    t1.reset.mockImplementation(() => {
+      t1.buffer.active = { viewportY: 0, baseY: 0 };
+    });
+    t1.write.mockImplementation(() => {
+      // Intentionally leave write callback uncalled (in-flight write).
+    });
+    retainedReadableRef.value.set({
+      ...snapshot,
+      text: '[220 lines]\nline 1\n',
+      data: btoa('line 1\nmore\n'),
+      cursor: { ...cursor, end: 30, start: 10 },
+    });
+    await tick();
+    first.unmount();
+
+    // Remounting must still restore line 45 (not 0 or bottom).
+    retainedReadableRef.value.set({ scriptId: 's-1', status: 'loading' });
+    const second = render(ScriptOutputViewer, {
+      props: { workspaceId: 'ws-failed', scriptId: 's-1' },
+    });
+    await tick();
+    flushRaf();
+    const t2 = xtermMock.instances[1];
+    t2.write.mockImplementation((_data: string, cb?: () => void) => {
+      t2.buffer.active = { viewportY: 220, baseY: 220 };
+      cb?.();
+    });
+    retainedReadableRef.value.set({
+      ...snapshot,
+      cursor: { ...cursor, end: 30 },
+    });
+    await tick();
+    flushRaf();
+
+    expect(t2.scrollToLine).toHaveBeenCalledWith(45);
+    expect(t2.buffer.active.viewportY).toBe(45);
+    second.unmount();
+  });
 });

@@ -100,6 +100,7 @@
   let xterm: Terminal | null = null;
   let fitAddon: FitAddon | null = null;
   let resizeObserver: ResizeObserver | null = null;
+  let gestureCleanup: (() => void) | null = null;
   let themeManager: TerminalThemeManager | null = null;
   let initRafId: number | null = null;
   let fitRafId: number | null = null;
@@ -206,7 +207,7 @@
   }
 
   function persistScrollState(instance: Terminal): void {
-    if (!scrollRestored || !workspaceId || !scriptId) return;
+    if (!scrollRestored || isApplyingOutput || !workspaceId || !scriptId) return;
     const captured = captureXtermScroll(instance);
     if (!captured) return;
     const { streamKey: key, startedAt } = currentRunIdentity();
@@ -237,6 +238,10 @@
       restoreXtermScroll(instance, target);
       const nextActive = instance.buffer.active;
       scrolledUp = nextActive.viewportY < nextActive.baseY;
+      if (scrollRestored && !isApplyingOutput) {
+        following = nextActive.viewportY >= nextActive.baseY;
+        persistScrollState(instance);
+      }
     });
   }
 
@@ -383,21 +388,50 @@
     });
     resizeObserver.observe(xtermContainer);
 
+    const scrollKeys = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown']);
+    const onUserScrollGesture = () => {
+      if (!scrollRestored || isApplyingOutput) return;
+      userScrolledSinceFit = true;
+      cancelPostFitSync();
+    };
+    const onGestureKeyDown = (event: KeyboardEvent) => {
+      if (scrollKeys.has(event.key)) {
+        onUserScrollGesture();
+      }
+    };
+    const containerForCleanup = xtermContainer;
+    containerForCleanup.addEventListener('wheel', onUserScrollGesture, {
+      passive: true,
+      capture: true,
+    });
+    containerForCleanup.addEventListener('pointerdown', onUserScrollGesture, {
+      passive: true,
+      capture: true,
+    });
+    containerForCleanup.addEventListener('touchstart', onUserScrollGesture, {
+      passive: true,
+      capture: true,
+    });
+    containerForCleanup.addEventListener('keydown', onGestureKeyDown, { capture: true });
+    gestureCleanup = () => {
+      containerForCleanup.removeEventListener('wheel', onUserScrollGesture, { capture: true });
+      containerForCleanup.removeEventListener('pointerdown', onUserScrollGesture, {
+        capture: true,
+      });
+      containerForCleanup.removeEventListener('touchstart', onUserScrollGesture, { capture: true });
+      containerForCleanup.removeEventListener('keydown', onGestureKeyDown, { capture: true });
+    };
+
     const updateScrolledUp = () => {
       const active = xterm?.buffer.active;
       if (!active) return;
       const atBottom = active.viewportY >= active.baseY;
       scrolledUp = !atBottom;
-      if (isApplyingOutput || !scrollRestored) return;
+      if (isApplyingOutput || !scrollRestored || postFitRafId !== null) return;
       following = atBottom;
       persistScrollState(xterm!);
     };
-    xterm.onScroll(() => {
-      if (!isApplyingOutput && scrollRestored) {
-        userScrolledSinceFit = true;
-      }
-      updateScrolledUp();
-    });
+    xterm.onScroll(updateScrolledUp);
     xterm.onWriteParsed(updateScrolledUp);
 
     const snapshot = untrack(() => $retainedOutput$);
@@ -598,6 +632,8 @@
       fitRafId = null;
     }
     cancelPostFitSync();
+    gestureCleanup?.();
+    gestureCleanup = null;
     resizeObserver?.disconnect();
     resizeObserver = null;
     themeManager?.dispose();

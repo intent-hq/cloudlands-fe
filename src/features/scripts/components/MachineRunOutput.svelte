@@ -11,6 +11,7 @@
   import { m } from '$shared/paraglide/messages.js';
   import { scriptOutputToLines } from '$lib/utils/script-output-text';
   import { selectScriptRetainedOutput } from '$store/renderer/slices/scripts/scripts-selectors';
+  import type { ScriptRetainedOutput } from '$store/renderer/slices/scripts/scripts-types';
   import {
     scriptOutputReleased,
     scriptOutputRequested,
@@ -51,6 +52,8 @@
   let lastScrollTop = pendingRestore ? pendingRestore.scrollTop : 0;
   let hasAppliedInitialScroll = false;
   let lastStartedAt: string | null = initialStartedAt;
+  let runGeneration = $state(0);
+  let settledSnapshot = $state.raw<ScriptRetainedOutput | null>(null);
 
   const uid = $props.id();
   const viewerId = `machine-run-${uid}`;
@@ -71,7 +74,10 @@
         chunks: [{ text: output.text, timestamp: '' }],
         dropped: 0,
       }).join('\n');
-    } else if (output?.status === 'unavailable') shown = '';
+      settledSnapshot = output;
+    } else if (output?.status === 'unavailable') {
+      shown = '';
+    }
   });
 
   /** A new request supersedes any read still in flight for this viewer. */
@@ -91,6 +97,7 @@
       following = true;
       lastScrollTop = 0;
       hasAppliedInitialScroll = false;
+      runGeneration = untrack(() => runGeneration) + 1;
     }
     untrack(request);
   });
@@ -114,6 +121,8 @@
   $effect(() => {
     const text = shown;
     const el = scrollEl;
+    void settledSnapshot;
+    void runGeneration;
     if (!el || !text) return;
     if (!hasAppliedInitialScroll) {
       if (pendingRestore && !pendingRestore.following) {

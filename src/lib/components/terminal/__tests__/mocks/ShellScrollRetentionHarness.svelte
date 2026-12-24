@@ -183,14 +183,6 @@
         const active = managed?.adapter?.xterm?.buffer?.active;
         return active ? { viewportY: active.viewportY, baseY: active.baseY } : null;
       },
-      scrollTerminalToLine(line: number) {
-        const managed = (
-          terminalManager as unknown as {
-            terminals: Map<string, { adapter: { xterm: { scrollToLine(n: number): void } } }>;
-          }
-        ).terminals.get(terminalId);
-        managed?.adapter?.xterm?.scrollToLine(line);
-      },
     };
 
     stopOutputSaga = store.runSaga(function* (): SagaGenerator<void> {

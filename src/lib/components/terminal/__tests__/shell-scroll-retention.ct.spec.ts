@@ -158,13 +158,19 @@ test('Terminal retains scrolled-up position and continues tail-following across 
     })
     .toBe(true);
 
-  // Scroll up to line 40, switch away, print more lines, switch back: stays at line 40.
-  await page.evaluate(() => {
-    (
-      window as unknown as { __shellScrollTest: { scrollTerminalToLine(line: number): void } }
-    ).__shellScrollTest.scrollTerminalToLine(40);
-  });
-  await expect.poll(async () => (await getState())?.viewportY).toBe(40);
+  // Scroll up using real mouse wheel, switch away, print more lines, switch back: retains position.
+  const box = await page.locator('.xterm-screen').boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await expect
+    .poll(async () => {
+      // eslint-disable-next-line intent/no-raw-mouse-wheel-in-ct -- xterm 6.0.0 uses a virtual ScrollableElement (no native scrollTop); polled until the viewport scrolls up
+      await page.mouse.wheel(0, -600);
+      const s = await getState();
+      return s !== null && s.viewportY > 0 && s.viewportY < s.baseY - 10;
+    })
+    .toBe(true);
+  const scrolledViewportY = (await getState())!.viewportY;
 
   await component.update({ props: { mode: 'terminal', mounted: false } });
   await expect(page.locator('.xterm-screen')).toHaveCount(0);
@@ -175,5 +181,5 @@ test('Terminal retains scrolled-up position and continues tail-following across 
   });
   await component.update({ props: { mode: 'terminal', mounted: true } });
   await expect(page.locator('.xterm-screen')).toBeVisible();
-  await expect.poll(async () => (await getState())?.viewportY).toBe(40);
+  await expect.poll(async () => (await getState())?.viewportY).toBe(scrolledViewportY);
 });
