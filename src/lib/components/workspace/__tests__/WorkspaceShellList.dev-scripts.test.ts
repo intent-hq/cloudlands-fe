@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => {
     >,
     placements: {} as Record<string, Record<string, 'overlay' | 'panel'>>,
     homeView: null as WorkspaceHomeView | null,
+    remoteScriptsSupported: false,
   };
 });
 
@@ -54,30 +55,25 @@ vi.mock('$store/renderer/store', async () => {
   return createAppStoreMockModule({ state: () => ({}), dispatch: mocks.dispatch });
 });
 
-vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
-  selectAllWorkspaceScriptEntries: () => ({
-    subscribe: (run: (value: never[]) => void) => {
-      run([]);
-      return () => {};
-    },
-  }),
-  selectWorkspaceScriptEntries: workspaceReadable(
-    (workspaceId) => mocks.scripts[workspaceId] ?? [],
-  ),
-  selectWorkspaceScriptOperations: workspaceReadable(
-    (workspaceId) => mocks.operations[workspaceId] ?? {},
-  ),
-  selectScriptListPageState: workspaceReadable(() => ({ loading: false })),
-  selectWorkspaceScriptsInitialized: workspaceReadable(() => true),
-  selectScriptDetectionOperation: workspaceSelector(() => undefined),
-  selectScriptWorkflowOutcome: () => ({
-    subscribe: (run: (value: undefined) => void) => {
-      run(undefined);
-      return () => {};
-    },
-  }),
-}));
+vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => {
+  const { createMockSelector } =
+    await import('$store/renderer/utils/test-helpers/selector-runtime');
+  return {
+    ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
+    selectAllWorkspaceScriptEntries: createMockSelector([]),
+    selectWorkspaceScriptEntries: workspaceSelector(
+      (workspaceId) => mocks.scripts[workspaceId] ?? [],
+    ),
+    selectRemoteScriptsSupported: createMockSelector(() => mocks.remoteScriptsSupported),
+    selectWorkspaceScriptOperations: workspaceSelector(
+      (workspaceId) => mocks.operations[workspaceId] ?? {},
+    ),
+    selectScriptListPageState: workspaceSelector(() => ({ loading: false })),
+    selectWorkspaceScriptsInitialized: workspaceSelector(() => true),
+    selectScriptDetectionOperation: workspaceSelector(() => undefined),
+    selectScriptWorkflowOutcome: createMockSelector(undefined),
+  };
+});
 
 vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOriginal) => ({
   ...(await importOriginal<
@@ -122,6 +118,34 @@ vi.mock('$features/scripts/confirm-script-deletion', () => ({
 vi.mock('$features/layout/panel-layout-adapter', () => ({
   getPanelLayoutManager: mocks.getPanelLayoutManager,
 }));
+
+vi.mock('$features/remote-machines/remote-machines-selectors', async (importOriginal) => {
+  const { createMockSelector } =
+    await import('$store/renderer/utils/test-helpers/selector-runtime');
+  return {
+    ...(await importOriginal<
+      typeof import('$features/remote-machines/remote-machines-selectors')
+    >()),
+    selectRemoteMachine: createMockSelector({
+      id: 'node-mac',
+      name: 'Mac mini',
+      platform: { os: 'macos', arch: 'aarch64' },
+      state: 'connected',
+    }),
+    selectLocalRunnerHostLabel: createMockSelector(null),
+  };
+});
+
+vi.mock('$store/renderer/slices/agent-session/agent-session-selectors', async (importOriginal) => {
+  const { createMockSelector } =
+    await import('$store/renderer/utils/test-helpers/selector-runtime');
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/agent-session/agent-session-selectors')
+    >()),
+    selectAgentSession: createMockSelector(null),
+  };
+});
 
 vi.mock('svelte-fa', async () => ({
   default: (await import('../sidebar/__tests__/mocks/Fa.svelte')).default,
@@ -169,6 +193,7 @@ describe('WorkspaceShellList development script controls', () => {
     vi.clearAllMocks();
     mocks.isCollaborator = false;
     mocks.homeView = null;
+    mocks.remoteScriptsSupported = false;
     mocks.actionContext = 'admitted';
     mocks.scripts = {};
     mocks.operations = {};
@@ -650,5 +675,117 @@ describe('WorkspaceShellList development script controls', () => {
     expect(restart.getAttribute('aria-busy')).toBe('true');
     expect(within(start).getByRole('status')).toBeTruthy();
     expect(within(stop).getByRole('status')).toBeTruthy();
+  });
+
+  describe('remote machine runs', () => {
+    beforeEach(() => {
+      mocks.remoteScriptsSupported = true;
+    });
+
+    it('lists remote machine runs under their script, sorts them above idle scripts, and drives panel/overlay/stop actions', async () => {
+      const remoteScript: ScriptWithState = {
+        ...script('keeper', 'Sleepytroll Keeper', 'idle'),
+        mode: 'service',
+        machineRuns: [
+          {
+            remoteAgentId: 'agent-mac',
+            nodeId: 'node-mac',
+            runtime: { status: 'running', restartCount: 0, pid: 16608 },
+          },
+          {
+            remoteAgentId: 'agent-lost',
+            nodeId: 'node-mac',
+            runtime: {
+              status: 'exited',
+              exitCode: -1,
+              restartCount: 0,
+              error: 'remote-script-lost: the machine disconnected',
+            },
+          },
+        ],
+      };
+      mocks.scripts[WS] = [script('alpha', 'Alpha Build', 'idle'), remoteScript];
+      const { container } = render(WorkspaceShellList, { props: { workspaceId: WS } });
+
+      const scriptIds = Array.from(
+        container.querySelectorAll<HTMLElement>('[data-sidebar-shell-script]'),
+      ).map((el) => el.dataset.sidebarShellScript);
+      expect(scriptIds).toEqual(['keeper', 'alpha']);
+
+      const runningRow = container.querySelector<HTMLElement>(
+        '[data-sidebar-shell-machine-run="keeper:agent-mac"]',
+      )!;
+      expect(runningRow).not.toBeNull();
+      expect(runningRow.dataset.live).toBe('true');
+      expect(runningRow.textContent).toContain('Mac mini');
+      expect(runningRow.textContent).toContain('Running');
+
+      // Clicking the machine run opens it directly in a panel tab with its remoteAgentId.
+      await fireEvent.click(within(runningRow).getByText('Mac mini'));
+      expect(mocks.openUserTab).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'terminal',
+          scriptId: 'keeper',
+          remoteAgentId: 'agent-mac',
+          title: 'Sleepytroll Keeper',
+        }),
+      );
+      expect(mocks.dispatch).toHaveBeenCalledWith({
+        type: 'panelLayout/setScriptTabRun',
+        payload: [WS, 'keeper', 'agent-mac'],
+      });
+
+      mocks.dispatch.mockClear();
+      await fireEvent.click(within(runningRow).getByRole('button', { name: 'Stop' }));
+      expect(mocks.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'scripts/machineRunOperationRequested',
+          payload: expect.arrayContaining([WS, 'keeper', 'agent-mac', 'stop']),
+        }),
+      );
+
+      mocks.dispatch.mockClear();
+      await fireEvent.click(within(runningRow).getByRole('button', { name: 'Actions' }));
+      await fireEvent.click(await screen.findByRole('menuitem', { name: 'Show in bottom bar' }));
+      expect(mocks.dispatch).toHaveBeenCalledWith({
+        type: 'terminals/selectScript',
+        payload: [WS, 'keeper', 'agent-mac'],
+      });
+      expect(mocks.dispatch).toHaveBeenCalledWith({
+        type: 'terminals/open',
+        payload: [WS],
+      });
+
+      const lostRow = container.querySelector<HTMLElement>(
+        '[data-sidebar-shell-machine-run="keeper:agent-lost"]',
+      )!;
+      expect(lostRow.dataset.machineRunStatus).toBe('lost');
+      mocks.dispatch.mockClear();
+      await fireEvent.click(within(lostRow).getByRole('button', { name: 'Remove run' }));
+      expect(mocks.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'scripts/machineRunOperationRequested',
+          payload: expect.arrayContaining([WS, 'keeper', 'agent-lost', 'stop']),
+        }),
+      );
+    });
+
+    it('hides machine runs on older backends without remoteScripts capability', () => {
+      mocks.remoteScriptsSupported = false;
+      mocks.scripts[WS] = [
+        {
+          ...script('keeper', 'Sleepytroll Keeper', 'idle'),
+          machineRuns: [
+            {
+              remoteAgentId: 'agent-mac',
+              nodeId: 'node-mac',
+              runtime: { status: 'running', restartCount: 0 },
+            },
+          ],
+        },
+      ];
+      const { container } = render(WorkspaceShellList, { props: { workspaceId: WS } });
+      expect(container.querySelector('[data-sidebar-shell-machine-run]')).toBeNull();
+    });
   });
 });

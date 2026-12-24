@@ -22,6 +22,8 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import SidebarSectionTabs from '$lib/components/workspace/sidebar/SidebarSectionTabs.svelte';
+  import WorkspaceShellList from '$lib/components/workspace/WorkspaceShellList.svelte';
   import TerminalSidebar from '$lib/components/terminal/TerminalSidebar.svelte';
   import QuakeTerminalOverlay from '$lib/components/terminal/QuakeTerminalOverlay.svelte';
   import { store } from '$store/renderer/store';
@@ -56,6 +58,7 @@
   store.dispatch(
     setWorkspaceEntity({
       id: WorkspaceId(workspaceId),
+      myRole: 'owner',
       title: 'Remote scripts',
       branch: 'preview',
       path: '/preview/project',
@@ -162,6 +165,11 @@
 </script>
 
 <div class="relative flex h-140 w-full gap-6 bg-background p-6 text-foreground">
+  <section class="flex w-64 min-w-0 flex-col gap-3">
+    <h2 class="px-2 type-caption text-muted-foreground">Workspace sidebar</h2>
+    <SidebarSectionTabs {workspaceId} />
+    <WorkspaceShellList {workspaceId} />
+  </section>
   <section class="w-64 min-w-0">
     <h2 class="mb-4 px-3 type-caption text-muted-foreground">Bottom-pane scripts</h2>
     <div class="flex h-80">

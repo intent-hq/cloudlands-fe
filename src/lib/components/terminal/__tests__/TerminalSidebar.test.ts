@@ -344,6 +344,27 @@ describe('TerminalSidebar remote scripts', () => {
     );
   });
 
+  it('sorts a script with a live machine run ahead of idle scripts so it stays visible', () => {
+    remoteScripts.supported = true;
+    const idleScripts = ['a', 'b', 'c', 'd', 'e', 'f'].map((letter) => ({
+      ...withMachineRuns,
+      id: `idle-${letter}`,
+      name: `alpha-${letter}`,
+      runtime: { status: 'idle', restartCount: 0 },
+      machineRuns: undefined,
+    }));
+    scriptEntries.value = [
+      ...idleScripts,
+      { ...withMachineRuns, id: 'z-remote', name: 'zeta-remote' },
+    ];
+    const { container } = render(TerminalSidebar, { props: { workspaceId: 'ws-1' } });
+    const renderedIds = Array.from(container.querySelectorAll<HTMLElement>('[data-script-id]')).map(
+      (el) => el.dataset.scriptId,
+    );
+    expect(renderedIds[0]).toBe('z-remote');
+    expect(machineRun(container, 'agent-remote')).not.toBeNull();
+  });
+
   it('colours each machine run dot like a script row in the same state; lost is amber', () => {
     remoteScripts.supported = true;
     const runtimes = {

@@ -969,8 +969,29 @@ describe('QuakeTerminalOverlay machine runs', () => {
     remoteScripts.supported = false;
     scriptEntries.value = [script(machineRunning)];
     const { container } = render(QuakeTerminalOverlay, { props: { workspaceId: 'ws-1' as any } });
+    expect(container.querySelector('[data-running-machine-run-tab]')).toBeNull();
     await fireEvent.click(screen.getByText('Select machine run'));
     expect(container.querySelector('[data-script-machine]')).toBeNull();
     expect(screen.getByText('http://localhost:3000')).toBeTruthy();
+  });
+
+  it('shows a live remote machine run as a bottom-bar tab even when the backend run is idle', async () => {
+    scriptEntries.value = [
+      {
+        ...script(machineRunning),
+        runtime: { status: 'idle', restartCount: 0 },
+      },
+    ];
+    const { container } = render(QuakeTerminalOverlay, { props: { workspaceId: 'ws-1' as any } });
+    const tab = container.querySelector<HTMLElement>(
+      '[data-running-machine-run-tab="remote-dev:agent-remote"]',
+    );
+    expect(tab).not.toBeNull();
+    expect(tab?.textContent).toContain('dev');
+    await fireEvent.click(tab!);
+    expect(mockDispatch).toHaveBeenCalledWith({
+      type: 'terminals/selectScript',
+      payload: ['ws-1', 'remote-dev', 'agent-remote'],
+    });
   });
 });

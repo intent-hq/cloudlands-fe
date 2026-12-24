@@ -382,6 +382,30 @@ describe('scripts selectors', () => {
     expect(selectRunningScripts.select(state, WS)).toEqual([]);
   });
 
+  it('includes scripts with live remote machineRuns in selectRunningScripts when remoteScripts is supported', () => {
+    const remoteRunning: ScriptWithState = {
+      ...makeScript({
+        id: 'keeper',
+        machineRuns: [
+          {
+            remoteAgentId: 'agent-mac',
+            nodeId: 'node-mac',
+            runtime: makeRuntime({ status: 'running' }),
+          },
+        ],
+      }),
+      runtime: makeRuntime({ status: 'idle' }),
+    };
+    const baseState = makeState({ keeper: remoteRunning });
+    expect(selectRunningScripts.select(baseState, WS)).toEqual([]);
+
+    const supportedState = {
+      ...baseState,
+      principal: { snapshot: { capabilities: { remoteScripts: 1 } } },
+    } as any;
+    expect(selectRunningScripts.select(supportedState, WS)).toEqual([remoteRunning]);
+  });
+
   it('selects scripts initialized state', () => {
     // uninitialized state
     const uninitState = {

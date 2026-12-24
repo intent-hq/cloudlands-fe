@@ -22,7 +22,18 @@ const live = await vi.hoisted(async () => {
       current: null as null | { subscribe: (run: (id: string) => void) => () => void },
     },
     terminals: writable<{ id: string }[]>([]),
-    scripts: writable<{ id: string; runtime: { status: string } }[]>([]),
+    scripts: writable<
+      {
+        id: string;
+        runtime: { status: string };
+        machineRuns?: {
+          remoteAgentId: string;
+          nodeId: string;
+          runtime: { status: string; restartCount: number };
+        }[];
+      }[]
+    >([]),
+    remoteScriptsSupported: writable(true),
     dispatch: vi.fn(),
   };
 });
@@ -76,9 +87,12 @@ vi.mock('$store/renderer/slices/terminals/terminals-selectors', async (importOri
 }));
 
 vi.mock('$store/renderer/slices/scripts/scripts-selectors', async (importOriginal) => {
+  const { createMockSelector } =
+    await import('$store/renderer/utils/test-helpers/selector-runtime');
   return {
     ...(await importOriginal<typeof import('$store/renderer/slices/scripts/scripts-selectors')>()),
-    selectWorkspaceScriptEntries: () => live.scripts,
+    selectWorkspaceScriptEntries: createMockSelector(live.scripts),
+    selectRemoteScriptsSupported: createMockSelector(live.remoteScriptsSupported),
   };
 });
 
@@ -89,12 +103,16 @@ vi.mock('$store/renderer/slices/presence/presence-selectors', async (importOrigi
 
 vi.mock(
   '$store/renderer/slices/workspace-share/workspace-share-selectors',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('$store/renderer/slices/workspace-share/workspace-share-selectors')
-    >()),
-    selectWorkspacePeopleInvites: () => live.invites,
-  }),
+  async (importOriginal) => {
+    const { createMockSelector } =
+      await import('$store/renderer/utils/test-helpers/selector-runtime');
+    return {
+      ...(await importOriginal<
+        typeof import('$store/renderer/slices/workspace-share/workspace-share-selectors')
+      >()),
+      selectWorkspacePeopleInvites: createMockSelector(live.invites),
+    };
+  },
 );
 
 function agent(id: string, overrides: Partial<AgentSession> = {}): AgentSession {
@@ -122,6 +140,7 @@ beforeEach(() => {
   live.hasBrowserTabs.set(false);
   live.terminals.set([]);
   live.scripts.set([]);
+  live.remoteScriptsSupported.set(true);
   live.dispatch.mockClear();
 });
 
@@ -395,5 +414,27 @@ describe('sidebar in-use dots', () => {
     live.scripts.set([]);
     live.terminals.set([{ id: 'terminal-1' }]);
     await waitFor(() => expect(view.getByRole('tab', { name: 'Shells (in use)' })).toBeTruthy());
+  });
+
+  it('marks Shell in use for a live remote machine run when remoteScripts is supported', async () => {
+    const view = render(SidebarSectionTabs, { props: { workspaceId: 'workspace' } });
+    live.scripts.set([
+      {
+        id: 'keeper',
+        runtime: { status: 'idle' },
+        machineRuns: [
+          {
+            remoteAgentId: 'agent-mac',
+            nodeId: 'node-mac',
+            runtime: { status: 'running', restartCount: 0 },
+          },
+        ],
+      },
+    ]);
+    await waitFor(() => expect(dot(view, 'shell')).not.toBeNull());
+    expect(view.getByRole('tab', { name: 'Shells (in use)' })).toBeTruthy();
+
+    live.remoteScriptsSupported.set(false);
+    await waitFor(() => expect(dot(view, 'shell')).toBeNull());
   });
 });

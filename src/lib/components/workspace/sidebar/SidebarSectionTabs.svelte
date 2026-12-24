@@ -49,8 +49,11 @@
   } from '../multi-select-sidebar-tabs';
   import { selectWorkspaceHasBrowserTabs } from '$store/renderer/slices/panel-layout/panel-layout-selectors';
   import { selectTerminalsForWorkspace } from '$store/renderer/slices/terminals/terminals-selectors';
-  import { selectWorkspaceScriptEntries } from '$store/renderer/slices/scripts/scripts-selectors';
-  import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
+  import {
+    selectRemoteScriptsSupported,
+    selectWorkspaceScriptEntries,
+  } from '$store/renderer/slices/scripts/scripts-selectors';
+  import { isScriptLive } from '$features/scripts/utils/script-location';
   import { m } from '$shared/paraglide/messages.js';
   import { getSidebarFlyout } from './sidebar-flyout-context';
   import { selectWorkspaceHasLineage } from '$features/workspace-lineage/workspace-lineage-selectors';
@@ -93,9 +96,10 @@
   const hasBrowserTabs$ = selectWorkspaceHasBrowserTabs(panelLayoutId$);
   const terminals$ = selectTerminalsForWorkspace(workspaceId$);
   const scripts$ = selectWorkspaceScriptEntries(workspaceId$);
+  const remoteScriptsSupported$ = selectRemoteScriptsSupported();
   const hasTerminals = $derived(!$collaborator$ && $terminals$.length > 0);
   const shellInUse = $derived(
-    hasTerminals || $scripts$.some((script) => isLiveScriptStatus(script.runtime.status)),
+    hasTerminals || $scripts$.some((script) => isScriptLive(script, $remoteScriptsSupported$)),
   );
   const hidden$ = selectHiddenSidebarTabIds();
   let menu = $state<(SidebarContextPosition & { tabId: TabId }) | null>(null);
