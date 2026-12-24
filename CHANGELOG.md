@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.498.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.5...v2.498.6) (2026-12-24)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** drop streaming row emptied by removedIds on steer split ([#6201](https://github.com/intent-hq/cloudlands-fe/issues/6201)) ([1e9ec73](https://github.com/intent-hq/cloudlands-fe/commit/1e9ec731252f232d855a4817a8b75dd3cf57267f))
+
 ## [2.498.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.4...v2.498.5) (2026-12-23)
 
 
