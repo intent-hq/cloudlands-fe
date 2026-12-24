@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.498.8](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.7...v2.498.8) (2026-12-24)
+
+
+### 🐛 Bug Fixes
+
+* **browser:** keep background browser ops working on attach and without windows ([#6202](https://github.com/intent-hq/cloudlands-fe/issues/6202)) ([e19c459](https://github.com/intent-hq/cloudlands-fe/commit/e19c459caa279fbd729d178a66c7725069e2ce13))
+
 ## [2.498.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.6...v2.498.7) (2026-12-24)
 
 
