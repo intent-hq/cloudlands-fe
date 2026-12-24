@@ -17,7 +17,9 @@ import {
   destroyBackgroundBrowserHost,
   getBackgroundBrowserHostBackendIds,
   isBackgroundBrowserHostWindow,
+  isCreatingBackgroundBrowserHost,
   markBackgroundBrowserHostWindow,
+  runWhileCreatingBackgroundBrowserHost,
   setBackgroundBrowserHostCreator,
   startBackgroundBrowserHost,
 } from '../background-browser-host';
@@ -119,5 +121,66 @@ describe('background browser host windows (#11974)', () => {
     await expect(startBackgroundBrowserHost('local')).resolves.toBe(true);
     expect(creator).toHaveBeenCalledTimes(2);
     expect(isBackgroundBrowserHostWindow(second)).toBe(true);
+  });
+
+  it('tracks synchronous BrowserWindow creation via runWhileCreatingBackgroundBrowserHost', () => {
+    expect(isCreatingBackgroundBrowserHost()).toBe(false);
+    let observedInside = false;
+    const result = runWhileCreatingBackgroundBrowserHost(() => {
+      observedInside = isCreatingBackgroundBrowserHost();
+      return 'created';
+    });
+    expect(result).toBe('created');
+    expect(observedInside).toBe(true);
+    expect(isCreatingBackgroundBrowserHost()).toBe(false);
+  });
+
+  it('destroys an in-flight host if destroyBackgroundBrowserHost runs before creation resolves', async () => {
+    const staleWin = makeFakeWindow();
+    const freshWin = makeFakeWindow();
+    let resolveStale!: (win: BrowserWindowType) => void;
+    const creator = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<BrowserWindowType>((resolve) => {
+            resolveStale = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(freshWin);
+    setBackgroundBrowserHostCreator(creator);
+
+    const inflight = startBackgroundBrowserHost('remote-1');
+    destroyBackgroundBrowserHost('remote-1');
+
+    // A restart after destroy starts fresh rather than joining the doomed call.
+    await expect(startBackgroundBrowserHost('remote-1')).resolves.toBe(true);
+    expect(getBackgroundBrowserHostBackendIds()).toEqual(['remote-1']);
+
+    // Resolving the stale start destroys its window and leaves the fresh host intact.
+    resolveStale(staleWin);
+    await expect(inflight).resolves.toBe(false);
+    expect(staleWin.destroy).toHaveBeenCalledTimes(1);
+    expect(freshWin.destroy).not.toHaveBeenCalled();
+    expect(getBackgroundBrowserHostBackendIds()).toEqual(['remote-1']);
+  });
+
+  it('destroys an in-flight host if destroyAllBackgroundBrowserHosts runs before creation resolves', async () => {
+    const staleWin = makeFakeWindow();
+    let resolveStale!: (win: BrowserWindowType) => void;
+    setBackgroundBrowserHostCreator(
+      () =>
+        new Promise<BrowserWindowType>((resolve) => {
+          resolveStale = resolve;
+        }),
+    );
+
+    const inflight = startBackgroundBrowserHost('local');
+    destroyAllBackgroundBrowserHosts();
+    resolveStale(staleWin);
+
+    await expect(inflight).resolves.toBe(false);
+    expect(staleWin.destroy).toHaveBeenCalledTimes(1);
+    expect(getBackgroundBrowserHostBackendIds()).toEqual([]);
   });
 });

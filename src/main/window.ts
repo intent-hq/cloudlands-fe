@@ -59,7 +59,10 @@ const logger = new Logger('Main');
 // hud-window.ts and other small modules can read stamps without this
 // module's graph); re-exported here for the existing import sites.
 import { getAppWindows } from './offscreen-window';
-import { markBackgroundBrowserHostWindow } from './background-browser-host';
+import {
+  markBackgroundBrowserHostWindow,
+  runWhileCreatingBackgroundBrowserHost,
+} from './background-browser-host';
 import {
   addMachineToFrame,
   getMachineRailSession,
@@ -923,15 +926,18 @@ export async function createBackgroundBrowserHostWindow(
   backendId: string,
 ): Promise<BrowserWindowType> {
   await whenRendererWindowsAllowed();
-  const window = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    show: false,
-    skipTaskbar: true,
-    focusable: false,
-    hiddenInMissionControl: true,
-    webPreferences: buildRendererWebPreferences(),
-  });
+  const window = runWhileCreatingBackgroundBrowserHost(
+    () =>
+      new BrowserWindow({
+        width: 1280,
+        height: 800,
+        show: false,
+        skipTaskbar: true,
+        focusable: false,
+        hiddenInMissionControl: true,
+        webPreferences: buildRendererWebPreferences(),
+      }),
+  );
   markBackgroundBrowserHostWindow(window, backendId);
   stampWindowWithBackend(window, backendId);
   forwardRendererConsoleToMainLog(window);

@@ -29,6 +29,10 @@ import { Logger } from '../../../shared/logger';
 import { isHudWindow, isTrackedHudWindow } from '../../../main/hud-window';
 import { mainEvents } from '../../../main/main-events';
 import { isOffscreenWindow } from '../../../main/offscreen-window';
+import {
+  isBackgroundBrowserHostWindow,
+  isCreatingBackgroundBrowserHost,
+} from '../../../main/background-browser-host';
 import { getRendererWebContents, getShownRendererWebContents } from '../../../main/window-backend';
 
 const logger = new Logger('HardwareConsoleOwner');
@@ -174,10 +178,18 @@ export function setupConsoleOwnerTracking(): ConsoleOwnerTracker<BrowserWindow> 
   );
   mainEvents.on('machine-rail-shown-changed', (window) => tracker.refreshWindow(window));
   app.on('browser-window-created', (_event, window) => {
-    if (!isOffscreenWindow(window)) tracker.registerWindow(window);
+    if (
+      !isOffscreenWindow(window) &&
+      !isBackgroundBrowserHostWindow(window) &&
+      !isCreatingBackgroundBrowserHost()
+    ) {
+      tracker.registerWindow(window);
+    }
   });
   app.on('browser-window-focus', (_event, window) => {
-    if (!isOffscreenWindow(window)) tracker.handleFocus(window);
+    if (!isOffscreenWindow(window) && !isBackgroundBrowserHostWindow(window)) {
+      tracker.handleFocus(window);
+    }
   });
   ipcMain.handle(GET_OWNER_STATUS_CHANNEL, (event) => ({
     isOwner: tracker.isOwnerWebContentsId(event.sender.id),

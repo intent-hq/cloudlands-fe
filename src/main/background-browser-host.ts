@@ -20,11 +20,41 @@ type BackgroundHostCreator = (backendId: string) => Promise<BrowserWindowType | 
 const backgroundHostWindows = new WeakSet<BrowserWindowType>();
 const hostsByBackend = new Map<string, BrowserWindowType>();
 const pendingStarts = new Map<string, Promise<boolean>>();
+const backendDestroyGeneration = new Map<string, number>();
+let globalDestroyGeneration = 0;
+let creatingBackgroundHost = 0;
 let hostCreator: BackgroundHostCreator | null = null;
+
+function currentDestroyGeneration(backendId: string): { global: number; backend: number } {
+  return {
+    global: globalDestroyGeneration,
+    backend: backendDestroyGeneration.get(backendId) ?? 0,
+  };
+}
 
 /** Whether `window` is a hidden background browser host (excluded from visible app windows). */
 export function isBackgroundBrowserHostWindow(window: BrowserWindowType): boolean {
   return backgroundHostWindows.has(window);
+}
+
+/**
+ * True while `new BrowserWindow(...)` is synchronously constructing a hidden
+ * background browser host. Electron fires `browser-window-created` inside the
+ * constructor before callers can mark the instance, so listeners check this
+ * alongside `isBackgroundBrowserHostWindow(window)`.
+ */
+export function isCreatingBackgroundBrowserHost(): boolean {
+  return creatingBackgroundHost > 0;
+}
+
+/** Run a synchronous `BrowserWindow` construction under the background-host creation guard. */
+export function runWhileCreatingBackgroundBrowserHost<T>(create: () => T): T {
+  creatingBackgroundHost += 1;
+  try {
+    return create();
+  } finally {
+    creatingBackgroundHost -= 1;
+  }
 }
 
 /** Register `window` as the hidden background browser host for `backendId`. */
@@ -58,11 +88,20 @@ export async function startBackgroundBrowserHost(backendId: string): Promise<boo
   const inflight = pendingStarts.get(backendId);
   if (inflight) return inflight;
   const creator = hostCreator;
+  const startGen = currentDestroyGeneration(backendId);
   let pending: Promise<boolean> | null = null;
   pending = (async () => {
     try {
       const window = await creator(backendId);
       if (!window || window.isDestroyed()) return false;
+      const nowGen = currentDestroyGeneration(backendId);
+      if (nowGen.global !== startGen.global || nowGen.backend !== startGen.backend) {
+        if (hostsByBackend.get(backendId) === window) {
+          hostsByBackend.delete(backendId);
+        }
+        window.destroy();
+        return false;
+      }
       if (hostsByBackend.get(backendId) !== window) {
         markBackgroundBrowserHostWindow(window, backendId);
       }
@@ -86,6 +125,8 @@ export function getBackgroundBrowserHostBackendIds(): string[] {
 
 /** Destroy the hidden background browser host for `backendId`, if any. */
 export function destroyBackgroundBrowserHost(backendId: string): void {
+  backendDestroyGeneration.set(backendId, (backendDestroyGeneration.get(backendId) ?? 0) + 1);
+  pendingStarts.delete(backendId);
   const window = hostsByBackend.get(backendId);
   hostsByBackend.delete(backendId);
   if (window && !window.isDestroyed()) {
@@ -95,6 +136,8 @@ export function destroyBackgroundBrowserHost(backendId: string): void {
 
 /** Destroy every live hidden background browser host window (shutdown / non-macOS last close). */
 export function destroyAllBackgroundBrowserHosts(): void {
+  globalDestroyGeneration += 1;
+  pendingStarts.clear();
   for (const backendId of [...hostsByBackend.keys()]) {
     destroyBackgroundBrowserHost(backendId);
   }
@@ -105,4 +148,7 @@ export function __resetBackgroundBrowserHostForTesting(): void {
   hostCreator = null;
   hostsByBackend.clear();
   pendingStarts.clear();
+  backendDestroyGeneration.clear();
+  globalDestroyGeneration = 0;
+  creatingBackgroundHost = 0;
 }

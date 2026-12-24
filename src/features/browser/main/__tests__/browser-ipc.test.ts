@@ -361,19 +361,48 @@ describe('browser:exec IPC workspace routing', () => {
       );
       expect(mainEvents.listenerCount('window-workspace-state-changed')).toBe(0);
     });
+
+    it('does not spawn a standalone hidden host when a frame rail already claimed the backend', async () => {
+      vi.useFakeTimers();
+      try {
+        mocks.hasWorkspaceShellFor.mockReturnValue(false);
+        mocks.startRailMachineRenderer.mockResolvedValue(true);
+        const handler = registerAndGetExecHandler();
+
+        const done = handler({}, { ...openTab, workspaceId: 'ws-slow-rail' });
+
+        await vi.advanceTimersByTimeAsync(25_000);
+        await done;
+
+        expect(mocks.startRailMachineRenderer).toHaveBeenCalledTimes(1);
+        expect(mocks.startBackgroundBrowserHost).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
-  it('destroys a disconnected backend hidden browser host when its client disconnects', async () => {
+  it('destroys hidden hosts for removed and retiring pooled clients on disconnect', async () => {
     const { getBackendClientForConnection } = await import('../../../backend/main/backend.ipc');
-    vi.mocked(getBackendClientForConnection).mockImplementation((id: string) =>
-      id === 'remote-gone' ? undefined : (mocks.backendClient as never),
-    );
-    mocks.getBackgroundBrowserHostBackendIds.mockReturnValue(['local', 'remote-gone']);
+    const retiringClient = { request: vi.fn(), getConfig: vi.fn() };
+    vi.mocked(getBackendClientForConnection).mockImplementation((id: string) => {
+      if (id === 'remote-gone') return undefined;
+      if (id === 'remote-retiring') return retiringClient as never;
+      return mocks.backendClient as never;
+    });
+    mocks.getBackgroundBrowserHostBackendIds.mockReturnValue([
+      'local',
+      'remote-gone',
+      'remote-retiring',
+    ]);
     registerBrowserHandlers();
 
-    mainEvents.emit('backend-client-disconnected', mocks.backendClient as never);
+    mainEvents.emit('backend-client-disconnected', retiringClient as never);
 
-    expect(mocks.destroyBackgroundBrowserHost).toHaveBeenCalledExactlyOnceWith('remote-gone');
+    expect(mocks.destroyBackgroundBrowserHost).toHaveBeenCalledTimes(2);
+    expect(mocks.destroyBackgroundBrowserHost).toHaveBeenCalledWith('remote-gone');
+    expect(mocks.destroyBackgroundBrowserHost).toHaveBeenCalledWith('remote-retiring');
+    expect(mocks.destroyBackgroundBrowserHost).not.toHaveBeenCalledWith('local');
     vi.mocked(getBackendClientForConnection).mockImplementation(() => mocks.backendClient as never);
   });
 

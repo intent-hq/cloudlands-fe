@@ -169,6 +169,7 @@ import {
   destroyAllBackgroundBrowserHosts,
   getBackgroundBrowserHostBackendIds,
   isBackgroundBrowserHostWindow,
+  isCreatingBackgroundBrowserHost,
   setBackgroundBrowserHostCreator,
 } from './background-browser-host';
 import { attachAppCommandHistoryNavigation } from './app-command-navigation';
@@ -819,7 +820,13 @@ const bootFlow = app.whenReady().then(async () => {
 
   mainEvents.on('frame-layout-changed', debouncedSaveWindowSessions);
   app.on('browser-window-created', (_event: Electron.Event, window: BrowserWindowType) => {
-    if (isOffscreenWindow(window)) return;
+    if (
+      isOffscreenWindow(window) ||
+      isBackgroundBrowserHostWindow(window) ||
+      isCreatingBackgroundBrowserHost()
+    ) {
+      return;
+    }
     stampWindowWithBackend(window);
     window.on('resize', debouncedSaveWindowSessions);
     window.on('move', debouncedSaveWindowSessions);
@@ -1276,6 +1283,8 @@ const bootFlow = app.whenReady().then(async () => {
     const liveWindows = (BrowserWindow.getAllWindows() as BrowserWindowType[]).filter(
       (w) =>
         !w.isDestroyed() &&
+        !isOffscreenWindow(w) &&
+        !isBackgroundBrowserHostWindow(w) &&
         !isWebviewPopupWindow(w) &&
         !isDockWindow(w) &&
         !isDockAnnotationWindow(w) &&

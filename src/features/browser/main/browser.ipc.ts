@@ -655,12 +655,13 @@ function shellStartBudgetMs(deadline?: number): number {
  * workspace shell. Half the request budget at most, so the actions keep the
  * rest.
  */
-async function startRailMachineShell(backendId: string, deadline?: number): Promise<void> {
+async function startRailMachineShell(backendId: string, deadline?: number): Promise<boolean> {
   const budget = shellStartBudgetMs(deadline);
-  if (budget <= 0) return;
+  if (budget <= 0) return false;
   const startBy = Date.now() + budget;
-  if (!(await startRailMachineRenderer(backendId, startBy))) return;
+  if (!(await startRailMachineRenderer(backendId, startBy))) return false;
   await waitForWorkspaceShell(backendId, startBy);
+  return true;
 }
 
 /**
@@ -719,8 +720,12 @@ async function ensureBrowserWorkspaceHost(
     return typeof name === 'string' && !TAB_FREE_ACTIONS.has(name);
   });
   if (!touchesTabs) return;
-  if (!hasWorkspaceShellFor(backendId)) await startRailMachineShell(backendId, deadline);
-  if (!hasWorkspaceShellFor(backendId)) await startHiddenBrowserHostShell(backendId, deadline);
+  if (!hasWorkspaceShellFor(backendId)) {
+    const startedRail = await startRailMachineShell(backendId, deadline);
+    if (!startedRail && !hasWorkspaceShellFor(backendId)) {
+      await startHiddenBrowserHostShell(backendId, deadline);
+    }
+  }
   const { windowId, adopted } = adoptWorkspaceForBackgroundHosting(payload.workspaceId, backendId);
   if (adopted) embeddedBrowserCdp.noteWorkspaceAdopted(payload.workspaceId);
   // Log the hosting state per workspace only when it changes: agents retry
@@ -779,7 +784,8 @@ export function registerBrowserHandlers(): void {
   mainEvents.on('backend-client-disconnected', (client) => {
     disposeTunnelManagerForClient(client);
     for (const id of getBackgroundBrowserHostBackendIds()) {
-      if (!getBackendClientForConnection(id)) destroyBackgroundBrowserHost(id);
+      const live = getBackendClientForConnection(id);
+      if (!live || live === client) destroyBackgroundBrowserHost(id);
     }
   });
 
