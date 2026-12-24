@@ -118,7 +118,8 @@ test.beforeAll(async () => {
               export function getWindowIdForWorkspace(workspaceId) {
                 return workspaceId === globalThis.lifetimeActiveWorkspaceId ? BrowserWindow.getAllWindows()[0]?.id : undefined;
               }
-              export function getWindowIdsForWorkspace() { return BrowserWindow.getAllWindows().map(w => w.id); }`;
+              export function getWindowIdsForWorkspace() { return BrowserWindow.getAllWindows().map(w => w.id); }
+              export function getRendererWebContentsForWorkspace() { return BrowserWindow.getAllWindows().map(w => w.webContents); }`;
           if (id === '\0fixture-capture') return 'export const browserCapture = {};';
           if (id === '\0fixture-backend')
             return 'export function getBackendClient() { throw new Error("No daemon in isolated fixture"); }';

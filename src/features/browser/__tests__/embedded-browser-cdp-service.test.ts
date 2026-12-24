@@ -15,6 +15,7 @@ import { ANY_HOST } from '../../system/main/window-workspace-tracking';
 
 const mocks = vi.hoisted(() => ({
   sendToWorkspaceWindows: vi.fn(),
+  getRendererWebContentsForWorkspace: vi.fn(() => [] as unknown[]),
   getAllWebContents: vi.fn(() => [] as unknown[]),
   fromId: vi.fn<(id: number) => unknown>(() => undefined),
   handlers: new Map<string, (event: unknown, data: unknown) => unknown>(),
@@ -38,6 +39,7 @@ vi.mock('electron', () => ({
 
 vi.mock('../../system/main/system.ipc', () => ({
   sendToWorkspaceWindows: mocks.sendToWorkspaceWindows,
+  getRendererWebContentsForWorkspace: mocks.getRendererWebContentsForWorkspace,
 }));
 
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
@@ -1570,6 +1572,82 @@ describe('agent drawing hold', () => {
     expect(wc.backgroundThrottling).toBe(false);
     expect(host.backgroundThrottling).toBe(false);
     expect(service.hasAgentDrawingHold('tab-agent')).toBe(true);
+  });
+
+  // Regression (intent-hq/intent#11974): before a newly opened or unmounted
+  // tab registers, the workspace's hosting renderer must still be unthrottled
+  // and notified so an offscreen guest in an occluded or hidden window can
+  // attach and load, then hand off cleanly when registerTab arrives.
+  it('holds the workspace host unthrottled before registration and hands off cleanly on registerTab', async () => {
+    const service = await loadService();
+    const idleMs = await loadIdleMs();
+    const { guest, host } = heldGuest(95);
+    const otherHost = {
+      id: 9502,
+      backgroundThrottling: true,
+      isDestroyed: () => false,
+      send: vi.fn(),
+    };
+    mocks.getRendererWebContentsForWorkspace.mockReturnValue([host, otherHost]);
+    service.setTabOwner('tab-mounting', 'agent-1');
+
+    const end = service.beginAgentDrawing('tab-mounting', 'agent-1', 'ws-bg');
+
+    expect(service.hasAgentDrawingHold('tab-mounting')).toBe(true);
+    expect(host.backgroundThrottling).toBe(false);
+    expect(otherHost.backgroundThrottling).toBe(false);
+    expect(host.send).toHaveBeenCalledWith(IPC_CHANNELS.BROWSER.CAPTURE_DRAWING, { active: true });
+    expect(agentDrawingMessages(host)).toEqual([{ tabId: 'tab-mounting', active: true }]);
+    expect(agentDrawingMessages(otherHost)).toEqual([{ tabId: 'tab-mounting', active: true }]);
+
+    // Guest registers on `host`: handoff must keep `host` continuously
+    // unthrottled (no CAPTURE_DRAWING active:false flicker), unthrottle the
+    // guest, and release `otherHost`.
+    mocks.fromId.mockReturnValue(guest);
+    service.registerTab('tab-mounting', 95, 'ws-bg');
+
+    expect(guest.backgroundThrottling).toBe(false);
+    expect(host.backgroundThrottling).toBe(false);
+    expect(host.send).not.toHaveBeenCalledWith(IPC_CHANNELS.BROWSER.CAPTURE_DRAWING, {
+      active: false,
+    });
+    expect(otherHost.backgroundThrottling).toBe(true);
+    expect(agentDrawingMessages(otherHost).at(-1)).toEqual({
+      tabId: 'tab-mounting',
+      active: false,
+    });
+
+    end();
+    vi.advanceTimersByTime(idleMs);
+    expect(guest.backgroundThrottling).toBe(true);
+    expect(host.backgroundThrottling).toBe(true);
+    expect(host.send).toHaveBeenCalledWith(IPC_CHANNELS.BROWSER.CAPTURE_DRAWING, { active: false });
+    expect(agentDrawingMessages(host).at(-1)).toEqual({ tabId: 'tab-mounting', active: false });
+    mocks.getRendererWebContentsForWorkspace.mockReturnValue([]);
+  });
+
+  it('releases the pre-mount host hold when the idle window expires without registration', async () => {
+    const service = await loadService();
+    const idleMs = await loadIdleMs();
+    const { host } = heldGuest(96);
+    mocks.getRendererWebContentsForWorkspace.mockReturnValue([host]);
+    service.setTabOwner('tab-never-mounted', 'agent-1');
+
+    const end = service.beginAgentDrawing('tab-never-mounted', 'agent-1', 'ws-bg');
+    expect(host.backgroundThrottling).toBe(false);
+    expect(service.hasAgentDrawingHold('tab-never-mounted')).toBe(true);
+
+    end();
+    vi.advanceTimersByTime(idleMs);
+
+    expect(service.hasAgentDrawingHold('tab-never-mounted')).toBe(false);
+    expect(host.backgroundThrottling).toBe(true);
+    expect(host.send).toHaveBeenCalledWith(IPC_CHANNELS.BROWSER.CAPTURE_DRAWING, { active: false });
+    expect(agentDrawingMessages(host).at(-1)).toEqual({
+      tabId: 'tab-never-mounted',
+      active: false,
+    });
+    mocks.getRendererWebContentsForWorkspace.mockReturnValue([]);
   });
 });
 

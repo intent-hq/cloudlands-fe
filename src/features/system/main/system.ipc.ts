@@ -75,6 +75,7 @@ import {
   WindowSetFullScreenSchema,
 } from '../../../main/ipc-schemas';
 import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { isBackgroundBrowserHostWindow } from '../../../main/background-browser-host';
 import { broadcastToBrowserIpcClients } from '../../../main/browser-ipc-broadcast-adapter';
 import { execFileAsync } from '../../../shared/git/git-env';
 import { getBackendClient, getBackendIdForIpcSender } from '../../backend/main/backend.ipc';
@@ -1206,7 +1207,8 @@ export function setupSystemIPC() {
           return { success: true };
         }
         const survivors = BrowserWindow.getAllWindows().filter(
-          (other) => other !== window && !other.isDestroyed(),
+          (other) =>
+            other !== window && !other.isDestroyed() && !isBackgroundBrowserHostWindow(other),
         );
         // Closing the last window of a remote machine leaves a local one open.
         const machines = isFrame(window)

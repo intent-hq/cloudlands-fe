@@ -61,6 +61,7 @@ vi.mock('../main/embedded-browser-cdp-service', () => ({
     findModelTabByExactUrl: vi.fn().mockResolvedValue(undefined),
     findModelTabByRequestedUrl: vi.fn().mockResolvedValue(undefined),
     setTabOwner: vi.fn(),
+    beginAgentDrawing: vi.fn(() => vi.fn()),
     listAllTabs: vi.fn(async () => {
       const tab = fixture.send.mock.calls.at(-1)?.[2];
       return { tabs: tab ? [{ ...tab, mounted: true }] : [], stale: false };

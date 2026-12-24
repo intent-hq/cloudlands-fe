@@ -1066,7 +1066,7 @@ async function executeAction(
   // window after it ends.
   let endDrawing: (() => void) | undefined;
   if (drawingTabId && agentId) {
-    endDrawing = embeddedBrowserCdp.beginAgentDrawing(drawingTabId, agentId);
+    endDrawing = embeddedBrowserCdp.beginAgentDrawing(drawingTabId, agentId, workspaceId);
   }
   try {
     if ('sessionId' in action) {
@@ -1074,7 +1074,12 @@ async function executeAction(
       browserCapture.assertSessionOwner(action.sessionId, sessionWorkspaceId, agentId);
       if (agentId && !endDrawing && SESSION_DRAWING_ACTIONS.has(action.action)) {
         const sessionTabId = browserCapture.getSessionTabId(action.sessionId, sessionWorkspaceId);
-        if (sessionTabId) endDrawing = embeddedBrowserCdp.beginAgentDrawing(sessionTabId, agentId);
+        if (sessionTabId)
+          endDrawing = embeddedBrowserCdp.beginAgentDrawing(
+            sessionTabId,
+            agentId,
+            sessionWorkspaceId,
+          );
       }
     }
     switch (action.action) {
@@ -1815,6 +1820,9 @@ async function executeAction(
             openTabTarget.tunneled ? action.url : null,
             emulatedSize,
           );
+          // Lift host throttling and offscreen opacity while the new guest
+          // attaches and loads (intent-hq/intent#11974).
+          endDrawing = embeddedBrowserCdp.beginAgentDrawing(effectiveTabId, agentId, workspaceId);
           // A replace adopted an existing tab the renderer never saw an
           // ownerAgentId open-payload for — sync it so the layout persists
           // the ownership (monorepo#2857).
