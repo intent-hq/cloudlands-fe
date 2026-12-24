@@ -1567,6 +1567,75 @@ describe('LiveChatClient.subscribe (standing §7.1 subscription)', () => {
     off();
   });
 
+  it('drops an unpersisted streaming row when removedIds strips all of its blocks on a steer split', async () => {
+    mockChatSubscribe();
+    const client = new LiveChatClient();
+    const seen: Array<{
+      messages: Array<{ id: string; contentBlocks?: Array<{ id?: string; text?: string }> }>;
+      isStreaming: boolean;
+    }> = [];
+    const off = client.subscribe('agent-1', (t) =>
+      seen.push(t as unknown as (typeof seen)[number]),
+    );
+    await flush();
+    snapshotPush('sub-1', 0, SEEDED_SNAPSHOT);
+
+    // Open text block streams on the pre-steer assistant row.
+    deltaPush('sub-1', 1, {
+      added: [
+        {
+          agentId: 'agent-1',
+          messageId: 'asst-before',
+          role: 'assistant',
+          block: { type: 'text', id: 'asst-before:0', text: '1. **PR #404 (`LUL' },
+        },
+      ],
+      updated: [],
+      removedIds: [],
+    });
+
+    // Steer moves the open text block onto `asst-after`; `asst-before` had no
+    // finished blocks, so reconcile strips `asst-before:0` via `removedIds`.
+    deltaPush('sub-1', 2, {
+      added: [
+        {
+          agentId: 'agent-1',
+          messageId: 'asst-after',
+          role: 'assistant',
+          block: { type: 'text', id: 'asst-after:0', text: '1. **PR #404 (`LUL' },
+        },
+      ],
+      updated: [],
+      removedIds: ['asst-before:0'],
+    });
+
+    const afterMove = seen[seen.length - 1];
+    expect(afterMove.messages.map((m) => m.id)).toEqual(['0190a1b2-user', 'asst-after']);
+    expect(afterMove.isStreaming).toBe(true);
+
+    // Terminal settle on `asst-after` must clear `isStreaming` (no lingering empty `asst-before` shell).
+    deltaPush('sub-1', 3, {
+      added: [],
+      updated: [
+        {
+          agentId: 'agent-1',
+          messageId: 'asst-after',
+          role: 'assistant',
+          messageSeq: 2,
+          timestamp: '2026-06-27T01:00:06.000Z',
+          streamingComplete: true,
+          block: { type: 'text', id: 'asst-after:0', text: '1. **PR #404 (`LUL-111`):** done' },
+        },
+      ],
+      removedIds: [],
+    });
+
+    const settled = seen[seen.length - 1];
+    expect(settled.messages.map((m) => m.id)).toEqual(['0190a1b2-user', 'asst-after']);
+    expect(settled.isStreaming).toBe(false);
+    off();
+  });
+
   it('resnapshots on a sequence gap (unsubscribe + fresh chat.subscribe) and recovers', async () => {
     mockChatSubscribe();
     const client = new LiveChatClient();

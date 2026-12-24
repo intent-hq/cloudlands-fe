@@ -762,15 +762,24 @@ export class ChatTranscriptReconciler {
     applyEntityList(delta.updated, false);
     if (delta.removedIds.length > 0) {
       const removed = new Set(delta.removedIds);
-      this.messages = this.messages.map((m) => {
+      const nextMessages: AgentMessage[] = [];
+      for (const m of this.messages) {
         const blocks = m.contentBlocks;
-        if (!blocks || !blocks.some((b) => b.id !== undefined && removed.has(b.id))) return m;
+        if (!blocks || !blocks.some((b) => b.id !== undefined && removed.has(b.id))) {
+          nextMessages.push(m);
+          continue;
+        }
+        const remaining = blocks.filter((b) => b.id === undefined || !removed.has(b.id));
+        if (remaining.length === 0) {
+          continue;
+        }
         touchedMessageIds.add(m.id);
-        return {
+        nextMessages.push({
           ...m,
-          contentBlocks: blocks.filter((b) => b.id === undefined || !removed.has(b.id)),
-        };
-      });
+          contentBlocks: remaining,
+        });
+      }
+      this.messages = nextMessages;
     }
     // A terminal settles its own assistant row. A newer assistant may already
     // be streaming when the old terminal arrives; preserve that live work.
