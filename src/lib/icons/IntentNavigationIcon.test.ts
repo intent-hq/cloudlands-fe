@@ -23,12 +23,11 @@ describe('IntentNavigationIcon', () => {
       'spaces',
       'tabs',
       'settings',
-      'menu',
       'dandelion',
       'sidebar',
     ]);
     expectTypeOf<IntentNavigationIconName>().toEqualTypeOf<
-      'spaces' | 'tabs' | 'settings' | 'menu' | 'dandelion' | 'sidebar'
+      'spaces' | 'tabs' | 'settings' | 'dandelion' | 'sidebar'
     >();
   });
 

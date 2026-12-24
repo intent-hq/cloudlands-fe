@@ -232,7 +232,7 @@
       data-titlebar-menu
     >
       <span class={TITLEBAR_NAVIGATION_GLYPH_CLASS} data-titlebar-navigation-glyph>
-        <IntentNavigationIcon name="menu" size={16} class="pointer-events-none size-4!" />
+        <IntentNavigationIcon name="dandelion" size={16} class="pointer-events-none size-4!" />
       </span>
     </Button>
   </div>

@@ -26,6 +26,6 @@
       if (event.detail === 0) open();
     }}
   >
-    <IntentNavigationIcon name="menu" size={16} class="pointer-events-none size-4!" />
+    <IntentNavigationIcon name="dandelion" size={16} class="pointer-events-none size-4!" />
   </Button>
 </div>
