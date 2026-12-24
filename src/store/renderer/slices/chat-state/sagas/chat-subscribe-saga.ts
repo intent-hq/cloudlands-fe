@@ -617,9 +617,13 @@ function* applyTranscript(
           if (typeof message.id === 'string') transcriptIds.add(message.id);
           if (typeof message.appMessageId === 'string') transcriptIds.add(message.appMessageId);
         }
+        const removedMessageIds = transcript.removedMessageIds?.length
+          ? new Set(transcript.removedMessageIds)
+          : undefined;
         const storeOnly = (session.messages ?? []).filter(
           (message) =>
             !(typeof message.id === 'string' && transcriptIds.has(message.id)) &&
+            !(typeof message.id === 'string' && removedMessageIds?.has(message.id)) &&
             !(
               typeof message.appMessageId === 'string' && transcriptIds.has(message.appMessageId)
             ) &&

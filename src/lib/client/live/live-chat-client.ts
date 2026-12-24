@@ -563,6 +563,7 @@ export class ChatTranscriptReconciler {
   private lastCondensedEventKind?: 'snapshot' | 'timeline_delta' | 'live_delta';
   private lastAppliedAssistantMessageId?: string;
   private lastDeltaBarrier = false;
+  private removedMessageIds = new Set<string>();
 
   constructor(private readonly expectedAgentId?: string) {}
 
@@ -603,6 +604,7 @@ export class ChatTranscriptReconciler {
     this.lastCondensedEventKind = undefined;
     this.lastAppliedAssistantMessageId = undefined;
     this.lastDeltaBarrier = false;
+    this.removedMessageIds.clear();
   }
 
   /**
@@ -655,6 +657,7 @@ export class ChatTranscriptReconciler {
       this.incremental = (payload as ChatSnapshotPayload).deltaEncoding === 'incremental';
       this.initialHistory = undefined;
       this.initialMessageIds.clear();
+      this.removedMessageIds.clear();
       this.expectedSeq = seq + 1;
       this.seeded = true;
       return true;
@@ -711,6 +714,7 @@ export class ChatTranscriptReconciler {
     this.incremental = p.deltaEncoding === 'incremental';
     this.initialHistory = progress;
     this.initialMessageIds = initialIds;
+    this.removedMessageIds.clear();
     if (this.initialHistory?.complete === false) this.nextToken = undefined;
     this.expectedSeq = seq + 1;
     this.seeded = true;
@@ -771,6 +775,7 @@ export class ChatTranscriptReconciler {
         }
         const remaining = blocks.filter((b) => b.id === undefined || !removed.has(b.id));
         if (remaining.length === 0) {
+          this.removedMessageIds.add(m.id);
           continue;
         }
         touchedMessageIds.add(m.id);
@@ -859,6 +864,7 @@ export class ChatTranscriptReconciler {
     this.totalMessages = delta.totalMessages;
     this.streaming =
       delta.turnInFlight || this.messages.some((message) => message.isStreaming === true);
+    this.removedMessageIds.clear();
     this.expectedSeq = seq + 1;
     return 'applied';
   }
@@ -955,6 +961,9 @@ export class ChatTranscriptReconciler {
       ...(this.nextToken !== undefined ? { nextToken: this.nextToken } : {}),
       totalMessages: this.totalMessages,
       isStreaming: this.streaming,
+      ...(this.removedMessageIds.size > 0
+        ? { removedMessageIds: Array.from(this.removedMessageIds) }
+        : {}),
       ...(condensedTimeline ? { condensedTimeline } : {}),
     };
   }
@@ -985,6 +994,7 @@ export class ChatTranscriptReconciler {
 
   /** Upsert one delta entity's block into its owning message. */
   private upsertBlock(entity: ChatDeltaEntity): void {
+    this.removedMessageIds.delete(entity.messageId);
     const streamingComplete = entity.streamingComplete === true;
     let index = this.messages.findIndex((m) => m.id === entity.messageId);
     if (index < 0) {

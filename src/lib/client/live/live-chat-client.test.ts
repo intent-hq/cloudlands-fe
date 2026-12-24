@@ -1609,8 +1609,11 @@ describe('LiveChatClient.subscribe (standing §7.1 subscription)', () => {
       removedIds: ['asst-before:0'],
     });
 
-    const afterMove = seen[seen.length - 1];
+    const afterMove = seen[seen.length - 1] as (typeof seen)[number] & {
+      removedMessageIds?: readonly string[];
+    };
     expect(afterMove.messages.map((m) => m.id)).toEqual(['0190a1b2-user', 'asst-after']);
+    expect(afterMove.removedMessageIds).toEqual(['asst-before']);
     expect(afterMove.isStreaming).toBe(true);
 
     // Terminal settle on `asst-after` must clear `isStreaming` (no lingering empty `asst-before` shell).
