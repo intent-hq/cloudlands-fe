@@ -10,7 +10,7 @@
     variant="ghost"
     size="icon"
     iconOnly
-    class="size-7! text-foreground"
+    class="size-7! text-muted-foreground"
     aria-label={m.ui_dropdownMenu_ariaLabel()}
     aria-haspopup="menu"
     data-titlebar-menu
