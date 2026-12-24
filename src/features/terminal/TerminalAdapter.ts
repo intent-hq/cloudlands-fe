@@ -31,6 +31,14 @@ import {
 } from '$store/renderer/slices/terminals/terminals-slice';
 import type { TerminalTab } from '$store/renderer/slices/terminals/terminals-slice';
 import { selectCodeFontFamilyCSS } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+import {
+  captureXtermScroll,
+  clearCachedTerminalScroll,
+  getCachedTerminalScroll,
+  restoreXtermScroll,
+  setCachedTerminalScroll,
+  type CachedTerminalScroll,
+} from '$lib/components/terminal/shell-scroll-cache';
 
 const logger = new Logger('TerminalAdapter');
 
@@ -106,6 +114,10 @@ export class TerminalAdapter {
   private wasVisible: boolean = true;
   private isVisible: boolean = true;
   private lastFittedSize: { width: number; height: number } | null = null;
+  private savedScrollState: CachedTerminalScroll | null = null;
+  private pendingScrollSyncTarget: CachedTerminalScroll | null = null;
+  private scrollSyncRafId: number | null = null;
+  private isRestoringScroll: boolean = false;
   private resizeDebounceTimer: NodeJS.Timeout | null = null;
   private bufferSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private bufferDirty: boolean = false;
@@ -113,6 +125,7 @@ export class TerminalAdapter {
   private dataDisposable: IDisposable | null = null;
   private resizeDisposable: IDisposable | null = null;
   private selectionDisposable: IDisposable | null = null;
+  private scrollDisposable: IDisposable | null = null;
   private ipcCleanup: (() => void) | null = null; // Cleanup function for IPC handlers
   /** Last PTY output byte written to xterm; survives detach so reattach replays only the gap. */
   private readonly outputCursor: TerminalOutputCursor = {};
@@ -502,6 +515,10 @@ export class TerminalAdapter {
       this.selectionDisposable.dispose();
       this.selectionDisposable = null;
     }
+    if (this.scrollDisposable) {
+      this.scrollDisposable.dispose();
+      this.scrollDisposable = null;
+    }
 
     // Handle custom keyboard shortcuts
     this.xterm.attachCustomKeyEventHandler((event: KeyboardEvent) => {
@@ -623,6 +640,27 @@ export class TerminalAdapter {
 
     // Handle selection - no-op for now, but keep the listener for future features
     this.selectionDisposable = this.xterm.onSelectionChange(() => {});
+
+    // Cancel pending post-fit scroll sync if the user scrolls away before the next frame.
+    this.scrollDisposable =
+      this.xterm.onScroll?.(() => {
+        if (this.isDisposed || this.isRestoringScroll) return;
+        const active = this.xterm.buffer?.active;
+        if (!active) return;
+        const isConsistentWith = (target: CachedTerminalScroll): boolean =>
+          target.following
+            ? active.viewportY >= active.baseY
+            : active.viewportY === Math.min(target.viewportY, active.baseY);
+        if (this.pendingScrollSyncTarget && !isConsistentWith(this.pendingScrollSyncTarget)) {
+          this.cancelPendingScrollSync();
+        }
+        if (this.savedScrollState && this.isVisible && !isConsistentWith(this.savedScrollState)) {
+          const rect = this.container?.getBoundingClientRect();
+          if (rect && rect.width > 0 && rect.height > 0) {
+            this.savedScrollState = null;
+          }
+        }
+      }) ?? null;
   }
 
   /**
@@ -1340,6 +1378,9 @@ export class TerminalAdapter {
     this.isVisible = visible;
     this.wasVisible = visible;
     if (!visible) {
+      const scroll = captureXtermScroll(this.xterm);
+      if (scroll) this.savedScrollState = scroll;
+      this.cancelPendingScrollSync();
       this.xterm.blur();
       this.disconnectLayoutObservers();
       return;
@@ -1348,13 +1389,56 @@ export class TerminalAdapter {
     requestAnimationFrame(() => this.fitTerminalToContainer());
   }
 
+  private cancelPendingScrollSync(): void {
+    this.pendingScrollSyncTarget = null;
+    if (this.scrollSyncRafId !== null) {
+      cancelAnimationFrame(this.scrollSyncRafId);
+      this.scrollSyncRafId = null;
+    }
+  }
+
+  private applyScrollTarget(target: CachedTerminalScroll): void {
+    this.isRestoringScroll = true;
+    try {
+      restoreXtermScroll(this.xterm, target);
+    } finally {
+      this.isRestoringScroll = false;
+    }
+  }
+
+  private restoreScrollAfterFit(target: CachedTerminalScroll | null): void {
+    if (!target || this.isDisposed) return;
+    this.cancelPendingScrollSync();
+    this.applyScrollTarget(target);
+    this.pendingScrollSyncTarget = target;
+    this.scrollSyncRafId = requestAnimationFrame(() => {
+      const pending = this.pendingScrollSyncTarget;
+      this.scrollSyncRafId = null;
+      this.pendingScrollSyncTarget = null;
+      if (this.isDisposed || !pending) return;
+      this.applyScrollTarget(pending);
+    });
+  }
+
   private fitTerminalToContainer(): boolean {
     if (this.isDisposed || !this.isVisible || !this.container) return false;
     const { width, height } = this.container.getBoundingClientRect();
     if (width <= 0 || height <= 0) return false;
-    if (this.lastFittedSize?.width === width && this.lastFittedSize.height === height) return true;
+    const saved = this.savedScrollState;
+    if (this.lastFittedSize?.width === width && this.lastFittedSize.height === height) {
+      if (saved) {
+        this.savedScrollState = null;
+        this.restoreScrollAfterFit(saved);
+      }
+      return true;
+    }
+    const target = saved ?? captureXtermScroll(this.xterm);
     this.fitAddon.fit();
     this.lastFittedSize = { width, height };
+    this.savedScrollState = null;
+    if (saved || target?.following) {
+      this.restoreScrollAfterFit(target);
+    }
     return true;
   }
 
@@ -1412,9 +1496,15 @@ export class TerminalAdapter {
     if (this.isDisposed || this.container !== container) return true;
     if (!this.hasReattachedContainerBox(container)) return false;
     const { width, height } = container.getBoundingClientRect();
+    const target =
+      this.savedScrollState ??
+      getCachedTerminalScroll(this.workspaceId, this.terminalId) ??
+      captureXtermScroll(this.xterm);
     this.fitAddon.fit();
     this.lastFittedSize = { width, height };
     this.xterm.refresh(0, this.xterm.rows - 1);
+    this.savedScrollState = null;
+    this.restoreScrollAfterFit(target);
     return true;
   }
 
@@ -1959,6 +2049,13 @@ export class TerminalAdapter {
    * Detach terminal from container (for reuse)
    */
   detach(): void {
+    const scroll = captureXtermScroll(this.xterm);
+    if (scroll) {
+      this.savedScrollState = scroll;
+      setCachedTerminalScroll(this.workspaceId, this.terminalId, scroll);
+    }
+    this.cancelPendingScrollSync();
+
     this.clearBufferSaveTimer();
     if (this.bufferDirty) {
       void this.saveBuffer();
@@ -2018,6 +2115,8 @@ export class TerminalAdapter {
     this.isDisposed = true;
 
     // Cancel any pending auto-reconnect and heartbeat
+    this.cancelPendingScrollSync();
+    this.savedScrollState = null;
     this.cancelAutoReconnect();
     this.stopHeartbeat();
     this.cancelReattachFit();
@@ -2074,6 +2173,14 @@ export class TerminalAdapter {
       }
       this.selectionDisposable = null;
     }
+    if (this.scrollDisposable) {
+      try {
+        this.scrollDisposable.dispose();
+      } catch (error) {
+        logger.error('Error disposing scroll handler:', error);
+      }
+      this.scrollDisposable = null;
+    }
 
     // Clean up IPC handlers
     if (this.ipcCleanup) {
@@ -2106,6 +2213,7 @@ export class TerminalAdapter {
     this.eventListeners = [];
 
     if (options.killPty !== false) {
+      clearCachedTerminalScroll(this.workspaceId, this.terminalId);
       // Close PTY connection via `terminal.kill` (PROTOCOL §5.13); the daemon
       // emits `terminal:exit` once the PTY is reaped.
       this.terminals.kill(this.terminalId, this.workspaceId).catch((error) => {

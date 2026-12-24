@@ -32,6 +32,15 @@
     streamKey,
     type StreamJoin,
   } from './script-output-join';
+  import {
+    captureXtermScroll,
+    getCachedScriptScroll,
+    isSameScriptRun,
+    restoreXtermScroll,
+    setCachedScriptScroll,
+    type CachedScriptScroll,
+    type XtermScrollTarget,
+  } from './shell-scroll-cache';
 
   import {
     selectScriptById,
@@ -94,6 +103,14 @@
   let themeManager: TerminalThemeManager | null = null;
   let initRafId: number | null = null;
   let fitRafId: number | null = null;
+  let postFitRafId: number | null = null;
+  let lastFittedSize: { width: number; height: number } | null = null;
+  let pendingRestore: CachedScriptScroll | null = null;
+  let awaitingInitialSnapshot = false;
+  let scrollRestored = false;
+  let following = true;
+  let isApplyingOutput = false;
+  let userScrolledSinceFit = false;
 
   // Reactive state from Redux store. Selector readables are created once at
   // component init and follow route-driven prop changes through readable args.
@@ -178,8 +195,126 @@
 
   // ---- xterm lifecycle ----
 
+  function currentRunIdentity(): { streamKey: string | null; startedAt: string | null } {
+    const key = streamJoin
+      ? streamKey(streamJoin.bootId, streamJoin.runId)
+      : shownSnapshot?.cursor
+        ? streamKey(shownSnapshot.cursor.bootId, shownSnapshot.cursor.runId)
+        : null;
+    const startedAt = shownRun ?? untrack(() => runStartedAt);
+    return { streamKey: key, startedAt };
+  }
+
+  function persistScrollState(instance: Terminal): void {
+    if (!scrollRestored || !workspaceId || !scriptId) return;
+    const captured = captureXtermScroll(instance);
+    if (!captured) return;
+    const { streamKey: key, startedAt } = currentRunIdentity();
+    setCachedScriptScroll(workspaceId, scriptId, {
+      following: captured.following,
+      viewportY: captured.viewportY,
+      streamKey: key,
+      startedAt,
+    });
+  }
+
+  function cancelPostFitSync(): void {
+    if (postFitRafId !== null) {
+      cancelAnimationFrame(postFitRafId);
+      postFitRafId = null;
+    }
+  }
+
+  function schedulePostFitScrollSync(instance: Terminal, target: XtermScrollTarget): void {
+    restoreXtermScroll(instance, target);
+    const active = instance.buffer.active;
+    scrolledUp = active.viewportY < active.baseY;
+    cancelPostFitSync();
+    userScrolledSinceFit = false;
+    postFitRafId = requestAnimationFrame(() => {
+      postFitRafId = null;
+      if (xterm !== instance || userScrolledSinceFit) return;
+      restoreXtermScroll(instance, target);
+      const nextActive = instance.buffer.active;
+      scrolledUp = nextActive.viewportY < nextActive.baseY;
+    });
+  }
+
+  function fitAndPreserveScroll(): void {
+    if (!xterm || !fitAddon || !xtermContainer) return;
+    const rect = xtermContainer.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    if (lastFittedSize?.width === rect.width && lastFittedSize.height === rect.height) return;
+    const target: XtermScrollTarget = pendingRestore
+      ? { following: pendingRestore.following, viewportY: pendingRestore.viewportY }
+      : { following, viewportY: xterm.buffer.active.viewportY };
+    fitAddon.fit();
+    lastFittedSize = { width: rect.width, height: rect.height };
+    if (target.following || pendingRestore) {
+      schedulePostFitScrollSync(xterm, target);
+    } else {
+      const active = xterm.buffer.active;
+      scrolledUp = active.viewportY < active.baseY;
+    }
+  }
+
+  function resolveRestoreTarget(
+    replace: boolean,
+    snapshot: ScriptRetainedOutput | undefined,
+  ): XtermScrollTarget {
+    const nextStreamKey = snapshot?.cursor
+      ? streamKey(snapshot.cursor.bootId, snapshot.cursor.runId)
+      : null;
+    const nextStartedAt = untrack(() => runStartedAt);
+    if (pendingRestore) {
+      if (isSameScriptRun(pendingRestore, { streamKey: nextStreamKey, startedAt: nextStartedAt })) {
+        return { following: pendingRestore.following, viewportY: pendingRestore.viewportY };
+      }
+      pendingRestore = null;
+      return { following: true, viewportY: 0 };
+    }
+    if (replace && xterm) {
+      const prev = currentRunIdentity();
+      if (isSameScriptRun(prev, { streamKey: nextStreamKey, startedAt: nextStartedAt })) {
+        return { following, viewportY: xterm.buffer.active.viewportY };
+      }
+      return { following: true, viewportY: 0 };
+    }
+    return { following, viewportY: xterm?.buffer.active.viewportY ?? 0 };
+  }
+
+  function finalizeOutputWrite(
+    instance: Terminal,
+    target: XtermScrollTarget,
+    settled: boolean,
+  ): void {
+    if (xterm !== instance) return;
+    isApplyingOutput = false;
+    schedulePostFitScrollSync(instance, target);
+    if (settled) {
+      awaitingInitialSnapshot = false;
+      pendingRestore = null;
+      scrollRestored = true;
+      following =
+        target.following || instance.buffer.active.viewportY >= instance.buffer.active.baseY;
+      persistScrollState(instance);
+    }
+  }
+
   function initXterm(): void {
     if (!xtermContainer || xterm) return;
+
+    const cached = getCachedScriptScroll(workspaceId, scriptId);
+    const currentStartedAt = untrack(() => runStartedAt);
+    if (cached && isSameScriptRun(cached, { streamKey: null, startedAt: currentStartedAt })) {
+      pendingRestore = cached;
+      following = cached.following;
+    } else {
+      pendingRestore = null;
+      following = true;
+    }
+    scrollRestored = false;
+    lastFittedSize = null;
 
     themeManager = new TerminalThemeManager(xtermContainer);
     const theme = themeManager.getCurrentTheme();
@@ -232,26 +367,41 @@
     // Apply theme
     themeManager.applyTheme(xterm);
 
-    // Fit after a tick to ensure container has dimensions
+    // Fit synchronously before the first write when the container already has
+    // dimensions so wrapping matches the panel and avoids shrinking after write.
+    fitAndPreserveScroll();
+
+    // Fit again on the next frame in case layout finishes after mount.
     fitRafId = requestAnimationFrame(() => {
       fitRafId = null;
-      fitAddon?.fit();
+      fitAndPreserveScroll();
     });
 
     // Resize observer
     resizeObserver = new ResizeObserver(() => {
-      fitAddon?.fit();
+      fitAndPreserveScroll();
     });
     resizeObserver.observe(xtermContainer);
 
     const updateScrolledUp = () => {
       const active = xterm?.buffer.active;
-      scrolledUp = !!active && active.viewportY < active.baseY;
+      if (!active) return;
+      const atBottom = active.viewportY >= active.baseY;
+      scrolledUp = !atBottom;
+      if (isApplyingOutput || !scrollRestored) return;
+      following = atBottom;
+      persistScrollState(xterm!);
     };
-    xterm.onScroll(updateScrolledUp);
+    xterm.onScroll(() => {
+      if (!isApplyingOutput && scrollRestored) {
+        userScrolledSinceFit = true;
+      }
+      updateScrolledUp();
+    });
     xterm.onWriteParsed(updateScrolledUp);
 
     const snapshot = untrack(() => $retainedOutput$);
+    awaitingInitialSnapshot = snapshot?.status === 'loading';
     writeOutput(false, snapshot?.status === 'available' ? snapshot : undefined);
   }
 
@@ -267,8 +417,12 @@
       writeJoined(buffer, snapshot);
       return;
     }
+    const activeXterm = xterm;
+    const target = resolveRestoreTarget(replace, snapshot);
+    const settled = snapshot !== undefined || !awaitingInitialSnapshot;
     streamJoin = null;
-    if (replace) xterm.reset();
+    isApplyingOutput = true;
+    if (replace) activeXterm.reset();
     if (snapshot) {
       shownSnapshot = snapshot;
       shownRun = untrack(() => runStartedAt);
@@ -288,16 +442,27 @@
         ? snapshotRemainderAfterLive(chunkText(0, joined), text)
         : undefined;
     showsSnapshotText = !!snapshot && remainder === undefined && !!text;
+    let snapshotText = '';
     let live: string;
     if (!snapshot) {
       live = chunkText(0);
     } else if (remainder !== undefined) {
       live = chunkText(0, joined) + remainder + chunkText(joined);
     } else {
-      if (text) xterm.write(retainedOutputTerminalText(text));
+      snapshotText = text ? retainedOutputTerminalText(text) : '';
       live = chunkText(joined);
     }
-    if (live) xterm.write(live);
+    const onDone = () => finalizeOutputWrite(activeXterm, target, settled);
+    if (snapshotText && live) {
+      activeXterm.write(snapshotText);
+      activeXterm.write(live, onDone);
+    } else if (snapshotText) {
+      activeXterm.write(snapshotText, onDone);
+    } else if (live) {
+      activeXterm.write(live, onDone);
+    } else {
+      onDone();
+    }
     writtenChunkCount = buffer.dropped + buffer.chunks.length;
   }
 
@@ -309,6 +474,8 @@
    */
   function writeJoined(buffer: ScriptOutputBuffer, snapshot: ScriptRetainedOutput): void {
     if (!xterm || !snapshot.cursor) return;
+    const activeXterm = xterm;
+    const target = resolveRestoreTarget(true, snapshot);
     const key = streamKey(snapshot.cursor.bootId, snapshot.cursor.runId);
     if (unconfirmedStream !== null && unconfirmedStream !== key)
       staleStreams.add(unconfirmedStream);
@@ -318,8 +485,8 @@
     const applied = continues
       ? joinSnapshot(streamJoin, snapshot)
       : joinSnapshot(null, snapshot, bufferedPrefix(buffer.chunks, snapshot.cursor));
-    if (applied.reset) xterm.reset();
-    if (applied.text) xterm.write(applied.text);
+    isApplyingOutput = true;
+    if (applied.reset) activeXterm.reset();
     streamJoin = applied.join;
     shownSnapshot = snapshot;
     shownRun = untrack(() => runStartedAt);
@@ -327,29 +494,42 @@
     const resumeFrom = heldFrom;
     heldFrom = null;
     const readFrom = snapshot.liveOffset ?? 0;
-    if (applied.reset) {
-      writeJoinedChunks(buffer, buffer.dropped, readFrom, readFrom);
+    const chunksText = applied.reset
+      ? collectJoinedChunks(buffer, buffer.dropped, readFrom, readFrom)
+      : collectJoinedChunks(
+          buffer,
+          Math.max(resumeFrom ?? writtenChunkCount, buffer.dropped),
+          readFrom,
+          writtenChunkCount,
+        );
+    const onDone = () => finalizeOutputWrite(activeXterm, target, true);
+    if (applied.text && chunksText) {
+      activeXterm.write(applied.text);
+      activeXterm.write(chunksText, onDone);
+    } else if (applied.text) {
+      activeXterm.write(applied.text, onDone);
+    } else if (chunksText) {
+      activeXterm.write(chunksText, onDone);
     } else {
-      const from = Math.max(resumeFrom ?? writtenChunkCount, buffer.dropped);
-      writeJoinedChunks(buffer, from, readFrom, writtenChunkCount);
+      onDone();
     }
   }
 
   /**
-   * Write buffered chunks from stream index `from` through the join. Chunks
+   * Collect buffered chunks from stream index `from` through the join. Chunks
    * before `readFrom` arrived before the last snapshot read began: one of
    * another run is older than it, and a gap it could not fill is lost output,
    * so the join skips ahead. Notices before `noticesFrom` are already on
    * screen or predate the snapshot. While output is held, positioned chunks
    * wait untouched for the snapshot that settles them.
    */
-  function writeJoinedChunks(
+  function collectJoinedChunks(
     buffer: ScriptOutputBuffer,
     from: number,
     readFrom: number,
     noticesFrom: number,
-  ): void {
-    if (!xterm || !streamJoin) return;
+  ): string {
+    if (!streamJoin) return '';
     let text = '';
     buffer.chunks.forEach((chunk, i) => {
       const index = buffer.dropped + i;
@@ -380,15 +560,35 @@
       heldFrom = index;
       refreshGeneration += 1;
     });
-    if (text) xterm.write(text);
     writtenChunkCount = Math.max(writtenChunkCount, buffer.dropped + buffer.chunks.length);
+    return text;
+  }
+
+  function writeJoinedChunks(
+    buffer: ScriptOutputBuffer,
+    from: number,
+    readFrom: number,
+    noticesFrom: number,
+  ): void {
+    if (!xterm || !streamJoin) return;
+    const text = collectJoinedChunks(buffer, from, readFrom, noticesFrom);
+    if (text) xterm.write(text);
   }
 
   function scrollToEnd(): void {
-    xterm?.scrollToBottom();
+    if (!xterm) return;
+    cancelPostFitSync();
+    pendingRestore = null;
+    scrollRestored = true;
+    following = true;
+    xterm.scrollToBottom();
+    persistScrollState(xterm);
   }
 
   function disposeXterm(): void {
+    if (xterm) {
+      persistScrollState(xterm);
+    }
     if (initRafId !== null) {
       cancelAnimationFrame(initRafId);
       initRafId = null;
@@ -397,6 +597,7 @@
       cancelAnimationFrame(fitRafId);
       fitRafId = null;
     }
+    cancelPostFitSync();
     resizeObserver?.disconnect();
     resizeObserver = null;
     themeManager?.dispose();
@@ -404,6 +605,13 @@
     const terminalToDispose = xterm;
     xterm = null;
     fitAddon = null;
+    lastFittedSize = null;
+    pendingRestore = null;
+    awaitingInitialSnapshot = false;
+    scrollRestored = false;
+    following = true;
+    isApplyingOutput = false;
+    userScrolledSinceFit = false;
     writtenChunkCount = 0;
     streamJoin = null;
     heldFrom = null;
@@ -467,6 +675,16 @@
       writeOutput(true, snapshot.status === 'available' ? snapshot : undefined);
       return;
     }
+    if (
+      xterm &&
+      awaitingInitialSnapshot &&
+      snapshot &&
+      snapshot.status !== 'loading' &&
+      snapshot.liveOffset === undefined
+    ) {
+      finalizeOutputWrite(xterm, resolveRestoreTarget(false, snapshot), true);
+      return;
+    }
     if (!xterm || snapshot?.liveOffset === undefined || snapshot === shownSnapshot) return;
     if (
       snapshot.cursor &&
@@ -490,6 +708,9 @@
           );
         }
         streamJoin = { runId, bootId, next: end, decoder };
+      }
+      if (awaitingInitialSnapshot && snapshot.status !== 'loading') {
+        finalizeOutputWrite(xterm, resolveRestoreTarget(false, snapshot), true);
       }
       return;
     }

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TerminalAdapter } from '../TerminalAdapter';
 import type { TerminalsClient } from '$lib/client';
+import { clearShellScrollCacheForTests } from '$lib/components/terminal/shell-scroll-cache';
 
 /** Build a TerminalsClient stub that swallows daemon traffic for DOM-focused tests. */
 function fakeTerminalsClient(): TerminalsClient {
@@ -36,28 +37,44 @@ vi.mock('@xterm/xterm', () => {
     cols = 80;
     rows = 24;
     options: any = {};
-    buffer = { active: { length: 0, cursorX: 0, cursorY: 0, getLine: vi.fn() } };
+    buffer = {
+      active: { length: 0, cursorX: 0, cursorY: 0, viewportY: 0, baseY: 0, getLine: vi.fn() },
+    };
     open = vi.fn((container: HTMLElement) => container.appendChild(this.element));
     loadAddon = vi.fn();
     attachCustomKeyEventHandler = vi.fn();
     onData = vi.fn(() => ({ dispose: vi.fn() }));
     onResize = vi.fn(() => ({ dispose: vi.fn() }));
     onSelectionChange = vi.fn(() => ({ dispose: vi.fn() }));
+    onScroll = vi.fn((_handler: (ydisp: number) => void) => ({ dispose: vi.fn() }));
     focus = vi.fn();
     blur = vi.fn();
     clear = vi.fn();
     write = vi.fn();
     writeln = vi.fn();
     refresh = vi.fn();
+    scrollToBottom = vi.fn(() => {
+      this.buffer.active.viewportY = this.buffer.active.baseY;
+      this.scrollHandler?.(this.buffer.active.viewportY);
+    });
+    scrollToLine = vi.fn((line: number) => {
+      this.buffer.active.viewportY = Math.max(0, Math.min(line, this.buffer.active.baseY));
+      this.scrollHandler?.(this.buffer.active.viewportY);
+    });
     dispose = vi.fn();
     hasSelection = vi.fn(() => false);
     getSelection = vi.fn(() => '');
     dataHandler?: (data: string) => void;
+    scrollHandler?: (ydisp: number) => void;
 
     constructor(options: any) {
       this.options = options;
       this.onData.mockImplementation((handler: (data: string) => void) => {
         this.dataHandler = handler;
+        return { dispose: vi.fn() };
+      });
+      this.onScroll.mockImplementation((handler: (ydisp: number) => void) => {
+        this.scrollHandler = handler;
         return { dispose: vi.fn() };
       });
       xtermMock.instances.push(this);
@@ -234,6 +251,7 @@ vi.mock('$lib/client/live/backend-transport', async () =>
 
 describe('TerminalAdapter lifecycle cleanup', () => {
   beforeEach(() => {
+    clearShellScrollCacheForTests();
     xtermMock.instances.length = 0;
     fitMock.instances.length = 0;
     vi.clearAllMocks();
@@ -719,6 +737,7 @@ describe('TerminalAdapter reattach refit', () => {
 
 describe('TerminalAdapter cursor suppression on exit', () => {
   beforeEach(() => {
+    clearShellScrollCacheForTests();
     xtermMock.instances.length = 0;
     vi.clearAllMocks();
     Object.defineProperty(window, 'matchMedia', {
@@ -912,6 +931,7 @@ describe('TerminalAdapter cursor suppression on exit', () => {
 
 describe('TerminalAdapter code-font preference wiring', () => {
   beforeEach(() => {
+    clearShellScrollCacheForTests();
     xtermMock.instances.length = 0;
     vi.clearAllMocks();
     fontMock.current =
@@ -1090,6 +1110,7 @@ describe('TerminalAdapter code-font preference wiring', () => {
 
 describe('TerminalAdapter app chord passthrough', () => {
   beforeEach(() => {
+    clearShellScrollCacheForTests();
     xtermMock.instances.length = 0;
     vi.clearAllMocks();
     Object.defineProperty(window, 'matchMedia', {
@@ -1137,6 +1158,7 @@ describe('TerminalAdapter app chord passthrough', () => {
 
 describe('TerminalAdapter link clicks', () => {
   beforeEach(() => {
+    clearShellScrollCacheForTests();
     xtermMock.instances.length = 0;
     webLinksMock.handlers.length = 0;
     handleTerminalLinkClickMock.mockClear();
@@ -1321,6 +1343,7 @@ describe('TerminalAdapter link clicks', () => {
 
 describe('TerminalAdapter output replay against the daemon cursor contract', () => {
   beforeEach(() => {
+    clearShellScrollCacheForTests();
     xtermMock.instances.length = 0;
     fakeDaemon.reset();
     vi.clearAllMocks();
@@ -1373,6 +1396,97 @@ describe('TerminalAdapter output replay against the daemon cursor contract', () 
     fakeDaemon.print('$ ');
 
     expect(written(adapter)).toBe('$ make build\ncompiling\nlinking\ndone\n$ ');
+    adapter.dispose();
+  });
+
+  it('restores scrolled-up viewportY and preserves tail-following across detach/reattach and visibility changes', async () => {
+    const sized = (width: number, height: number) => {
+      const el = document.createElement('div');
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+        width,
+        height,
+        top: 0,
+        right: width,
+        bottom: height,
+        left: 0,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+      return el;
+    };
+
+    const adapter = new TerminalAdapter({
+      workspaceId: 'ws-1',
+      terminalId: 'term-scroll',
+      container: sized(800, 200),
+      appClient: { terminals: fakeTerminalsClient() },
+    });
+    await adapter.initialize(true);
+    const xterm = xtermMock.instances.at(-1)!;
+    const fit = fitMock.instances.at(-1)!.fit;
+
+    // 1. Scrolled up before detach: reattach restores viewportY even if fit drifts it to 0.
+    xterm.buffer.active.baseY = 200;
+    xterm.buffer.active.viewportY = 64;
+    adapter.detach();
+
+    fit.mockImplementationOnce(() => {
+      xterm.buffer.active.viewportY = 0;
+    });
+    await adapter.reattach(sized(800, 200));
+    await settle();
+    expect(xterm.scrollToLine).toHaveBeenCalledWith(64);
+    expect(xterm.buffer.active.viewportY).toBe(64);
+
+    // 2. At the end before detach: reattach keeps following bottom even if fit increases baseY.
+    xterm.buffer.active.viewportY = 200;
+    xterm.scrollToBottom.mockClear();
+    adapter.detach();
+
+    fit.mockImplementationOnce(() => {
+      xterm.buffer.active.baseY = 215;
+      xterm.buffer.active.viewportY = 200;
+    });
+    const reattachContainer = sized(800, 180);
+    await adapter.reattach(reattachContainer);
+    await settle();
+    expect(xterm.scrollToBottom).toHaveBeenCalled();
+    expect(xterm.buffer.active.viewportY).toBe(215);
+
+    // 3. Hidden while at bottom and resized before reveal: stays pinned to bottom after refit.
+    xterm.scrollToBottom.mockClear();
+    adapter.setVisible(false);
+    vi.spyOn(reattachContainer, 'getBoundingClientRect').mockReturnValue({
+      width: 800,
+      height: 140,
+      top: 0,
+      right: 800,
+      bottom: 140,
+      left: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    fit.mockImplementationOnce(() => {
+      xterm.buffer.active.baseY = 240;
+      xterm.buffer.active.viewportY = 215;
+    });
+    adapter.setVisible(true);
+    await settle();
+    expect(xterm.scrollToBottom).toHaveBeenCalled();
+    expect(xterm.buffer.active.viewportY).toBe(240);
+
+    // 4. User scrolls up immediately after reattach before the post-fit rAF fires:
+    // the pending follow-bottom rAF must be cancelled rather than snapping back to bottom.
+    xterm.buffer.active.baseY = 240;
+    xterm.buffer.active.viewportY = 240;
+    adapter.detach();
+    await adapter.reattach(sized(800, 180));
+    xterm.scrollToLine(40);
+    await settle();
+    expect(xterm.buffer.active.viewportY).toBe(40);
+
     adapter.dispose();
   });
 });

@@ -5,8 +5,9 @@
  * `script.output { remoteAgentId }` itself: on open and on each run change,
  * and every few seconds while the run is live, one read at a time.
  */
-import { cleanup, render } from '@testing-library/svelte';
+import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearShellScrollCacheForTests } from '$lib/components/terminal/shell-scroll-cache';
 import { store } from '$store/renderer/store';
 import {
   scriptOutputSnapshotReceived,
@@ -36,6 +37,7 @@ function viewerId(): string {
 }
 
 beforeEach(() => {
+  clearShellScrollCacheForTests();
   store.init();
   store.dispatch(backendReconnected());
   store.dispatch(
@@ -138,5 +140,49 @@ describe('MachineRunOutput', () => {
     expect(requests(spy)).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(16_000);
     expect(requests(spy).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('follows the end by default and preserves a scrolled-up position across unmount and remount', async () => {
+    function configureScrollMetrics(el: HTMLElement, scrollHeight: number, clientHeight = 200) {
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => scrollHeight });
+      Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => clientHeight });
+    }
+
+    const first = render(MachineRunOutput, { workspaceId: WS, scriptId: ID, run: running });
+    const scroller1 = first.container.querySelector<HTMLElement>('[data-machine-run-output]')!;
+    configureScrollMetrics(scroller1, 1000);
+    store.dispatch(scriptOutputSnapshotReceived(WS, ID, viewerId(), 'line 1\nline 2'));
+    await vi.waitFor(() => expect(scroller1.scrollTop).toBe(1000));
+
+    // New polled output while at the end continues to follow.
+    configureScrollMetrics(scroller1, 1400);
+    store.dispatch(scriptOutputSnapshotReceived(WS, ID, viewerId(), 'line 1\nline 2\nline 3'));
+    await vi.waitFor(() => expect(scroller1.scrollTop).toBe(1400));
+
+    // Scroll up, unmount (workspace switch), and remount: returns to 260 instead of 0 or bottom.
+    scroller1.scrollTop = 260;
+    await fireEvent.scroll(scroller1);
+    first.unmount();
+
+    const second = render(MachineRunOutput, { workspaceId: WS, scriptId: ID, run: running });
+    const scroller2 = second.container.querySelector<HTMLElement>('[data-machine-run-output]')!;
+    configureScrollMetrics(scroller2, 1600);
+    store.dispatch(
+      scriptOutputSnapshotReceived(WS, ID, viewerId(), 'line 1\nline 2\nline 3\nline 4'),
+    );
+    await vi.waitFor(() => expect(scroller2.scrollTop).toBe(260));
+    second.unmount();
+
+    // A new run resets to following the bottom.
+    const nextRun: ScriptMachineRun = {
+      ...running,
+      runtime: { ...running.runtime, startedAt: '2026-11-03T09:00:00Z' },
+    };
+    const third = render(MachineRunOutput, { workspaceId: WS, scriptId: ID, run: nextRun });
+    const scroller3 = third.container.querySelector<HTMLElement>('[data-machine-run-output]')!;
+    configureScrollMetrics(scroller3, 900);
+    store.dispatch(scriptOutputSnapshotReceived(WS, ID, viewerId(), 'fresh run output'));
+    await vi.waitFor(() => expect(scroller3.scrollTop).toBe(900));
+    third.unmount();
   });
 });

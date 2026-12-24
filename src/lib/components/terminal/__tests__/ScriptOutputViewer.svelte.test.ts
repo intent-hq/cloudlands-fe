@@ -101,7 +101,9 @@ vi.mock('@xterm/xterm', () => {
     loadAddon = vi.fn();
     attachCustomKeyEventHandler = vi.fn();
     focus = vi.fn();
-    write = vi.fn();
+    write = vi.fn((_data: string, cb?: () => void) => {
+      cb?.();
+    });
     reset = vi.fn();
     dispose = vi.fn();
     hasSelection = vi.fn(() => false);
@@ -111,6 +113,10 @@ vi.mock('@xterm/xterm', () => {
     onWriteParsed = vi.fn((fn: () => void) => this.listen(fn));
     scrollToBottom = vi.fn(() => {
       this.buffer.active.viewportY = this.buffer.active.baseY;
+      this.emitViewport();
+    });
+    scrollToLine = vi.fn((line: number) => {
+      this.buffer.active.viewportY = Math.max(0, Math.min(line, this.buffer.active.baseY));
       this.emitViewport();
     });
     listen(fn: () => void) {
@@ -292,6 +298,7 @@ vi.mock('$lib/components/ui/button/button.svelte', async () => ({
 }));
 
 import ScriptOutputViewer from '../ScriptOutputViewer.svelte';
+import { clearShellScrollCacheForTests } from '../shell-scroll-cache';
 
 /** Text the terminal shows now: every write since its last reset. */
 function textSinceLastReset(terminal: any): string {
@@ -311,6 +318,7 @@ async function waitForXTermInit() {
 
 describe('ScriptOutputViewer.svelte code-font wiring', () => {
   beforeEach(() => {
+    clearShellScrollCacheForTests();
     vi.clearAllMocks();
     xtermMock.instances.length = 0;
     xtermMock.constructorOptions.length = 0;
@@ -498,6 +506,7 @@ describe('ScriptOutputViewer.svelte code-font wiring', () => {
 
 describe('retained output viewer lifecycle', () => {
   beforeEach(() => {
+    clearShellScrollCacheForTests();
     vi.clearAllMocks();
     xtermMock.instances.length = 0;
     xtermMock.constructorOptions.length = 0;
@@ -1217,5 +1226,169 @@ describe('retained output viewer lifecycle', () => {
       returnFocusElement: terminal.textarea,
       hasSelection: expect.any(Function),
     });
+  });
+
+  it('retains a scrolled-up reading position across unmount and remount for the same run', async () => {
+    const cursor = { runId: 'run-1', bootId: 'boot-1', start: 0, end: 20, logStart: 0 };
+    const snapshot = {
+      scriptId: 's-1',
+      status: 'available' as const,
+      text: '[200 lines]\nline 1\nline 200\n',
+      data: btoa('line 1\nline 200\n'),
+      liveOffset: 0,
+      cursor,
+    };
+    retainedReadableRef.value.set(snapshot);
+    const first = render(ScriptOutputViewer, {
+      props: { workspaceId: 'ws-failed', scriptId: 's-1' },
+    });
+    await waitForXTermInit();
+    const t1 = xtermMock.instances[0];
+    t1.buffer.active = { viewportY: 180, baseY: 180 };
+    t1.emitViewport();
+    t1.buffer.active.viewportY = 45;
+    t1.emitViewport();
+    await tick();
+
+    // Switch workspace: unmounts viewer and disposes xterm.
+    first.unmount();
+
+    // Switch back: snapshot loads asynchronously after mount.
+    retainedReadableRef.value.set({ scriptId: 's-1', status: 'loading' });
+    const second = render(ScriptOutputViewer, {
+      props: { workspaceId: 'ws-failed', scriptId: 's-1' },
+    });
+    await waitForXTermInit();
+    const t2 = xtermMock.instances[1];
+    t2.write.mockImplementation((_data: string, cb?: () => void) => {
+      t2.buffer.active = { viewportY: 220, baseY: 220 };
+      cb?.();
+    });
+    retainedReadableRef.value.set({ ...snapshot, cursor: { ...cursor, end: 40 } });
+    await tick();
+
+    expect(t2.scrollToLine).toHaveBeenCalledWith(45);
+    expect(t2.buffer.active.viewportY).toBe(45);
+    expect(screen.queryByTestId('chat-floating-scroll-to-bottom-button')).toBeTruthy();
+    second.unmount();
+  });
+
+  it('keeps cached reading position when unmounted again while the snapshot is still loading', async () => {
+    const cursor = { runId: 'run-1', bootId: 'boot-1', start: 0, end: 20, logStart: 0 };
+    const snapshot = {
+      scriptId: 's-1',
+      status: 'available' as const,
+      text: '[200 lines]\nline 1\n',
+      data: btoa('line 1\n'),
+      liveOffset: 0,
+      cursor,
+    };
+    retainedReadableRef.value.set(snapshot);
+    const first = render(ScriptOutputViewer, {
+      props: { workspaceId: 'ws-failed', scriptId: 's-1' },
+    });
+    await waitForXTermInit();
+    const t1 = xtermMock.instances[0];
+    t1.buffer.active = { viewportY: 60, baseY: 200 };
+    t1.emitViewport();
+    first.unmount();
+
+    // Quick switch back and away before snapshot settles must not clobber line 60.
+    retainedReadableRef.value.set({ scriptId: 's-1', status: 'loading' });
+    const quick = render(ScriptOutputViewer, {
+      props: { workspaceId: 'ws-failed', scriptId: 's-1' },
+    });
+    await waitForXTermInit();
+    quick.unmount();
+
+    // Final return restores line 60 once snapshot arrives.
+    retainedReadableRef.value.set({ scriptId: 's-1', status: 'loading' });
+    const third = render(ScriptOutputViewer, {
+      props: { workspaceId: 'ws-failed', scriptId: 's-1' },
+    });
+    await waitForXTermInit();
+    const t3 = xtermMock.instances[2];
+    t3.write.mockImplementation((_data: string, cb?: () => void) => {
+      t3.buffer.active = { viewportY: 200, baseY: 200 };
+      cb?.();
+    });
+    retainedReadableRef.value.set(snapshot);
+    await tick();
+
+    expect(t3.scrollToLine).toHaveBeenCalledWith(60);
+    third.unmount();
+  });
+
+  it('continues following the end on remount when previously at the end, and resets on a new run', async () => {
+    const cursor1 = { runId: 'run-1', bootId: 'boot-1', start: 0, end: 20, logStart: 0 };
+    retainedReadableRef.value.set({
+      scriptId: 's-1',
+      status: 'available',
+      text: '[200 lines]\nline 1\n',
+      data: btoa('line 1\n'),
+      liveOffset: 0,
+      cursor: cursor1,
+    });
+    const first = render(ScriptOutputViewer, {
+      props: { workspaceId: 'ws-failed', scriptId: 's-1' },
+    });
+    await waitForXTermInit();
+    const t1 = xtermMock.instances[0];
+    t1.buffer.active = { viewportY: 180, baseY: 180 };
+    t1.emitViewport();
+    first.unmount();
+
+    // Return while previously at the end: if viewport lags baseY after replay, pin back to bottom.
+    retainedReadableRef.value.set({ scriptId: 's-1', status: 'loading' });
+    const second = render(ScriptOutputViewer, {
+      props: { workspaceId: 'ws-failed', scriptId: 's-1' },
+    });
+    await waitForXTermInit();
+    const t2 = xtermMock.instances[1];
+    t2.write.mockImplementation((_data: string, cb?: () => void) => {
+      t2.buffer.active = { viewportY: 0, baseY: 210 };
+      cb?.();
+    });
+    retainedReadableRef.value.set({
+      scriptId: 's-1',
+      status: 'available',
+      text: '[220 lines]\nline 1\n',
+      data: btoa('line 1\n'),
+      liveOffset: 0,
+      cursor: { ...cursor1, end: 30 },
+    });
+    await tick();
+
+    expect(t2.scrollToBottom).toHaveBeenCalled();
+    expect(t2.buffer.active.viewportY).toBe(210);
+    // Now scroll up, unmount, and remount with a brand-new runId -> resets to bottom.
+    t2.buffer.active.viewportY = 30;
+    t2.emitViewport();
+    second.unmount();
+
+    retainedReadableRef.value.set({ scriptId: 's-1', status: 'loading' });
+    const third = render(ScriptOutputViewer, {
+      props: { workspaceId: 'ws-failed', scriptId: 's-1' },
+    });
+    await waitForXTermInit();
+    const t3 = xtermMock.instances[2];
+    t3.write.mockImplementation((_data: string, cb?: () => void) => {
+      t3.buffer.active = { viewportY: 0, baseY: 90 };
+      cb?.();
+    });
+    retainedReadableRef.value.set({
+      scriptId: 's-1',
+      status: 'available',
+      text: '[100 lines]\nnew run\n',
+      data: btoa('new run\n'),
+      liveOffset: 0,
+      cursor: { runId: 'run-2', bootId: 'boot-1', start: 0, end: 10, logStart: 0 },
+    });
+    await tick();
+
+    expect(t3.scrollToLine).not.toHaveBeenCalled();
+    expect(t3.scrollToBottom).toHaveBeenCalled();
+    expect(t3.buffer.active.viewportY).toBe(90);
+    third.unmount();
   });
 });
