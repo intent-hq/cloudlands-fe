@@ -12,7 +12,11 @@
   import { prefersReducedMotion, spring } from '$lib/motion';
   import type { ScriptMode, ScriptListEntry } from '$features/scripts/types';
   import { getScriptStatusKind, isLiveScriptStatus } from '$features/scripts/utils/script-status';
-  import { isLostRun, scriptMachineRuns } from '$features/scripts/utils/script-location';
+  import {
+    effectiveScriptSortPriority,
+    isLostRun,
+    scriptMachineRuns,
+  } from '$features/scripts/utils/script-location';
   import MachineRunRow from '$features/scripts/components/MachineRunRow.svelte';
 
   import { selectScriptEntries } from '$store/renderer/slices/scripts/scripts-selectors';
@@ -188,7 +192,7 @@
 
   // Derived
   const hasScripts = $derived($scriptEntries$.length > 0);
-  const sortedScripts = $derived(sortScripts($scriptEntries$));
+  const sortedScripts = $derived(sortScripts($scriptEntries$, $remoteScriptsSupported$));
   const collapsedScriptLimit = $derived(
     $scriptEntries$.length === COLLAPSED_SCRIPT_LIMIT + 1
       ? COLLAPSED_SCRIPT_LIMIT + 1
@@ -319,12 +323,14 @@
   });
 
   // ---- Sort function ----
-  function sortScripts(scripts: ScriptListEntry[]): ScriptListEntry[] {
+  function sortScripts(
+    scripts: ScriptListEntry[],
+    remoteScriptsSupported = $remoteScriptsSupported$,
+  ): ScriptListEntry[] {
     return [...scripts].sort((a, b) => {
-      // Priority: live (starting/running/restarting) > exited > idle
-      const statusPriority = { starting: 0, running: 0, restarting: 0, exited: 1, idle: 2 };
-      const aPriority = statusPriority[a.runtime.status] ?? 3;
-      const bPriority = statusPriority[b.runtime.status] ?? 3;
+      // Priority: live (backend or remote machine run) > exited > idle
+      const aPriority = effectiveScriptSortPriority(a, remoteScriptsSupported);
+      const bPriority = effectiveScriptSortPriority(b, remoteScriptsSupported);
 
       if (aPriority !== bPriority) return aPriority - bPriority;
 
