@@ -1332,4 +1332,91 @@ describe('OffscreenWebviewHost', () => {
     // Still the same mounted element — frozen src, no remount.
     expect(webview.getAttribute('src')).toBe('https://example.test/start');
   });
+
+  // Regression (intent-hq/intent#11974): offscreen guests must register on
+  // did-attach before dom-ready so slow or challenge-gated loads do not time
+  // out as workspace-not-visible, while keeping desiredUrl navigation gated
+  // on dom-ready and avoiding duplicate registration when dom-ready fires.
+  it('registers an offscreen guest on did-attach before dom-ready without double-registering', async () => {
+    layoutsStore.set({ 'ws-bg': browserLayout([{ id: 'tab-slow', url: 'https://slow.test/a' }]) });
+    const { container } = render(OffscreenWebviewHost, {
+      props: { excludedWorkspaceIds: new Set() },
+    });
+    await waitFor(() => expect(mountedTabIds(container)).toEqual(['tab-slow']));
+
+    const webview = container.querySelector(
+      '[data-offscreen-webview-tab="tab-slow"]',
+    ) as HTMLElement & {
+      getWebContentsId?: () => number;
+      getURL?: () => string;
+      loadURL?: (url: string) => Promise<void>;
+    };
+    webview.getWebContentsId = () => 91;
+    webview.getURL = () => 'https://slow.test/a';
+    const loadURL = vi.fn().mockResolvedValue(undefined);
+    webview.loadURL = loadURL;
+
+    webview.dispatchEvent(new Event('did-attach'));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith('browser:register-tab', {
+        tabId: 'tab-slow',
+        webContentsId: 91,
+        workspaceId: 'ws-bg',
+      }),
+    );
+
+    // An external URL change before dom-ready must wait until dom-ready.
+    layoutsStore.set({ 'ws-bg': browserLayout([{ id: 'tab-slow', url: 'https://slow.test/b' }]) });
+    await tick();
+    expect(loadURL).not.toHaveBeenCalled();
+
+    // When dom-ready arrives for the same guest, it does not re-register,
+    // and now syncs the pending desired URL.
+    webview.dispatchEvent(new Event('dom-ready'));
+    await waitFor(() => expect(loadURL).toHaveBeenCalledWith('https://slow.test/b'));
+    const registerCalls = invokeMock.mock.calls.filter(
+      ([channel]) => channel === 'browser:register-tab',
+    );
+    expect(registerCalls).toHaveLength(1);
+  });
+
+  it('registers an offscreen guest on main-frame did-fail-load and ignores subframe failures', async () => {
+    layoutsStore.set({ 'ws-bg': browserLayout([{ id: 'tab-fail', url: 'https://fail.test/' }]) });
+    const { container } = render(OffscreenWebviewHost, {
+      props: { excludedWorkspaceIds: new Set() },
+    });
+    await waitFor(() => expect(mountedTabIds(container)).toEqual(['tab-fail']));
+
+    const webview = container.querySelector(
+      '[data-offscreen-webview-tab="tab-fail"]',
+    ) as HTMLElement & { getWebContentsId?: () => number };
+    webview.getWebContentsId = () => 92;
+
+    webview.dispatchEvent(
+      Object.assign(new Event('did-fail-load'), {
+        isMainFrame: false,
+        errorCode: -105,
+        errorDescription: 'ERR_NAME_NOT_RESOLVED',
+      }),
+    );
+    await tick();
+    expect(
+      invokeMock.mock.calls.filter(([channel]) => channel === 'browser:register-tab'),
+    ).toHaveLength(0);
+
+    webview.dispatchEvent(
+      Object.assign(new Event('did-fail-load'), {
+        isMainFrame: true,
+        errorCode: -105,
+        errorDescription: 'ERR_NAME_NOT_RESOLVED',
+      }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith('browser:register-tab', {
+        tabId: 'tab-fail',
+        webContentsId: 92,
+        workspaceId: 'ws-bg',
+      }),
+    );
+  });
 });

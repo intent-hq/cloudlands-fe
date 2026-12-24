@@ -32,7 +32,8 @@ test('parked main-owned browser views stay out of the transparent tab strip whil
               return 'export class Logger { info() {} debug() {} warn() {} error() {} }';
             if (id === '\0parking-window-routing')
               return `export function sendToWorkspaceWindows() { return { windowCount: 0, browserClientsNotified: false, delivered: false }; }
-                export function getWindowIdsForWorkspace() { return []; }`;
+                export function getWindowIdsForWorkspace() { return []; }
+                export function getRendererWebContentsForWorkspace() { return []; }`;
           },
         },
       ],

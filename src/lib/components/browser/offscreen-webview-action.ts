@@ -117,12 +117,11 @@ export function offscreenWebview(node: HTMLElement, entry: OffscreenWebviewEntry
     }
   };
 
-  const handleDomReady = () => {
-    domReady = true;
+  const registerGuest = () => {
     try {
       webview.setAudioMuted?.(true);
     } catch {
-      // WebView may have been detached between dom-ready and this call.
+      // WebView may not be ready for muting yet or may have been detached.
     }
     try {
       const webContentsId = webview.getWebContentsId();
@@ -153,7 +152,7 @@ export function offscreenWebview(node: HTMLElement, entry: OffscreenWebviewEntry
               tabId: entry.tabId,
               error: err,
             });
-            // Allow a later dom-ready from this guest to retry the
+            // Allow a later attach/dom-ready from this guest to retry the
             // registration instead of leaving the tab unregistered until
             // the guest is recreated.
             if (lastRegisteredWebContentsId === webContentsId) {
@@ -166,8 +165,35 @@ export function offscreenWebview(node: HTMLElement, entry: OffscreenWebviewEntry
         tabId: entry.tabId,
       });
     }
+  };
+
+  const handleDidAttach = () => {
+    registerGuest();
+  };
+
+  const handleDomReady = () => {
+    domReady = true;
+    registerGuest();
     // A desiredUrl update may have arrived before the guest was ready.
     syncDesiredUrl();
+  };
+
+  const handleDidFailLoad = (event: Event) => {
+    const failure = event as Event & {
+      isMainFrame?: boolean;
+      errorCode?: number;
+      errorDescription?: string;
+      validatedURL?: string;
+    };
+    if (failure.isMainFrame === false) return;
+    hostingLogger.info('offscreen guest load failed', {
+      tabId: current.tabId,
+      workspaceId: current.workspaceId,
+      errorCode: failure.errorCode,
+      errorDescription: failure.errorDescription,
+      url: describeUrlForLog(failure.validatedURL ?? current.url),
+    });
+    registerGuest();
   };
 
   const handleDidNavigate = (event: Event) => {
@@ -226,7 +252,9 @@ export function offscreenWebview(node: HTMLElement, entry: OffscreenWebviewEntry
   // follow the live guest (monorepo#3170). Same-guest navigations re-run
   // the handler harmlessly: the id gate skips registerTab and muting is
   // idempotent on the webContents.
+  webview.addEventListener('did-attach', handleDidAttach);
   webview.addEventListener('dom-ready', handleDomReady);
+  webview.addEventListener('did-fail-load', handleDidFailLoad);
   webview.addEventListener('did-navigate', handleDidNavigate);
   // Hash/history navigation does not fire did-navigate; the visible
   // EmbeddedBrowser syncs it too, so mirror it here.
@@ -245,7 +273,9 @@ export function offscreenWebview(node: HTMLElement, entry: OffscreenWebviewEntry
       syncDesiredUrl();
     },
     destroy() {
+      webview.removeEventListener('did-attach', handleDidAttach);
       webview.removeEventListener('dom-ready', handleDomReady);
+      webview.removeEventListener('did-fail-load', handleDidFailLoad);
       webview.removeEventListener('did-navigate', handleDidNavigate);
       webview.removeEventListener('did-navigate-in-page', handleDidNavigateInPage);
       webview.removeEventListener('destroyed', handleDestroyed);

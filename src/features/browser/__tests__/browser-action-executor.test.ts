@@ -2181,7 +2181,7 @@ describe('browser-action-executor', () => {
 
       expect(result.results[0]).toEqual({ action: 'click', success: true, result: { x: 1, y: 2 } });
       expect(embeddedBrowserCdp.input).toHaveBeenCalledWith('tab-1', action, { deadline });
-      expect(embeddedBrowserCdp.beginAgentDrawing).toHaveBeenCalledWith('tab-1', 'agent-1');
+      expect(embeddedBrowserCdp.beginAgentDrawing).toHaveBeenCalledWith('tab-1', 'agent-1', 'ws-1');
     });
 
     it('pins a tab-less input action to the tab whose owner was checked', async () => {
@@ -4074,7 +4074,7 @@ describe('browser-action-executor', () => {
 
       expect(result.success).toBe(true);
       expect(order).toEqual(['begin', 'evaluate', 'end']);
-      expect(embeddedBrowserCdp.beginAgentDrawing).toHaveBeenCalledWith('tab-x', 'agent-1');
+      expect(embeddedBrowserCdp.beginAgentDrawing).toHaveBeenCalledWith('tab-x', 'agent-1', 'ws-1');
     });
 
     it('a failing owner action still ends its drawing hold', async () => {
@@ -4140,6 +4140,7 @@ describe('browser-action-executor', () => {
       expect(embeddedBrowserCdp.beginAgentDrawing).toHaveBeenCalledExactlyOnceWith(
         'tab-session',
         'agent-1',
+        'ws-1',
       );
 
       for (const action of [
@@ -4151,6 +4152,41 @@ describe('browser-action-executor', () => {
       }
       expect(embeddedBrowserCdp.beginAgentDrawing).toHaveBeenCalledOnce();
       vi.mocked(browserCapture.getSessionTabId).mockReturnValue(undefined);
+    });
+
+    // Regression (intent-hq/intent#11974): openTab must hold agent drawing
+    // before awaiting waitForTabRegistration so an offscreen guest in an
+    // occluded or backgrounded window is not throttled during initial mount.
+    it('holds agent drawing during openTab before waiting for tab registration', async () => {
+      const { embeddedBrowserCdp } = await import('../main/embedded-browser-cdp-service');
+      const order: string[] = [];
+      vi.mocked(embeddedBrowserCdp.setTabOwner).mockImplementationOnce(() => {
+        order.push('setOwner');
+      });
+      vi.mocked(embeddedBrowserCdp.beginAgentDrawing).mockImplementationOnce(() => {
+        order.push('begin');
+        return () => order.push('end');
+      });
+      vi.mocked(embeddedBrowserCdp.waitForTabRegistration).mockImplementationOnce(async () => {
+        order.push('waitRegistration');
+        return true;
+      });
+      const openFn = vi.fn(() => ({ success: true, message: 'ok', tabId: 'tab-opened' }));
+
+      const result = await executeActions(
+        { actions: [{ action: 'openTab', url: 'https://example.test/' }] },
+        openFn,
+        'agent-1',
+        'ws-bg',
+      );
+
+      expect(result.success).toBe(true);
+      expect(order).toEqual(['setOwner', 'begin', 'waitRegistration', 'end']);
+      expect(embeddedBrowserCdp.beginAgentDrawing).toHaveBeenCalledWith(
+        'tab-opened',
+        'agent-1',
+        'ws-bg',
+      );
     });
 
     it("user-initiated calls (no agentId) are unrestricted on any agent's tab", async () => {
