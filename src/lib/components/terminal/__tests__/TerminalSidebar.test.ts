@@ -346,7 +346,7 @@ describe('TerminalSidebar remote scripts', () => {
 
   it('sorts a script with a live machine run ahead of idle scripts so it stays visible', () => {
     remoteScripts.supported = true;
-    const idleScripts = ['a', 'b', 'c', 'd', 'e', 'f'].map((letter) => ({
+    const idleScripts = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((letter) => ({
       ...withMachineRuns,
       id: `idle-${letter}`,
       name: `alpha-${letter}`,
@@ -361,6 +361,7 @@ describe('TerminalSidebar remote scripts', () => {
     const renderedIds = Array.from(container.querySelectorAll<HTMLElement>('[data-script-id]')).map(
       (el) => el.dataset.scriptId,
     );
+    expect(renderedIds).toHaveLength(6);
     expect(renderedIds[0]).toBe('z-remote');
     expect(machineRun(container, 'agent-remote')).not.toBeNull();
   });

@@ -1848,7 +1848,6 @@
             {@const runStatus = machineRunStatus(run.runtime)}
             {@const runDotClass = runStatus.kind === 'restarting' ? 'bg-warning' : 'bg-green-500'}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
             <div
               class={cn(
                 'flex items-center gap-1.5 h-full px-2.5 text-sm font-medium text-muted-foreground cursor-pointer transition-all duration-spring-moderate ease-spring-moderate motion-reduce:transition-none min-w-0 max-w-90 whitespace-nowrap group/tab',
@@ -1857,6 +1856,19 @@
               )}
               data-running-machine-run-tab="{script.id}:{run.remoteAgentId}"
               onclick={() => {
+                if (isRunActive) {
+                  handleClose();
+                  setSelectedScript(null);
+                } else {
+                  selectMachineRun(script.id, run.remoteAgentId);
+                  if (!$isOpen && workspaceId) {
+                    appStore.dispatch(openTerminalOverlay(workspaceId));
+                  }
+                }
+              }}
+              onkeydown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
                 if (isRunActive) {
                   handleClose();
                   setSelectedScript(null);
