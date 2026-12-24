@@ -21,20 +21,20 @@ describe('ResourceNotFound', () => {
     expect(screen.getByText('ws-missing-1')).toBeTruthy();
   });
 
-  it('renders "Failed to load <label>" title and detail for kind error', () => {
+  it('renders "Couldn\'t load <label>" title and detail for kind error', () => {
     render(ResourceNotFound, {
       props: {
         kind: 'error' as const,
         resourceLabel: 'Workspace',
         resourceId: 'ws-broken-1',
-        detail: 'Failed to open space: Backend exploded',
+        detail: "Couldn't open space: Backend exploded",
         onNavigateAway: vi.fn(),
       },
     });
 
-    expect(screen.getByRole('heading').textContent?.trim()).toBe('Failed to load workspace');
+    expect(screen.getByRole('heading').textContent?.trim()).toBe("Couldn't load workspace");
     expect(screen.getByText('ws-broken-1')).toBeTruthy();
-    expect(screen.getByText('Failed to open space: Backend exploded')).toBeTruthy();
+    expect(screen.getByText("Couldn't open space: Backend exploded")).toBeTruthy();
   });
 
   it('omits resource id and detail when not provided', () => {
@@ -59,7 +59,7 @@ describe('ResourceNotFound', () => {
       },
     });
 
-    expect(screen.getByRole('heading').textContent?.trim()).toBe('Failed to load note');
+    expect(screen.getByRole('heading').textContent?.trim()).toBe("Couldn't load note");
   });
 
   it('renders as a polite status region with an h1 by default and a decorative icon', () => {

@@ -12,8 +12,11 @@
     selectSettingsFormError,
   } from '$store/renderer/slices/settings-events/settings-events-selectors';
   import { pushSettingsRequested } from '$store/renderer/slices/push-settings/push-settings-slice';
-  import { SettingsForm, defineSettings } from '$lib/components/patterns/settings';
-  import { pushStatusLine } from '$features/settings/push-status-line';
+  import {
+    SETTINGS_WELL_CLASS,
+    SettingsForm,
+    defineSettings,
+  } from '$lib/components/patterns/settings';
 
   const identity = { formId: crypto.randomUUID(), sessionId: crypto.randomUUID() };
   const form$ = selectSettingsForm(identity);
@@ -25,15 +28,6 @@
   const known = $derived(typeof values.enabled === 'boolean');
   const saving = $derived($save$?.status === 'pending');
   const enabled = $derived(draftEnabled ?? values.enabled === true);
-  const status = $derived(
-    saving || !known
-      ? undefined
-      : (pushStatusLine({
-          enabled: values.enabled === true,
-          linkedDevices: typeof values.linkedDevices === 'number' ? values.linkedDevices : null,
-          publishing: values.publishing === true,
-        }) ?? undefined),
-  );
 
   $effect(() => {
     if (!$save$ || $save$.status === 'pending' || draftEnabled === null) return;
@@ -88,8 +82,6 @@
               set: handleToggle,
               busy: () => !loaded,
               disabled: () => !known || saving,
-              status: () => status,
-              statusTone: 'subtle',
               error: () => $error$ || undefined,
             },
           ],
@@ -100,7 +92,7 @@
 </script>
 
 {#if values.supported !== false}
-  <div data-push-settings class="min-w-0 w-full">
+  <div data-push-settings class={SETTINGS_WELL_CLASS}>
     <SettingsForm {schema} embedded compact={false} />
   </div>
 {/if}

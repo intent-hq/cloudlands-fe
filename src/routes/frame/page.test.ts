@@ -60,7 +60,7 @@ const SAMPLE_RAIL: FrameRailSnapshot = {
       id: 'local',
       isLocal: true,
       guest: false,
-      label: 'This computer',
+      label: 'This machine',
       known: true,
       selected: true,
       status: 'connected',
@@ -116,7 +116,7 @@ it('hydrates rail and backdrop, applies theme and locale, and updates labels whe
   expect(items).toHaveLength(2);
   expect(document.documentElement.style.getPropertyValue('color-scheme')).toBe('dark');
   expect(document.documentElement.style.getPropertyValue('--custom-accent')).toBe('210 50% 50%');
-  expect(items[0].getAttribute('aria-label')).toBe('This computer');
+  expect(items[0].getAttribute('aria-label')).toBe('This machine');
 
   pushBackdrop({
     background: 'rgb(250, 250, 250)',
@@ -129,7 +129,7 @@ it('hydrates rail and backdrop, applies theme and locale, and updates labels whe
     expect(document.documentElement.style.getPropertyValue('color-scheme')).toBe('light');
     expect(document.documentElement.style.getPropertyValue('--custom-accent')).toBe('');
     const refreshed = screen.getAllByTestId('machine-rail-item');
-    expect(refreshed[0].getAttribute('aria-label')).not.toBe('This computer');
+    expect(refreshed[0].getAttribute('aria-label')).not.toBe('This machine');
   });
 });
 
@@ -258,7 +258,7 @@ it('blocks rail interaction while a window scrim is open and restores it when th
   await fireEvent.pointerEnter(localEntry);
   await vi.advanceTimersByTimeAsync(350);
   expect(bridge.setTooltip).toHaveBeenCalledWith(
-    expect.objectContaining({ label: 'This computer' }),
+    expect.objectContaining({ label: 'This machine' }),
   );
   vi.useRealTimers();
 

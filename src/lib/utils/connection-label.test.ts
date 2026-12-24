@@ -15,15 +15,15 @@ it('preserves the accepted collaboration name while retaining personal alias pre
 });
 
 it.each([' Clément’s Mac Studio ', undefined, null, ''])(
-  'labels the local machine "This computer" on screen (machine name %j)',
+  'labels the local machine "This machine" on screen (machine name %j)',
   (machineName) => {
-    expect(formatLocalMachineLabel({ machineName })).toBe('This computer');
+    expect(formatLocalMachineLabel({ machineName })).toBe('This machine');
   },
 );
 
 const savedRemote = { label: 'intent1', host: '192.0.2.9', port: 5181, hostname: null };
 
-it('labels the local row This computer and every saved connection by its plain name', () => {
+it('labels the local row This machine and every saved connection by its plain name', () => {
   expect(formatMachineRowLabel({ ...savedRemote, id: 'intent1', isLocal: false }, 'intent1')).toBe(
     'intent1',
   );
@@ -35,5 +35,5 @@ it('labels the local row This computer and every saved connection by its plain n
       { ...savedRemote, id: 'local', isLocal: true, machineName: 'MacBook Pro' },
       'local',
     ),
-  ).toBe('This computer');
+  ).toBe('This machine');
 });

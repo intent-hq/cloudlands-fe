@@ -8,7 +8,11 @@
     selectHostMembershipState,
   } from '$store/renderer/slices/host-membership/host-membership-selectors';
   import { selectLabsMultiplayerEnabled } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
+  import type { Snippet } from 'svelte';
   import HostMembershipSettings from './HostMembershipSettings.svelte';
+
+  let { before }: { /** Rows above the people list (the machine name). */ before?: Snippet } =
+    $props();
 
   const principal$ = selectPrincipalState();
   const connection$ = selectPrincipalConnectionContext();
@@ -56,6 +60,6 @@
 
 {#if presentation}
   {#key presentation.lifetime}
-    <HostMembershipSettings context={presentation.context} {suspended} />
+    <HostMembershipSettings context={presentation.context} {suspended} {before} />
   {/key}
 {/if}

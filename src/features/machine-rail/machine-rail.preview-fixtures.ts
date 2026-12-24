@@ -17,7 +17,35 @@ type Scenario =
   | 'retained-home'
   | 'missing-secondary'
   | 'pending-home'
-  | 'status-marks';
+  | 'status-marks'
+  | 'cloud-tenants';
+
+/** A cloud tenant of the Intent account (Labs) in one of its rail states. */
+function cloudTenant(
+  tenantId: string,
+  label: string,
+  problem: NonNullable<ConnectionRecord['cloud']>['problem'],
+): ConnectionRecord {
+  return {
+    id: `cloud:${tenantId}`,
+    label,
+    accent: 'violet',
+    host: `${tenantId}.cloud.intentapp.dev`,
+    port: 443,
+    fingerprint: null,
+    isLocal: false,
+    status: problem ? 'disconnected' : 'connected',
+    detectedDeviceKind: 'cloudVm',
+    cloud: { tenantId, role: 'member', problem },
+  };
+}
+
+const CLOUD_TENANTS = [
+  cloudTenant('tacme', 'Acme', null),
+  cloudTenant('tlab', 'Research lab', 'signed-out'),
+  cloudTenant('told', 'Old team', 'access-removed'),
+  cloudTenant('tsusp', 'Paused', 'unavailable'),
+];
 
 function connection(id: string, label: string): ConnectionRecord {
   return {
@@ -97,11 +125,12 @@ export function createMachineRailPreview(onSelect: (id: string) => void) {
                   connection('saved-machine', 'Saved machine'),
                 ]
               : []),
+            ...(scenario === 'cloud-tenants' ? CLOUD_TENANTS : []),
           ],
           activeId: 'cloud-machine',
           windowBackendId: 'cloud-machine',
           pinnedVersion: '0.10.0',
-          connectedIds: ['cloud-machine', 'home-machine'],
+          connectedIds: ['cloud-machine', 'home-machine', 'cloud:tacme'],
         }),
       );
       appStore.dispatch(
@@ -114,14 +143,18 @@ export function createMachineRailPreview(onSelect: (id: string) => void) {
       appStore.dispatch(
         machineRailStateReceived({
           enabled: true,
-          machineIds: [
-            'home-machine',
-            'cloud-machine',
-            scenario === 'missing-secondary' ? 'unknown-machine' : 'offline-machine',
-            guest.id,
-          ],
-          selectedId: 'cloud-machine',
-          shownId: 'cloud-machine',
+          // Exactly four rail items in every scenario (the preview's capture readiness).
+          machineIds:
+            scenario === 'cloud-tenants'
+              ? CLOUD_TENANTS.map((t) => t.id)
+              : [
+                  'home-machine',
+                  'cloud-machine',
+                  scenario === 'missing-secondary' ? 'unknown-machine' : 'offline-machine',
+                  guest.id,
+                ],
+          selectedId: scenario === 'cloud-tenants' ? 'cloud:tacme' : 'cloud-machine',
+          shownId: scenario === 'cloud-tenants' ? 'cloud:tacme' : 'cloud-machine',
           pendingId: scenario === 'pending-home' ? 'home-machine' : '',
           degradedIds: scenario === 'status-marks' ? ['cloud-machine'] : [],
         }),

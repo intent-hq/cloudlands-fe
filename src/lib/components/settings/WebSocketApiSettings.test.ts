@@ -704,7 +704,7 @@ describe('WebSocketApiSettings', () => {
 
       await waitFor(() => {
         expect(ipcMocks.invoke).toHaveBeenCalledWith('connections:publish-self');
-        expect(mockToast.success).toHaveBeenCalledWith('Backend published to iCloud Keychain');
+        expect(mockToast.success).toHaveBeenCalledWith('Host published to iCloud Keychain');
       });
       // No opt-in modal is ever shown.
       expect(screen.queryByRole('dialog')).toBeNull();
@@ -838,7 +838,7 @@ describe('WebSocketApiSettings', () => {
 
       await waitFor(() => {
         expect(ipcMocks.invoke).toHaveBeenCalledWith('connections:unpublish-self');
-        expect(mockToast.success).toHaveBeenCalledWith('Backend removed from iCloud Keychain');
+        expect(mockToast.success).toHaveBeenCalledWith('Host removed from iCloud Keychain');
       });
       // No confirmation modal — the removal is silent and automatic.
       expect(screen.queryByRole('dialog')).toBeNull();

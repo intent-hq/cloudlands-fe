@@ -18,6 +18,7 @@
   let lightboxOpen = $state(false);
   let imageActionsOpen = $state(false);
   let openerElement: HTMLElement | null = $state(null);
+  let galleryOpener: HTMLElement | null = $state(null);
   let failedImageUrl = $state<string | null>(null);
   let configuredWorkspaceId = $derived<string | undefined>(extension.options.workspaceId);
   let workspaceFile = $derived(parseWorkspaceFileImageUrl(imageUrl));
@@ -37,9 +38,9 @@
   function openLightbox(event: MouseEvent | KeyboardEvent) {
     event.preventDefault();
     event.stopPropagation();
+    galleryOpener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
     // Editable notes refocus through ProseMirror on close; a DOM focus would drop the selection.
-    openerElement =
-      !editor.isEditable && event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    openerElement = editor.isEditable ? null : galleryOpener;
     lightboxOpen = true;
   }
 
@@ -51,8 +52,9 @@
   }
 
   // Leave the image selected in an editable note so Delete or a drag acts on it.
-  function reselectImage() {
-    if (!editor.isEditable) return;
+  function reselectImage({ handoff }: { handoff: boolean }) {
+    // An arrow key moved to another image; its lightbox keeps focus.
+    if (handoff || !editor.isEditable) return;
     const pos = getPos();
     if (typeof pos === 'number') editor.chain().setNodeSelection(pos).focus().run();
   }
@@ -86,6 +88,7 @@
       <span
         role="button"
         tabindex="0"
+        data-lightbox-opener
         onclick={handleImageClick}
         onkeydown={handleImageKeydown}
         oncontextmenu={handleContextMenu}
@@ -116,6 +119,7 @@
   {imageUrl}
   {imageName}
   {openerElement}
+  {galleryOpener}
   onClose={reselectImage}
   showActionsMenu
 />

@@ -994,7 +994,7 @@ describe('AgentBackendSettings — ACP Node heap limit', () => {
     await waitFor(() =>
       expect((screen.getByLabelText(HEAP_LABEL) as HTMLInputElement).value).toBe('4096'),
     );
-    expect(screen.getByText(/Failed to save/i)).toBeTruthy();
+    expect(screen.getByText(/Couldn't save/i)).toBeTruthy();
   });
 
   it('keeps the previous value when the daemon acknowledges without applying the path', async () => {

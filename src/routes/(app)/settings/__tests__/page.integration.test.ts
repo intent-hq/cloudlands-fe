@@ -123,8 +123,11 @@ vi.mock('$lib/components/settings/NotificationSettings.svelte', async () => ({
 vi.mock('$lib/components/settings/RtkSettings.svelte', async () => ({
   default: (await import('$lib/components/chat/__tests__/mocks/SlotOnly.svelte')).default,
 }));
-// Performance-tab fixture carrier.
 vi.mock('$lib/components/settings/AgentBackendSettings.svelte', async () => ({
+  default: (await import('$lib/components/chat/__tests__/mocks/SlotOnly.svelte')).default,
+}));
+// Performance-tab fixture carrier.
+vi.mock('$features/settings/sections/AnimationsSettingsSection.svelte', async () => ({
   default: (await import('./mocks/SettingsStateFixture.svelte')).default,
 }));
 
@@ -488,16 +491,16 @@ describe('settings state and save-mode fixtures', () => {
 });
 
 describe('settings tab route and focus behavior', () => {
-  it('keeps Advanced settings usable without the retired legacy import controls', async () => {
+  it('keeps Development settings usable without the retired legacy import controls', async () => {
     renderSettings('/settings?tab=advanced');
 
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Advanced' }).getAttribute('aria-current')).toBe(
+      expect(screen.getByRole('button', { name: 'Development' }).getAttribute('aria-current')).toBe(
         'page',
       ),
     );
-    expect(document.querySelector('#agent-backend')).toBeNull();
-    expect(document.querySelector('#reset')).not.toBeNull();
+    expect(document.querySelector('#agent-backend')).not.toBeNull();
+    expect(document.querySelector('#git-workspace')).not.toBeNull();
     expect(document.querySelector('#data')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Import Legacy Workspaces' })).toBeNull();
     expect(appStore.state).not.toHaveProperty('legacyImport');
@@ -512,13 +515,13 @@ describe('settings tab route and focus behavior', () => {
   });
 
   it('renders route content through the integrated settings page and sidebar', async () => {
-    const { container } = renderSettings('/settings?tab=setup');
+    const { container } = renderSettings('/settings?tab=advanced');
     const settingsPage = container.querySelector('[data-slot="settings-page"]');
 
     expect(settingsPage).not.toBeNull();
     expect(settingsPage?.querySelector('[data-settings-git-workspace]')).not.toBeNull();
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Workspaces' }).getAttribute('aria-current')).toBe(
+      expect(screen.getByRole('button', { name: 'Development' }).getAttribute('aria-current')).toBe(
         'page',
       ),
     );
@@ -528,9 +531,9 @@ describe('settings tab route and focus behavior', () => {
   it.each([
     ['accounts', 'Providers', 'page'],
     ['agents', 'Instructions', 'page'],
-    ['setup', 'Workspaces', 'page'],
-    ['tools', 'Workspaces', 'page'],
-    ['git-workspace', 'Workspaces', 'page'],
+    ['setup', 'Storage', 'page'],
+    ['tools', 'Storage', 'page'],
+    ['git-workspace', 'Development', 'page'],
     ['fonts-colors', 'Appearance', 'page'],
     ['notifications', 'General', 'page'],
     ['general', 'Appearance', 'page'],
@@ -589,17 +592,25 @@ describe('settings tab route and focus behavior', () => {
     expect(new URL(window.location.href).searchParams.get('tab')).toBe('mobile');
   });
 
-  it('renders Agent Backend only on Performance while the legacy Tools tab resolves to Setup', async () => {
+  it('renders Agent Backend only on Advanced while the legacy Tools tab resolves to Storage', async () => {
+    const advanced = renderSettings('/settings?tab=advanced');
+    await waitFor(() => expect(advanced.container.querySelector('#agent-backend')).not.toBeNull());
+
+    cleanup();
+
     const performance = renderSettings('/settings?tab=performance');
     await waitFor(() =>
-      expect(performance.container.querySelector('#agent-backend')).not.toBeNull(),
+      expect(screen.getByRole('button', { name: 'Performance' }).getAttribute('aria-current')).toBe(
+        'page',
+      ),
     );
+    expect(performance.container.querySelector('#agent-backend')).toBeNull();
 
     cleanup();
 
     const tools = renderSettings('/settings?tab=tools');
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Workspaces' }).getAttribute('aria-current')).toBe(
+      expect(screen.getByRole('button', { name: 'Storage' }).getAttribute('aria-current')).toBe(
         'page',
       ),
     );
@@ -610,13 +621,13 @@ describe('settings tab route and focus behavior', () => {
     ['/settings#agent-backend'],
     // Legacy deep link from when the section lived on Tools.
     ['/settings?tab=setup#agent-backend'],
-    // Legacy deep link from when the section lived on Advanced.
-    ['/settings?tab=advanced#agent-backend'],
-  ])('routes %s to the Performance tab that now renders the section', async (url) => {
+    // Legacy deep link from when the section lived on Performance.
+    ['/settings?tab=performance#agent-backend'],
+  ])('routes %s to the Development tab that now renders the section', async (url) => {
     renderSettings(url);
 
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Performance' }).getAttribute('aria-current')).toBe(
+      expect(screen.getByRole('button', { name: 'Development' }).getAttribute('aria-current')).toBe(
         'page',
       ),
     );
@@ -640,6 +651,12 @@ describe('settings tab route and focus behavior', () => {
     ['/settings?tab=agent-behavior#agent-features', 'Token Savings', 'agent-features'],
     ['/settings?tab=behavior#agent-features', 'Token Savings', 'agent-features'],
     ['/settings?tab=setup#rtk', 'Token Savings', 'cli-optimization'],
+    // Git, Shell and Reset moved between General and Development.
+    ['/settings#git', 'Development', 'git-workspace'],
+    ['/settings#shell', 'Development', 'git-workspace'],
+    ['/settings?tab=app-behavior#git-workspace', 'Development', 'git-workspace'],
+    ['/settings#general', 'General', 'reset'],
+    ['/settings?tab=advanced#reset', 'General', 'reset'],
   ])('routes canonical and legacy URL %s to %s', async (url, category, sectionId) => {
     renderSettings(url);
 
@@ -724,7 +741,7 @@ describe('settings tab route and focus behavior', () => {
   it('activates a clicked sidebar item while preserving params and clearing the old hash', async () => {
     renderSettings('/settings?tab=connections&specialist=reviewer#integrations');
     const connections = screen.getByRole('button', { name: 'Connections' });
-    const advanced = screen.getByRole('button', { name: 'Advanced' });
+    const advanced = screen.getByRole('button', { name: 'Development' });
     advanced.focus();
     await fireEvent.click(advanced);
 
@@ -744,7 +761,7 @@ describe('settings tab route and focus behavior', () => {
     const scrollTo = vi.mocked(container.scrollTo);
     scrollTo.mockClear();
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Development' }));
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'instant' });
     await vi.advanceTimersByTimeAsync(100);
     expect(scrollTo).toHaveBeenCalledTimes(1);

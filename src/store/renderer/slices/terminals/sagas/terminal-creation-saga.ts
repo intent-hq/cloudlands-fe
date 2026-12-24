@@ -1,6 +1,7 @@
 import { call, cancelled, put, takeEvery, type SagaGenerator } from 'typed-redux-saga';
 
 import { appClient } from '$lib/client';
+import type { TerminalTarget, TerminalTargetRequest } from '$lib/client/app-client';
 import { createLogger } from '$lib/utils/client-logger';
 import { m } from '$shared/paraglide/messages.js';
 import { ROOT_WORKSPACE_ID } from '$shared/types/branded-ids';
@@ -68,10 +69,21 @@ function* finishOverlayCreation(
   );
 }
 
+/**
+ * The `terminal.create` target a picker row opens.
+ * @internal
+ */
+export function targetRequest(target: TerminalTarget): TerminalTargetRequest {
+  if (target.kind === 'agent' && target.remoteAgentId)
+    return { kind: 'agent', remoteAgentId: target.remoteAgentId };
+  if (target.kind === 'machine' && target.nodeId) return { kind: 'machine', nodeId: target.nodeId };
+  return { kind: 'home' };
+}
+
 function* createOverlayTerminalWorker(
   action: ReturnType<typeof createOverlayTerminalRequested>,
 ): SagaGenerator<void> {
-  const [workspaceId] = action.payload;
+  const [workspaceId, , target] = action.payload;
   let settled = false;
   try {
     const context =
@@ -88,7 +100,7 @@ function* createOverlayTerminalWorker(
 
     const result: Awaited<ReturnType<typeof appClient.terminals.create>> = yield* call(
       [appClient.terminals, appClient.terminals.create],
-      { workspaceId, cols: 80, rows: 24 },
+      { workspaceId, cols: 80, rows: 24, ...(target ? { target: targetRequest(target) } : {}) },
     );
     const currentContext =
       workspaceId === ROOT_WORKSPACE_ID
@@ -108,7 +120,9 @@ function* createOverlayTerminalWorker(
       addTerminal(
         workspaceId,
         result.id,
-        m.terminal_quakeOverlay_terminalNumber_label({ number: terminals.length + 1 }),
+        target && target.kind !== 'home'
+          ? target.label
+          : m.terminal_quakeOverlay_terminalNumber_label({ number: terminals.length + 1 }),
       ),
     );
     if (consumerCurrent) {

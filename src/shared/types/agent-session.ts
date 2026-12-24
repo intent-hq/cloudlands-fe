@@ -428,6 +428,15 @@ export interface AgentSession extends AgentNodeFields {
    */
   effectivePermissionPolicy?: string;
 
+  /**
+   * Per-agent preference to automatically approve future `workspace-create`
+   * proposals using workspace and daemon defaults
+   * (`autoApproveProposedWorkspaces`, §5.5 AgentLite). Set via
+   * `agent.update { changes: { autoApproveProposedWorkspaces } }`. Always
+   * present on supporting daemons (`false` included); absent on older daemons.
+   */
+  autoApproveProposedWorkspaces?: boolean;
+
   /** Current turn number for this session */
   currentTurnNumber?: number;
 

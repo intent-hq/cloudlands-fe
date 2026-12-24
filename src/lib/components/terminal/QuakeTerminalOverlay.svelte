@@ -33,7 +33,10 @@
     selectTerminalCreationOutcome,
     selectTerminalsForWorkspace,
     selectWorkspaceTerminalState,
+    selectTerminalTargetsSupported,
   } from '$store/renderer/slices/terminals/terminals-selectors';
+  import { appClient } from '$lib/client';
+  import type { TerminalTarget } from '$lib/client/app-client';
   import {
     openTerminalOverlay,
     closeTerminalOverlay,
@@ -54,10 +57,10 @@
   import SetupScriptBanner from './SetupScriptBanner.svelte';
   import ScriptOutputViewer from './ScriptOutputViewer.svelte';
   import TerminalSidebar from './TerminalSidebar.svelte';
+  import TerminalTargetMenu from './TerminalTargetMenu.svelte';
   import { IntentMarkLoader } from '$lib/components/ui/indicators';
   import Fa from 'svelte-fa';
   import {
-    faPlus,
     faXmark,
     faChevronDown,
     faChevronLeft,
@@ -119,7 +122,7 @@
   } from '$store/renderer/slices/scripts/scripts-types';
   import { cn } from '$lib/utils';
   import { ListContainer, ListItem } from '$lib/components/ui/list';
-  import { Tooltip, TooltipRich } from '$lib/components/ui/tooltip';
+  import { TooltipRich } from '$lib/components/ui/tooltip';
   import { Button } from '$lib/components/ui/button';
   import { terminalManager } from '$features/terminal/terminal-manager.svelte';
   import { terminalHistoryTracker } from '$features/terminal/terminal-history-tracker';
@@ -159,6 +162,7 @@
   const allScriptEntries$ = selectAllWorkspaceScriptEntries(workspaceIdStore);
   const scriptEntries$ = selectWorkspaceScriptEntries(workspaceIdStore);
   const scriptsInitialized$ = selectWorkspaceScriptsInitialized(workspaceIdStore);
+  const terminalTargetsSupported$ = selectTerminalTargetsSupported();
 
   let mounted = true;
   const workspaceOwnership = $derived.by(() => ({ workspaceId }));
@@ -1099,14 +1103,23 @@
     appStore.dispatch(clearTerminalCreationOutcome(terminalCreationConsumerId, outcome.seq));
   });
 
-  function createNewTerminal() {
+  function createNewTerminal(target?: TerminalTarget) {
     if (!workspaceId || isCreatingTerminal) return;
     appStore.dispatch(
-      createOverlayTerminalRequested(workspaceId, {
-        id: terminalCreationConsumerId,
-        resourceId: terminalCreationResourceId,
-      }),
+      createOverlayTerminalRequested(
+        workspaceId,
+        {
+          id: terminalCreationConsumerId,
+          resourceId: terminalCreationResourceId,
+        },
+        target,
+      ),
     );
+  }
+
+  async function loadTerminalTargets(): Promise<TerminalTarget[]> {
+    if (!workspaceId || !appClient.terminals.targets) return [];
+    return appClient.terminals.targets(workspaceId);
   }
 
   function closeTerminal(termId: string, e?: MouseEvent) {
@@ -1816,22 +1829,11 @@
         </div>
 
         <!-- New Terminal Button (sticky, never scrolls) -->
-        <Tooltip
-          content={m.terminal_quakeOverlay_newTerminal_tooltip()}
-          side="top"
-          class="mr-auto pl-1"
-          delayDuration={300}
-        >
-          <Button
-            variant="ghost-light"
-            size="icon-xs"
-            class="text-muted-foreground/75 cursor-pointer a11y-ignore"
-            onclick={createNewTerminal}
-            aria-label={m.terminal_quakeOverlay_newTerminal_ariaLabel()}
-          >
-            <Fa icon={faPlus} class="size-2.75" />
-          </Button>
-        </Tooltip>
+        <TerminalTargetMenu
+          enabled={$terminalTargetsSupported$ && isRealWorkspace}
+          loadTargets={loadTerminalTargets}
+          onCreate={createNewTerminal}
+        />
 
         <!-- Right Actions -->
         <div class="flex items-center gap-1">

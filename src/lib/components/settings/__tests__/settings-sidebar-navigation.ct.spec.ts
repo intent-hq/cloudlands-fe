@@ -31,7 +31,6 @@ test('keeps Back, grouped settings and specialists in one keyboard sequence', as
     'performance',
     'input',
     'passkeys',
-    'setup',
     'storage',
     'advanced',
   ];

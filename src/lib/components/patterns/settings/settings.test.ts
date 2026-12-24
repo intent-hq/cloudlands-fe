@@ -89,8 +89,8 @@ describe('settings pattern', () => {
       'page',
     );
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Workspaces' }));
-    expect(screen.getByRole('button', { name: 'Workspaces' }).getAttribute('aria-current')).toBe(
+    await fireEvent.click(screen.getByRole('button', { name: 'Storage' }));
+    expect(screen.getByRole('button', { name: 'Storage' }).getAttribute('aria-current')).toBe(
       'page',
     );
     expect(screen.getByRole('button', { name: 'Appearance' }).hasAttribute('aria-current')).toBe(

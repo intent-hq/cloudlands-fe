@@ -4,6 +4,11 @@
   import { m } from '$shared/paraglide/messages.js';
   import { setShowCreateModal } from '$store/renderer/slices/sidebar-nav/sidebar-nav-slice';
   import {
+    setGithubLinkDefaultAction,
+    setLinearLinkDefaultAction,
+    setTerminalLinkDefaultAction,
+  } from '$store/renderer/slices/user-preferences/user-preferences-slice';
+  import {
     setWorkspaceInitializerPendingGitHubPrefill,
     setWorkspaceInitializerPendingLinearPrefill,
   } from '$store/renderer/slices/workspace-initializer/workspace-initializer-slice';
@@ -12,7 +17,10 @@
   import type { PullRequestWorkspace } from '$lib/client/app-client';
   import { openInExternalBrowser, openLinkInApp, openLinkedWorkspace } from './link-handler';
 
+  type RememberableLinkAction = 'open-in-browser' | 'open-in-app' | 'copy-link' | 'start-workspace';
+
   let menuElement: HTMLElement | null = $state(null);
+  let rememberChoice = $state(false);
   const menuAnchor = $derived.by(() => {
     const x = linkActionMenuState.x;
     const y = linkActionMenuState.y;
@@ -25,6 +33,11 @@
     event.preventDefault();
     menuElement?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
   }
+
+  $effect(() => {
+    void linkActionMenuState.openingId;
+    rememberChoice = false;
+  });
 
   $effect(() => {
     if (!linkActionMenuState.visible) return;
@@ -94,12 +107,28 @@
     await openLinkedWorkspace(workspace.id);
   }
 
+  function persistRememberedAction(
+    action: RememberableLinkAction,
+    shouldRemember: boolean,
+    gitHubRef: typeof linkActionMenuState.gitHubRef,
+    linearRef: typeof linkActionMenuState.linearRef,
+  ): void {
+    if (!shouldRemember) return;
+    if (gitHubRef) {
+      appStore.dispatch(setGithubLinkDefaultAction(action));
+    } else if (linearRef) {
+      appStore.dispatch(setLinearLinkDefaultAction(action));
+    } else if (action !== 'start-workspace') {
+      appStore.dispatch(setTerminalLinkDefaultAction(action));
+    }
+  }
+
   function handleStartWorkspace() {
-    const gitHubRef = linkActionMenuState.gitHubRef;
-    const linearRef = linkActionMenuState.linearRef;
-    const { url } = linkActionMenuState;
+    const { gitHubRef, linearRef, url } = linkActionMenuState;
+    const shouldRemember = rememberChoice;
     hideLinkActionMenu();
     if (linearRef) {
+      persistRememberedAction('start-workspace', shouldRemember, gitHubRef, linearRef);
       appStore.dispatch(
         setWorkspaceInitializerPendingLinearPrefill({
           ...(linearRef.workspace ? { workspace: linearRef.workspace } : {}),
@@ -111,6 +140,7 @@
       return;
     }
     if (!gitHubRef) return;
+    persistRememberedAction('start-workspace', shouldRemember, gitHubRef, linearRef);
     appStore.dispatch(
       setWorkspaceInitializerPendingGitHubPrefill({
         owner: gitHubRef.owner,
@@ -124,22 +154,35 @@
   }
 
   async function handleOpenInBrowser() {
-    const { url } = linkActionMenuState;
+    const { url, gitHubRef, linearRef } = linkActionMenuState;
+    const shouldRemember = rememberChoice;
     hideLinkActionMenu();
+    persistRememberedAction('open-in-browser', shouldRemember, gitHubRef, linearRef);
     await openInExternalBrowser(url);
   }
 
   async function handleOpenInApp() {
-    const { url, workspaceId, openInWorkspace, sourcePanelId, assistantLayoutId } =
-      linkActionMenuState;
+    const {
+      url,
+      workspaceId,
+      openInWorkspace,
+      sourcePanelId,
+      assistantLayoutId,
+      gitHubRef,
+      linearRef,
+    } = linkActionMenuState;
+    const shouldRemember = rememberChoice;
     hideLinkActionMenu();
     if (!workspaceId) return;
+    persistRememberedAction('open-in-app', shouldRemember, gitHubRef, linearRef);
     await openLinkInApp(url, workspaceId, { openInWorkspace, sourcePanelId, assistantLayoutId });
   }
 
   async function handleCopyLink() {
-    const { url } = linkActionMenuState;
+    const { url, gitHubRef, linearRef } = linkActionMenuState;
+    const shouldRemember = rememberChoice;
     hideLinkActionMenu();
+    persistRememberedAction('copy-link', shouldRemember, gitHubRef, linearRef);
     await writeTextToClipboard(url);
   }
 </script>
@@ -211,6 +254,16 @@
           </Menu.SubContent>
         </Menu.Sub>
       {/if}
+      <Menu.Footer>
+        <Menu.CheckboxItem
+          bind:checked={rememberChoice}
+          indicator="checkbox"
+          closeOnSelect={false}
+          class="gap-2"
+        >
+          {m.navigation_linkActionMenu_rememberChoice_label()}
+        </Menu.CheckboxItem>
+      </Menu.Footer>
     </Menu.Content>
   </Menu.Root>
 {/if}

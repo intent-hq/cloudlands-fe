@@ -4,6 +4,355 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.498.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.4...v2.498.5) (2026-12-23)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.548 ([#6199](https://github.com/intent-hq/cloudlands-fe/issues/6199)) ([1b9bec7](https://github.com/intent-hq/cloudlands-fe/commit/1b9bec7aa645f30be20fc49363732a7b78ff5fc6))
+
+## [2.498.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.3...v2.498.4) (2026-12-23)
+
+
+### 🐛 Bug Fixes
+
+* **settings:** reorganise tabs and make dropdowns and buttons consistent ([#6169](https://github.com/intent-hq/cloudlands-fe/issues/6169)) ([00c8e28](https://github.com/intent-hq/cloudlands-fe/commit/00c8e288a56da61eb33be542d477903061824d31))
+
+## [2.498.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.2...v2.498.3) (2026-12-23)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.547 ([#6195](https://github.com/intent-hq/cloudlands-fe/issues/6195)) ([f1a1725](https://github.com/intent-hq/cloudlands-fe/commit/f1a172588ed8db4be5f13de4a23b48199e8be539))
+
+## [2.498.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.1...v2.498.2) (2026-12-23)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.546 ([#6193](https://github.com/intent-hq/cloudlands-fe/issues/6193)) ([374e55e](https://github.com/intent-hq/cloudlands-fe/commit/374e55ebcf855416f5712e8628fe3445b53044ac))
+
+## [2.498.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.0...v2.498.1) (2026-12-23)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.545 ([#6191](https://github.com/intent-hq/cloudlands-fe/issues/6191)) ([8dc3e44](https://github.com/intent-hq/cloudlands-fe/commit/8dc3e44bc8a2543173db6df493b691a257ed4965))
+
+## [2.498.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.497.6...v2.498.0) (2026-12-23)
+
+
+### 🚀 Features
+
+* **agents:** add per-agent auto-approve proposed workspaces switch ([#6185](https://github.com/intent-hq/cloudlands-fe/issues/6185)) ([e18d52e](https://github.com/intent-hq/cloudlands-fe/commit/e18d52ec5ba4c08e6280dcfb75902334883c93b7))
+* **terminal:** add Close terminal to the terminal tab context menu ([#6186](https://github.com/intent-hq/cloudlands-fe/issues/6186)) ([5069cd2](https://github.com/intent-hq/cloudlands-fe/commit/5069cd2c30735f41926188126d40487ab0187a97))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.544 ([#6190](https://github.com/intent-hq/cloudlands-fe/issues/6190)) ([cfb0465](https://github.com/intent-hq/cloudlands-fe/commit/cfb046573b89dd94926a11ed78aa77dc7e881164))
+
+## [2.497.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.497.5...v2.497.6) (2026-12-23)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.543 ([#6187](https://github.com/intent-hq/cloudlands-fe/issues/6187)) ([cb0947a](https://github.com/intent-hq/cloudlands-fe/commit/cb0947aed797de98ddfba4d6aebfa7f3fef00197))
+
+## [2.497.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.497.4...v2.497.5) (2026-12-23)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.542 ([#6183](https://github.com/intent-hq/cloudlands-fe/issues/6183)) ([077a8dc](https://github.com/intent-hq/cloudlands-fe/commit/077a8dcdfc554bda3388026536d47ea7703af919))
+
+## [2.497.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.497.3...v2.497.4) (2026-12-23)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.541 ([#6181](https://github.com/intent-hq/cloudlands-fe/issues/6181)) ([4e155a2](https://github.com/intent-hq/cloudlands-fe/commit/4e155a27be2843528c7536b0b915cdf9a110d000))
+
+## [2.497.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.497.2...v2.497.3) (2026-12-23)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.540 ([#6179](https://github.com/intent-hq/cloudlands-fe/issues/6179)) ([87168a7](https://github.com/intent-hq/cloudlands-fe/commit/87168a7919a5d6c5fecc67dcb7b02ab00977346f))
+
+## [2.497.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.497.1...v2.497.2) (2026-12-23)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.539 ([#6177](https://github.com/intent-hq/cloudlands-fe/issues/6177)) ([01416a4](https://github.com/intent-hq/cloudlands-fe/commit/01416a413ee09656bb318693190486c0ebd404df))
+
+## [2.497.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.497.0...v2.497.1) (2026-12-22)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.538 ([#6174](https://github.com/intent-hq/cloudlands-fe/issues/6174)) ([dae9cf5](https://github.com/intent-hq/cloudlands-fe/commit/dae9cf5a7b8e6b48e202b559fbd8ca32c4c1eea2))
+
+## [2.497.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.496.1...v2.497.0) (2026-12-22)
+
+
+### 🚀 Features
+
+* annotate browser pages and attach screenshots to chat ([#5867](https://github.com/intent-hq/cloudlands-fe/issues/5867)) ([8e6a227](https://github.com/intent-hq/cloudlands-fe/commit/8e6a227b44b09333ac033d9839a5b35540e9fb5f))
+
+## [2.496.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.496.0...v2.496.1) (2026-12-22)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.537 ([#6171](https://github.com/intent-hq/cloudlands-fe/issues/6171)) ([1e46e1b](https://github.com/intent-hq/cloudlands-fe/commit/1e46e1baccd368b9bb019605fcfe7fc195d5ca6d))
+
+## [2.496.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.495.1...v2.496.0) (2026-12-22)
+
+
+### 🚀 Features
+
+* **chat:** dismiss waiting proposals in one click with Undo ([#6166](https://github.com/intent-hq/cloudlands-fe/issues/6166)) ([82972f4](https://github.com/intent-hq/cloudlands-fe/commit/82972f4ca0ab4cb2f22519c1d147df082eed3d11))
+
+## [2.495.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.495.0...v2.495.1) (2026-12-22)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.536 ([#6167](https://github.com/intent-hq/cloudlands-fe/issues/6167)) ([5efffea](https://github.com/intent-hq/cloudlands-fe/commit/5efffea653cb3a67929033948c2524af28a227fc))
+
+## [2.495.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.494.2...v2.495.0) (2026-12-22)
+
+
+### 🚀 Features
+
+* **workspace:** hydrate full pull request pool via workspace.listPullRequests ([#6156](https://github.com/intent-hq/cloudlands-fe/issues/6156)) ([609f61a](https://github.com/intent-hq/cloudlands-fe/commit/609f61a6f1ed40155668508689273eba2d98d9b9))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.535 ([#6165](https://github.com/intent-hq/cloudlands-fe/issues/6165)) ([15e0f0c](https://github.com/intent-hq/cloudlands-fe/commit/15e0f0c455d792af102a0e6a13aacf968268bcdf))
+
+## [2.494.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.494.1...v2.494.2) (2026-12-22)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.534 ([#6162](https://github.com/intent-hq/cloudlands-fe/issues/6162)) ([a81edc6](https://github.com/intent-hq/cloudlands-fe/commit/a81edc661800fb737347262a2b254f827081dd48))
+
+## [2.494.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.494.0...v2.494.1) (2026-12-22)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.533 ([#6160](https://github.com/intent-hq/cloudlands-fe/issues/6160)) ([6591138](https://github.com/intent-hq/cloudlands-fe/commit/6591138efd128195176def27fd1564420a5fded5))
+
+## [2.494.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.493.3...v2.494.0) (2026-12-22)
+
+
+### 🚀 Features
+
+* **settings:** simplify the settings pages ([#6138](https://github.com/intent-hq/cloudlands-fe/issues/6138)) ([8e0e5eb](https://github.com/intent-hq/cloudlands-fe/commit/8e0e5ebdb8584cbd5dc76d1672f2f2693aeba904))
+
+## [2.493.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.493.2...v2.493.3) (2026-12-22)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.532 ([#6157](https://github.com/intent-hq/cloudlands-fe/issues/6157)) ([3313af7](https://github.com/intent-hq/cloudlands-fe/commit/3313af7c05bf1535e7d4bbd82581a11451b51db1))
+
+## [2.493.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.493.1...v2.493.2) (2026-12-22)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.531 ([#6154](https://github.com/intent-hq/cloudlands-fe/issues/6154)) ([af59460](https://github.com/intent-hq/cloudlands-fe/commit/af594601533fc4b4507b5a6c84bfad1970126543))
+
+## [2.493.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.493.0...v2.493.1) (2026-12-22)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.530 ([#6152](https://github.com/intent-hq/cloudlands-fe/issues/6152)) ([f99737e](https://github.com/intent-hq/cloudlands-fe/commit/f99737e33dba14f46711de4fd24b909ace235cee))
+
+## [2.493.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.492.7...v2.493.0) (2026-12-22)
+
+
+### 🚀 Features
+
+* **notes:** step through note images with arrow keys in the lightbox ([#6149](https://github.com/intent-hq/cloudlands-fe/issues/6149)) ([62b454a](https://github.com/intent-hq/cloudlands-fe/commit/62b454a42555daa0fe09d3a102585c2130f67045))
+* **terminal:** add Close terminal to the panel menu ([#6131](https://github.com/intent-hq/cloudlands-fe/issues/6131)) ([d3b4958](https://github.com/intent-hq/cloudlands-fe/commit/d3b49585b383c6f06432936d2118516343267904))
+
+## [2.492.7](https://github.com/intent-hq/cloudlands-fe/compare/v2.492.6...v2.492.7) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* simplify error and status copy ([#6141](https://github.com/intent-hq/cloudlands-fe/issues/6141)) ([302e3ad](https://github.com/intent-hq/cloudlands-fe/commit/302e3adbd688ccba504fdfa785dfe1108164eccd))
+
+## [2.492.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.492.5...v2.492.6) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.529 ([#6147](https://github.com/intent-hq/cloudlands-fe/issues/6147)) ([028b8eb](https://github.com/intent-hq/cloudlands-fe/commit/028b8eb8d79fd21fefba9adbe554b3609e8d75f3))
+
+## [2.492.5](https://github.com/intent-hq/cloudlands-fe/compare/v2.492.4...v2.492.5) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* use plain language and machine/host/runner words in app copy ([#6140](https://github.com/intent-hq/cloudlands-fe/issues/6140)) ([db38252](https://github.com/intent-hq/cloudlands-fe/commit/db382529cae6d5d0102fb80009bb55f51c0d901d))
+
+## [2.492.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.492.3...v2.492.4) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.528 ([#6142](https://github.com/intent-hq/cloudlands-fe/issues/6142)) ([2edd6e4](https://github.com/intent-hq/cloudlands-fe/commit/2edd6e4cffc65ba8d166d8a082559d5dfdfa891d))
+
+## [2.492.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.492.2...v2.492.3) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.527 ([#6136](https://github.com/intent-hq/cloudlands-fe/issues/6136)) ([d9fb1e8](https://github.com/intent-hq/cloudlands-fe/commit/d9fb1e85375022beaa535b9dce9d210bd07881f5))
+
+## [2.492.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.492.1...v2.492.2) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.526 ([#6134](https://github.com/intent-hq/cloudlands-fe/issues/6134)) ([64a834a](https://github.com/intent-hq/cloudlands-fe/commit/64a834a14461250f8b9ef29b1dee97045fcce521))
+
+## [2.492.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.492.0...v2.492.1) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.525 ([#6132](https://github.com/intent-hq/cloudlands-fe/issues/6132)) ([2e1472e](https://github.com/intent-hq/cloudlands-fe/commit/2e1472e08c20b5bd6511615b8dfd657769973ae1))
+
+## [2.492.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.491.1...v2.492.0) (2026-12-21)
+
+
+### 🚀 Features
+
+* **terminal:** pick a machine or sandbox for a new terminal ([#6124](https://github.com/intent-hq/cloudlands-fe/issues/6124)) ([79eeb63](https://github.com/intent-hq/cloudlands-fe/commit/79eeb63bc260f00845440813afda8ba5d3447ce7))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.524 ([#6130](https://github.com/intent-hq/cloudlands-fe/issues/6130)) ([d7c5d71](https://github.com/intent-hq/cloudlands-fe/commit/d7c5d713786efdc55a78d87215fc56063b770f8f))
+
+## [2.491.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.491.0...v2.491.1) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* **terminal:** replay terminal output missed while closed or reconnecting ([#6121](https://github.com/intent-hq/cloudlands-fe/issues/6121)) ([88f1ef8](https://github.com/intent-hq/cloudlands-fe/commit/88f1ef8d64529c93ba4b31d0b1f766bd53be5e0e))
+
+## [2.491.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.490.3...v2.491.0) (2026-12-21)
+
+
+### 🚀 Features
+
+* **cloud:** explain that a cloud repository workspace needs a machine ([#6117](https://github.com/intent-hq/cloudlands-fe/issues/6117)) ([4188bc3](https://github.com/intent-hq/cloudlands-fe/commit/4188bc33d18c5632ca91dbbff639b039986a9f3c))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.523 ([#6126](https://github.com/intent-hq/cloudlands-fe/issues/6126)) ([d27dd3a](https://github.com/intent-hq/cloudlands-fe/commit/d27dd3a1733c72df5b056c5b271527f92f55db2e))
+
+## [2.490.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.490.2...v2.490.3) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** stop returning chats flashing the top before jumping to the end ([#6122](https://github.com/intent-hq/cloudlands-fe/issues/6122)) ([ade3497](https://github.com/intent-hq/cloudlands-fe/commit/ade349753f93731a5e44ecc841651d38465177b6))
+
+## [2.490.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.490.1...v2.490.2) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* **live:** jitter and log busy continuation back-off ([#6119](https://github.com/intent-hq/cloudlands-fe/issues/6119)) ([0b9640e](https://github.com/intent-hq/cloudlands-fe/commit/0b9640e31186d5ddc5f7241e811a9c8fda0f919f))
+
+## [2.490.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.490.0...v2.490.1) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* **live:** back off workspace list continuation pages under load ([#6116](https://github.com/intent-hq/cloudlands-fe/issues/6116)) ([8fc3223](https://github.com/intent-hq/cloudlands-fe/commit/8fc3223840ff8a72f219330c0510cf4de652cf22))
+
+## [2.490.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.489.1...v2.490.0) (2026-12-21)
+
+
+### 🚀 Features
+
+* **cloud-machines:** add NoMac as a cloud machine provider ([#6112](https://github.com/intent-hq/cloudlands-fe/issues/6112)) ([46b30a9](https://github.com/intent-hq/cloudlands-fe/commit/46b30a97488ed9e5506204d4ba59159f2e21f6e0))
+
+## [2.489.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.489.0...v2.489.1) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.522 ([#6113](https://github.com/intent-hq/cloudlands-fe/issues/6113)) ([6ceaa76](https://github.com/intent-hq/cloudlands-fe/commit/6ceaa7691e764f20f43ff64bd1f5d0710f891f79))
+
+## [2.489.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.488.4...v2.489.0) (2026-12-21)
+
+
+### 🚀 Features
+
+* cloud tenants in the machine rail (Labs) ([#6108](https://github.com/intent-hq/cloudlands-fe/issues/6108)) ([2b979c6](https://github.com/intent-hq/cloudlands-fe/commit/2b979c68c58c4f44b4b8dda38b30d6fd18f18ccd))
+
+## [2.488.4](https://github.com/intent-hq/cloudlands-fe/compare/v2.488.3...v2.488.4) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.521 ([#6109](https://github.com/intent-hq/cloudlands-fe/issues/6109)) ([4db3771](https://github.com/intent-hq/cloudlands-fe/commit/4db3771948a277baa3dfddd3f9103c2d4ae6a2bc))
+
+## [2.488.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.488.2...v2.488.3) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.520 ([#6106](https://github.com/intent-hq/cloudlands-fe/issues/6106)) ([86a224b](https://github.com/intent-hq/cloudlands-fe/commit/86a224b6583579e4880567f27baea904c65b269a))
+
+## [2.488.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.488.1...v2.488.2) (2026-12-21)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.519 ([#6104](https://github.com/intent-hq/cloudlands-fe/issues/6104)) ([5c0d6d8](https://github.com/intent-hq/cloudlands-fe/commit/5c0d6d8e951bdacd8649de025d0ea8400b6526eb))
+
+## [2.488.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.488.0...v2.488.1) (2026-12-20)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.518 ([#6102](https://github.com/intent-hq/cloudlands-fe/issues/6102)) ([f7735de](https://github.com/intent-hq/cloudlands-fe/commit/f7735de029d0df06168fc656c24f461c572ca8bd))
+
+## [2.488.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.487.3...v2.488.0) (2026-12-20)
+
+
+### 🚀 Features
+
+* add remember choice checkbox to link action menu ([#6097](https://github.com/intent-hq/cloudlands-fe/issues/6097)) ([478496a](https://github.com/intent-hq/cloudlands-fe/commit/478496a45087de238fed2bfafe61cbca7b38daa2))
+
+
+### 🐛 Bug Fixes
+
+* **storage:** filter storage.status by category and show total item counts ([#6100](https://github.com/intent-hq/cloudlands-fe/issues/6100)) ([3f5e9f7](https://github.com/intent-hq/cloudlands-fe/commit/3f5e9f774c419245a0789799a6e93ddd7124f444))
+
+## [2.487.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.487.2...v2.487.3) (2026-12-20)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.517 ([#6098](https://github.com/intent-hq/cloudlands-fe/issues/6098)) ([7fdf226](https://github.com/intent-hq/cloudlands-fe/commit/7fdf22666d376e2f112dce52aa9b05750ee6296e))
+
 ## [2.487.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.487.1...v2.487.2) (2026-12-20)
 
 

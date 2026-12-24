@@ -98,6 +98,29 @@ export const selectPanelLayoutWorkspaces = store.createSelector(
   (state) => state.panelLayout.byWorkspaceId,
 );
 
+/** Layouts that show a shell terminal's tab: open, recently closed or in layout history. */
+export const selectLayoutIdsShowingTerminal = store.createSelector<[terminalId: string], string[]>(
+  (state, terminalId) => {
+    const matches = (tab: PanelTab) =>
+      tab.type === 'terminal' && !tab.scriptId && tab.terminalId === terminalId;
+    const inPanels = (panels: Record<string, { tabs: PanelTab[] }>) =>
+      Object.values(panels).some((panel) => panel.tabs.some(matches));
+    return Object.entries(state.panelLayout.byWorkspaceId)
+      .filter(
+        ([, layout]) =>
+          inPanels(layout.panels) ||
+          layout.recentlyClosed.some((entry) => matches(entry.tab)) ||
+          layout.layoutHistory.some((snapshot) => inPanels(snapshot.panels)) ||
+          (layout.recentlyClosedColumns
+            ? getItems(layout.recentlyClosedColumns).some((closed) =>
+                closed.panel.tabs.some(matches),
+              )
+            : false),
+      )
+      .map(([layoutId]) => layoutId);
+  },
+);
+
 // ============================================================================
 // Layout Tree
 // ============================================================================

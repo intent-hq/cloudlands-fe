@@ -16,13 +16,7 @@
     SettingsForm,
     defineSettings,
   } from '$lib/components/patterns/settings';
-  import {
-    formatBytesBinary,
-    formatCompactDuration,
-    formatDateTime,
-    formatInteger,
-    formatNumber,
-  } from '$lib/i18n/format';
+  import { formatBytesBinary, formatDateTime, formatInteger, formatNumber } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
   import { store as appStore } from '$store/renderer/store';
   import {
@@ -40,24 +34,22 @@
   import type { StorageStatusResponse } from '$lib/client/app-client';
   import type { SettingsFormValue } from '$store/renderer/slices/settings-events/settings-events-types';
   import {
+    storageCategoryChanged,
     storageDeleteRequested,
     storagePageClosed,
     storagePageOpened,
-    storageRangeChanged,
     storageRunCleanupRequested,
     storageScanRequested,
-    type StorageRangeHours,
   } from '$store/renderer/slices/storage/storage-slice';
   import {
+    selectStorageCategory,
     selectStorageDeletingIds,
     selectStorageError,
     selectStorageLoading,
-    selectStorageRangeHours,
     selectStorageRunningCleanup,
     selectStorageScanning,
     selectStorageStatus,
   } from '$store/renderer/slices/storage/storage-selectors';
-  import StorageDiskChart from './StorageDiskChart.svelte';
   import {
     describeStorageItem,
     formatStorageItemConfirmTarget,
@@ -75,15 +67,13 @@
     previewSelection,
   }: { previewStatus?: StorageStatusResponse; previewSelection?: PreviewSelection } = $props();
 
-  const GIB = 1024 * 1024 * 1024;
-
   const identity = { formId: crypto.randomUUID(), sessionId: crypto.randomUUID() };
   const form$ = selectSettingsForm(identity);
   const entries$ = selectSettingsFormEntries(identity);
   const settingsError$ = selectSettingsFormError(identity);
 
   const status$ = selectStorageStatus();
-  const rangeHours$ = selectStorageRangeHours();
+  const category$ = selectStorageCategory();
   const loading$ = selectStorageLoading();
   const scanning$ = selectStorageScanning();
   const runningCleanup$ = selectStorageRunningCleanup();
@@ -91,10 +81,12 @@
   const error$ = selectStorageError();
 
   const initialSelection = untrack(() => previewSelection);
-  let selectedCategory = $state<string>(initialSelection?.category ?? 'all');
+  let previewCategory = $state<string>(initialSelection?.category ?? 'all');
+  const selectedCategory = $derived(previewStatus ? previewCategory : $category$);
   let searchQuery = $state(initialSelection?.search ?? '');
   let selectedIds = $state<Set<string>>(new Set(initialSelection?.ids));
   let historyOpen = $state(false);
+  let candidatesOpen = $state(false);
 
   onMount(() => {
     if (previewStatus) return;
@@ -154,20 +146,19 @@
         {
           id: 'storage-auto-cleanup',
           title: m.settings_storage_policy_title(),
-          description: m.settings_storage_policy_description(),
           entries: [
             {
               kind: 'switch',
               id: 'storage-auto-cleanup-enabled',
               label: m.settings_storage_autoCleanup_label(),
               description: m.settings_storage_autoCleanup_description(),
-              info: m.settings_storage_autoCleanup_info(),
               get: () => autoCleanupEnabled,
               set: (value: boolean) => saveSetting('storage.autoCleanupEnabled', value),
             },
             {
               kind: 'number',
               id: 'storage-low-space-threshold',
+              when: () => autoCleanupEnabled,
               label: m.settings_storage_lowSpaceThreshold_label(),
               description: m.settings_storage_lowSpaceThreshold_description(),
               min: 1,
@@ -183,6 +174,7 @@
             {
               kind: 'number',
               id: 'storage-target-free-space',
+              when: () => autoCleanupEnabled,
               label: m.settings_storage_targetFreeSpace_label(),
               description: m.settings_storage_targetFreeSpace_description(),
               min: 2,
@@ -198,6 +190,7 @@
             {
               kind: 'number',
               id: 'storage-predict-horizon',
+              when: () => autoCleanupEnabled,
               label: m.settings_storage_predictHorizon_label(),
               description: m.settings_storage_predictHorizon_description(),
               min: 1,
@@ -213,6 +206,7 @@
             {
               kind: 'number',
               id: 'storage-idle-artifact-age',
+              when: () => autoCleanupEnabled,
               label: m.settings_storage_idleArtifactAge_label(),
               description: m.settings_storage_idleArtifactAge_description(),
               min: 1,
@@ -230,7 +224,7 @@
               id: 'storage-include-archived-workspaces',
               label: m.settings_storage_includeArchived_label(),
               description: m.settings_storage_includeArchived_description(),
-              info: m.settings_storage_includeArchived_info(),
+              when: () => autoCleanupEnabled,
               get: () => includeArchivedWorkspaces,
               set: (value: boolean) =>
                 saveSetting('storage.autoCleanupIncludeArchivedWorkspaces', value),
@@ -243,7 +237,6 @@
 
   const activeStatus = $derived(previewStatus ?? $status$);
   const volume = $derived(activeStatus?.volume ?? null);
-  const rate = $derived(activeStatus?.rate ?? null);
   const inventory = $derived(activeStatus?.inventory ?? null);
   const recentCleanups = $derived(activeStatus?.recentCleanups ?? []);
   const deletingSet = $derived(new Set($deletingIds$));
@@ -251,6 +244,26 @@
   const usedPercent = $derived.by(() => {
     if (!volume || volume.totalBytes <= 0) return 0;
     return Math.min(100, Math.max(0, Math.round((volume.usedBytes / volume.totalBytes) * 100)));
+  });
+
+  const totalItemCount = $derived.by(() => {
+    const byCat = inventory?.byCategory ?? [];
+    if (byCat.length > 0) {
+      return byCat.reduce((sum, cat) => sum + cat.count, 0);
+    }
+    return inventory?.items.length ?? 0;
+  });
+
+  const totalCategoryItemCount = $derived.by(() => {
+    if (!inventory) return 0;
+    if (selectedCategory === 'all') return totalItemCount;
+    return inventory.byCategory.find((cat) => cat.category === selectedCategory)?.count ?? 0;
+  });
+
+  const loadedCategoryItemCount = $derived.by(() => {
+    const items = inventory?.items ?? [];
+    if (selectedCategory === 'all') return items.length;
+    return items.filter((item) => item.category === selectedCategory).length;
   });
 
   const filteredItems = $derived.by(() => {
@@ -316,16 +329,6 @@
     });
   }
 
-  function formatRateSummary(bytesPerSec: number): string {
-    const perHour = bytesPerSec * 3600;
-    const abs = Math.abs(perHour);
-    if (abs < 1024 * 1024) return m.settings_storage_rate_stable();
-    const formatted = formatBytesBinary(abs);
-    return perHour > 0
-      ? m.settings_storage_rate_consuming({ size: formatted })
-      : m.settings_storage_rate_freeing({ size: formatted });
-  }
-
   function toggleSelected(id: string) {
     const next = new Set(selectedIds);
     if (next.has(id)) {
@@ -348,8 +351,13 @@
     selectedIds = next;
   }
 
-  function handleRangeChange(hours: StorageRangeHours) {
-    appStore.dispatch(storageRangeChanged(hours));
+  function handleCategoryChange(category: string) {
+    if (previewStatus) {
+      previewCategory = category;
+      return;
+    }
+    if (category === $category$) return;
+    appStore.dispatch(storageCategoryChanged(category));
   }
 
   function handleScan() {
@@ -408,15 +416,10 @@
 <div class="flex flex-col gap-5">
   <!-- Summary & toolbar -->
   <div class="flex flex-col gap-4 rounded-xl bg-card p-5">
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div class="flex flex-col gap-1">
-        <h3 class="type-body font-medium! text-foreground">
-          {m.settings_storage_overview_title()}
-        </h3>
-        <p class="type-caption text-muted-foreground">
-          {m.settings_storage_overview_description()}
-        </p>
-      </div>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h3 class="type-body font-medium! text-foreground">
+        {m.settings_storage_overview_title()}
+      </h3>
 
       <div class="flex items-center gap-2">
         <Button variant="secondary" size="compact" disabled={$scanning$} onclick={handleScan}>
@@ -429,9 +432,9 @@
         </Button>
 
         <Button
-          variant="destructive"
+          variant="secondary"
           size="compact"
-          disabled={$runningCleanup$ || (inventory?.items.length ?? 0) === 0}
+          disabled={$runningCleanup$ || totalItemCount === 0}
           onclick={handleRunCleanup}
         >
           <BroomIcon class="size-3.5" />
@@ -472,23 +475,19 @@
         {/if}
       </div>
 
-      <!-- Consumption rate & prediction -->
+      <!-- Space Intent uses -->
       <div class="flex flex-col gap-1.5 rounded-lg border border-border bg-background/60 p-3.5">
         <span class="type-caption text-muted-foreground">
-          {m.settings_storage_card_rate_label()}
+          {m.settings_storage_card_used_label()}
         </span>
-        {#if rate}
+        {#if inventory}
           <span class="type-title text-foreground">
-            {formatRateSummary(rate.consumptionBytesPerSec)}
+            {formatBytesBinary(inventory.activeWorkspacesBytes + inventory.totalReclaimableBytes)}
           </span>
           <span class="type-caption text-muted-foreground">
-            {#if rate.predictedTimeToFullSecs !== null}
-              {m.settings_storage_card_predictedFull({
-                duration: formatCompactDuration(rate.predictedTimeToFullSecs * 1000),
-              })}
-            {:else}
-              {m.settings_storage_card_notFilling()}
-            {/if}
+            {m.settings_storage_card_activeWorkspaces({
+              size: formatBytesBinary(inventory.activeWorkspacesBytes),
+            })}
           </span>
         {:else}
           <span class="type-body text-muted-foreground">{m.settings_storage_unavailable()}</span>
@@ -505,10 +504,7 @@
             {formatBytesBinary(inventory.totalReclaimableBytes)}
           </span>
           <span class="type-caption text-muted-foreground">
-            {m.settings_storage_card_itemCount({
-              count: formatInteger(inventory.items.length),
-              activeSize: formatBytesBinary(inventory.activeWorkspacesBytes),
-            })}
+            {m.settings_storage_card_items({ count: formatInteger(totalItemCount) })}
           </span>
         {:else}
           <span class="type-body text-muted-foreground">{m.settings_storage_unavailable()}</span>
@@ -517,201 +513,202 @@
     </div>
   </div>
 
-  <!-- Dual-axis disk space & rate chart -->
-  <StorageDiskChart
-    history={activeStatus?.history ?? []}
-    rangeHours={$rangeHours$}
-    lowSpaceThresholdBytes={lowSpaceThresholdGb * GIB}
-    onRangeChange={handleRangeChange}
-  />
-
   <!-- Proactive cleanup settings -->
-  <SettingsForm schema={policySettings} />
+  <SettingsForm schema={policySettings} compact={false} />
 
   <!-- Prioritized deletable directories -->
-  <div class="flex flex-col gap-3 rounded-xl bg-card p-5">
-    <div class="flex flex-col gap-0.5">
-      <h3 class="type-body font-medium! text-foreground">
-        {m.settings_storage_list_title()}
-      </h3>
-      <p class="type-caption text-muted-foreground">
-        {m.settings_storage_list_description()}
-      </p>
-    </div>
-
-    <!-- Category filter pills -->
-    <div class="flex flex-wrap items-center gap-1.5">
-      <Button
-        variant={selectedCategory === 'all' ? 'secondary' : 'ghost'}
-        size="compact"
-        onclick={() => (selectedCategory = 'all')}
-      >
-        {m.settings_storage_filter_all()}
-      </Button>
-      {#each inventory?.byCategory ?? [] as cat (cat.category)}
-        <Button
-          variant={selectedCategory === cat.category ? 'secondary' : 'ghost'}
-          size="compact"
-          onclick={() => (selectedCategory = cat.category)}
-        >
-          {m.settings_storage_filter_category({
-            label: categoryLabel(cat.category),
-            size: formatBytesBinary(cat.bytes),
-          })}
-        </Button>
-      {/each}
-    </div>
-
-    <!-- Prioritized rows -->
-    <div class="flex flex-col divide-y divide-border rounded-lg border border-border">
-      <div class="flex h-10 items-center gap-1 pr-1.5 pl-3.5">
-        <Checkbox
-          checked={allShownSelected}
-          indeterminate={shownSelectedItems.length > 0 && !allShownSelected}
-          disabled={selectableItems.length === 0}
-          aria-label={m.settings_storage_selectShown_ariaLabel()}
-          onCheckedChange={toggleAllShown}
-        />
-        <Input
-          variant="search"
-          class="flex-1"
-          bind:value={searchQuery}
-          placeholder={m.settings_storage_search_placeholder()}
-          aria-label={m.settings_storage_search_placeholder()}
-        />
-        {#if shownSelectedItems.length > 0}
+  <div class="rounded-xl bg-card px-5 py-2">
+    <SettingsDisclosure label={m.settings_storage_list_title()} flush bind:open={candidatesOpen}>
+      <div class="flex flex-col gap-3 pt-2 pb-3">
+        <!-- Category filter pills -->
+        <div class="flex flex-wrap items-center gap-1.5">
           <Button
-            class="shrink-0"
-            variant="destructive"
+            variant={selectedCategory === 'all' ? 'secondary' : 'ghost'}
             size="compact"
-            onclick={handleDeleteSelected}
+            onclick={() => handleCategoryChange('all')}
           >
-            <TrashIcon class="size-3.5" />
-            {m.settings_storage_deleteSelected_withSize({
-              count: formatInteger(shownSelectedItems.length),
-              size: formatBytesBinary(selectedBytes),
-            })}
+            {m.settings_storage_filter_all()}
           </Button>
+          {#each inventory?.byCategory ?? [] as cat (cat.category)}
+            <Button
+              variant={selectedCategory === cat.category ? 'secondary' : 'ghost'}
+              size="compact"
+              onclick={() => handleCategoryChange(cat.category)}
+            >
+              {m.settings_storage_filter_category({
+                label: categoryLabel(cat.category),
+                size: formatBytesBinary(cat.bytes),
+              })}
+            </Button>
+          {/each}
+        </div>
+
+        <!-- Prioritized rows -->
+        <div class="flex flex-col divide-y divide-border rounded-lg border border-border">
+          <div class="flex h-10 items-center gap-1 pr-1.5 pl-3.5">
+            <Checkbox
+              checked={allShownSelected}
+              indeterminate={shownSelectedItems.length > 0 && !allShownSelected}
+              disabled={selectableItems.length === 0}
+              aria-label={m.settings_storage_selectShown_ariaLabel()}
+              onCheckedChange={toggleAllShown}
+            />
+            <Input
+              variant="search"
+              class="flex-1"
+              bind:value={searchQuery}
+              placeholder={m.settings_storage_search_placeholder()}
+              aria-label={m.settings_storage_search_placeholder()}
+            />
+            {#if shownSelectedItems.length > 0}
+              <Button
+                class="shrink-0"
+                variant="destructive"
+                size="compact"
+                onclick={handleDeleteSelected}
+              >
+                <TrashIcon class="size-3.5" />
+                {m.settings_storage_deleteSelected_withSize({
+                  count: formatInteger(shownSelectedItems.length),
+                  size: formatBytesBinary(selectedBytes),
+                })}
+              </Button>
+            {/if}
+          </div>
+          {#if $scanning$ && (inventory?.items.length ?? 0) === 0}
+            <div
+              class="flex items-center justify-center gap-2 py-8 type-caption text-muted-foreground"
+            >
+              <IntentMarkLoader class="size-4" />
+              {m.settings_storage_scanning_label()}
+            </div>
+          {:else if filteredItems.length === 0}
+            <div class="py-8 text-center type-caption text-muted-foreground">
+              {m.settings_storage_list_empty()}
+            </div>
+          {:else}
+            {#each filteredItems as item (item.id)}
+              {@const isDeleting = deletingSet.has(item.id)}
+              {@const display = describeStorageItem(item)}
+              {@const confirmTarget = formatStorageItemConfirmTarget(item)}
+              <div class="flex items-start gap-3 px-3.5 py-2.5 sm:items-center">
+                <Checkbox
+                  class="mt-0.5 sm:mt-0"
+                  checked={selectedIds.has(item.id)}
+                  disabled={isDeleting}
+                  aria-label={m.settings_storage_selectItem_ariaLabel({ label: confirmTarget })}
+                  onCheckedChange={() => toggleSelected(item.id)}
+                />
+
+                <Badge
+                  variant="solid"
+                  color={tierBadgeColor(item.tier)}
+                  size="compact"
+                  class="shrink-0"
+                >
+                  {m.settings_storage_tier_badge({ tier: formatInteger(item.tier) })}
+                </Badge>
+
+                <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span
+                      class="inline-flex min-w-0 max-w-full items-center gap-1.5 type-caption font-medium! text-foreground"
+                    >
+                      {#if display.primaryIsRepository}
+                        <GitBranchIcon
+                          class="size-3.5 shrink-0 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                      {/if}
+                      <span class="truncate" title={display.primaryTitle}
+                        >{display.primaryTitle}</span
+                      >
+                    </span>
+                    {#if display.artifactName}
+                      <Badge variant="solid" color="gray" size="compact" class="font-mono">
+                        {display.artifactName}
+                      </Badge>
+                    {/if}
+                    <Badge variant="dot" color="gray" size="compact">
+                      {categoryLabel(item.category)}
+                    </Badge>
+                  </div>
+                  {#if display.secondaryWorkspace || display.secondaryRepository}
+                    <div
+                      class="flex flex-wrap items-center gap-x-3 gap-y-0.5 type-caption text-muted-foreground"
+                    >
+                      {#if display.secondaryWorkspace}
+                        <span
+                          class="inline-flex min-w-0 max-w-full items-center gap-1"
+                          title={display.secondaryWorkspace}
+                        >
+                          <FoldersIcon class="size-3 shrink-0" aria-hidden="true" />
+                          <span class="truncate">{display.secondaryWorkspace}</span>
+                        </span>
+                      {/if}
+                      {#if display.secondaryRepository}
+                        <span
+                          class="inline-flex min-w-0 max-w-full items-center gap-1"
+                          title={display.secondaryRepository}
+                        >
+                          <GitBranchIcon class="size-3 shrink-0" aria-hidden="true" />
+                          <span class="truncate">{display.secondaryRepository}</span>
+                        </span>
+                      {/if}
+                    </div>
+                  {/if}
+                  <span class="truncate type-code text-muted-foreground" title={item.path}>
+                    {item.path}
+                  </span>
+                </div>
+
+                <div class="hidden shrink-0 flex-col items-end sm:flex">
+                  <span class="type-caption font-medium! text-foreground">
+                    {formatBytesBinary(item.bytes)}
+                  </span>
+                  <span class="type-caption text-muted-foreground">
+                    {formatIdleAge(item.idleDays)}
+                  </span>
+                </div>
+
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  disabled={isDeleting}
+                  aria-label={m.settings_storage_deleteItem_ariaLabel({ label: confirmTarget })}
+                  onclick={() => handleDeleteOne(item.id, confirmTarget, item.bytes)}
+                >
+                  {#if isDeleting}
+                    <IntentMarkLoader class="size-3.5" />
+                  {:else}
+                    <TrashIcon class="size-3.5" />
+                  {/if}
+                </Button>
+              </div>
+            {/each}
+          {/if}
+        </div>
+
+        {#if inventory}
+          <div class="flex flex-col gap-0.5 type-caption text-muted-foreground">
+            {#if totalCategoryItemCount > loadedCategoryItemCount && loadedCategoryItemCount > 0}
+              <p>
+                {m.settings_storage_showing_capped({
+                  shown: formatInteger(loadedCategoryItemCount),
+                  total: formatInteger(totalCategoryItemCount),
+                })}
+              </p>
+            {/if}
+            <p>
+              {m.settings_storage_protection_summary({
+                dirtyCount: formatInteger(inventory.protectedDirtyCount),
+                trackedCount: formatInteger(inventory.protectedTrackedCount),
+              })}
+            </p>
+          </div>
         {/if}
       </div>
-      {#if $scanning$ && (inventory?.items.length ?? 0) === 0}
-        <div class="flex items-center justify-center gap-2 py-8 type-caption text-muted-foreground">
-          <IntentMarkLoader class="size-4" />
-          {m.settings_storage_scanning_label()}
-        </div>
-      {:else if filteredItems.length === 0}
-        <div class="py-8 text-center type-caption text-muted-foreground">
-          {m.settings_storage_list_empty()}
-        </div>
-      {:else}
-        {#each filteredItems as item (item.id)}
-          {@const isDeleting = deletingSet.has(item.id)}
-          {@const display = describeStorageItem(item)}
-          {@const confirmTarget = formatStorageItemConfirmTarget(item)}
-          <div class="flex items-start gap-3 px-3.5 py-2.5 sm:items-center">
-            <Checkbox
-              class="mt-0.5 sm:mt-0"
-              checked={selectedIds.has(item.id)}
-              disabled={isDeleting}
-              aria-label={m.settings_storage_selectItem_ariaLabel({ label: confirmTarget })}
-              onCheckedChange={() => toggleSelected(item.id)}
-            />
-
-            <Badge
-              variant="solid"
-              color={tierBadgeColor(item.tier)}
-              size="compact"
-              class="shrink-0"
-            >
-              {m.settings_storage_tier_badge({ tier: formatInteger(item.tier) })}
-            </Badge>
-
-            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-              <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span
-                  class="inline-flex min-w-0 max-w-full items-center gap-1.5 type-caption font-medium! text-foreground"
-                >
-                  {#if display.primaryIsRepository}
-                    <GitBranchIcon
-                      class="size-3.5 shrink-0 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                  {/if}
-                  <span class="truncate" title={display.primaryTitle}>{display.primaryTitle}</span>
-                </span>
-                {#if display.artifactName}
-                  <Badge variant="solid" color="gray" size="compact" class="font-mono">
-                    {display.artifactName}
-                  </Badge>
-                {/if}
-                <Badge variant="dot" color="gray" size="compact">
-                  {categoryLabel(item.category)}
-                </Badge>
-              </div>
-              {#if display.secondaryWorkspace || display.secondaryRepository}
-                <div
-                  class="flex flex-wrap items-center gap-x-3 gap-y-0.5 type-caption text-muted-foreground"
-                >
-                  {#if display.secondaryWorkspace}
-                    <span
-                      class="inline-flex min-w-0 max-w-full items-center gap-1"
-                      title={display.secondaryWorkspace}
-                    >
-                      <FoldersIcon class="size-3 shrink-0" aria-hidden="true" />
-                      <span class="truncate">{display.secondaryWorkspace}</span>
-                    </span>
-                  {/if}
-                  {#if display.secondaryRepository}
-                    <span
-                      class="inline-flex min-w-0 max-w-full items-center gap-1"
-                      title={display.secondaryRepository}
-                    >
-                      <GitBranchIcon class="size-3 shrink-0" aria-hidden="true" />
-                      <span class="truncate">{display.secondaryRepository}</span>
-                    </span>
-                  {/if}
-                </div>
-              {/if}
-              <span class="truncate type-code text-muted-foreground" title={item.path}>
-                {item.path}
-              </span>
-            </div>
-
-            <div class="hidden shrink-0 flex-col items-end sm:flex">
-              <span class="type-caption font-medium! text-foreground">
-                {formatBytesBinary(item.bytes)}
-              </span>
-              <span class="type-caption text-muted-foreground">
-                {formatIdleAge(item.idleDays)}
-              </span>
-            </div>
-
-            <Button
-              variant="ghost"
-              size="compact"
-              disabled={isDeleting}
-              aria-label={m.settings_storage_deleteItem_ariaLabel({ label: confirmTarget })}
-              onclick={() => handleDeleteOne(item.id, confirmTarget, item.bytes)}
-            >
-              {#if isDeleting}
-                <IntentMarkLoader class="size-3.5" />
-              {:else}
-                <TrashIcon class="size-3.5" />
-              {/if}
-            </Button>
-          </div>
-        {/each}
-      {/if}
-    </div>
-
-    {#if inventory}
-      <p class="type-caption text-muted-foreground">
-        {m.settings_storage_protection_summary({
-          dirtyCount: formatInteger(inventory.protectedDirtyCount),
-          trackedCount: formatInteger(inventory.protectedTrackedCount),
-        })}
-      </p>
-    {/if}
+    </SettingsDisclosure>
   </div>
 
   <!-- Recent cleanup audit trail -->

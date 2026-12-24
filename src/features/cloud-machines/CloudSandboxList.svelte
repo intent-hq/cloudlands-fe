@@ -42,7 +42,7 @@
     sandboxes: RemoteMachine[];
     /** The entry's name, which prefixes each row name. */
     entryName?: string;
-    /** The entry's provider: Northflank runs services and Agent37 instances, not sandboxes. */
+    /** The entry's provider: Northflank runs services, Agent37 instances and NoMac Macs, not sandboxes. */
     provider?: CloudProviderKind;
     /** Fixed clock for previews and tests; live otherwise. */
     now?: number;

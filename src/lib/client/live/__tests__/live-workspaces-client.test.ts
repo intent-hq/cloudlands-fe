@@ -131,5 +131,44 @@ describe('LiveWorkspacesClient', () => {
       ]);
       unsubscribe();
     });
+
+    // intent-hq/intent#11812: continuation pages wait as long as list() does.
+    it('reads continuation pages with the workspace list page timeout', async () => {
+      backendRequestSpy.mockImplementation((method: unknown) => {
+        if (method === 'workspace.subscribe') {
+          return Promise.resolve({ subscriptionId: 'chan-1' });
+        }
+        if (method === 'workspace.list') {
+          return Promise.resolve({ workspaces: [], nextToken: null });
+        }
+        return Promise.resolve({ success: true });
+      });
+
+      const unsubscribe = client.subscribe(vi.fn());
+      await vi.waitFor(() => {
+        expect(backendRequestSpy).toHaveBeenCalledWith('workspace.subscribe', {});
+      });
+      const notifyHandler = onNotificationSpy.mock.calls.at(-1)?.[0] as
+        ((n: { method: string; params?: unknown }) => void) | undefined;
+      notifyHandler?.({
+        method: 'subscription.push',
+        params: {
+          subscriptionId: 'chan-1',
+          kind: 'snapshot',
+          seq: 0,
+          snapshot: [],
+          nextToken: 'n1',
+        },
+      });
+
+      await vi.waitFor(() => {
+        expect(backendRequestSpy).toHaveBeenCalledWith(
+          'workspace.list',
+          { includeArchived: true, nextToken: 'n1' },
+          { timeoutMs: WORKSPACE_LIST_PAGE_TIMEOUT_MS },
+        );
+      });
+      unsubscribe();
+    });
   });
 });

@@ -45,6 +45,7 @@
     roleSaving = {},
     machineRow,
     footer,
+    addRow,
   }: {
     rows: readonly MachineOrderRow[];
     backendLabel: string;
@@ -63,6 +64,8 @@
     machineRow: Snippet<[MachineOrderRow, MachineOrderControls]>;
     /** Extra content after the rows (a new cloud entry's setup form). */
     footer?: Snippet;
+    /** The list's last row, which adds a runner; gets whether drag handles show. */
+    addRow?: Snippet<[boolean]>;
   } = $props();
 
   const showHandles = $derived(owner && rows.length > 1 && strategy !== 'leastBusy');
@@ -293,6 +296,11 @@
       {/snippet}
     </ListView>
     {@render footer?.()}
+    {#if addRow}
+      <div class={cn(rows.length > 0 && 'border-t border-border')}>
+        {@render addRow(showHandles)}
+      </div>
+    {/if}
   </div>
   {#if strategy}
     <MachineStrategyPicker {strategy} {owner} saving={strategySaving} />

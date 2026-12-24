@@ -16,7 +16,10 @@ import {
 } from '$store/renderer/slices/agent-session/agent-session-slice';
 import { guestSessionsListReceived } from '$store/renderer/slices/guest-sessions/guest-sessions-slice';
 import ChiefCard from '../cards/ChiefCard.svelte';
-import { deleteAgentWithUndoRequested } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
+import {
+  deleteAgentWithUndoRequested,
+  setAgentAutoApproveProposedWorkspacesRequested,
+} from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
 
 vi.mock('$lib/components/chat/ChatPanel.svelte', async () => ({
   default: (await import('./mocks/MockChiefChatPanel.svelte')).default,
@@ -175,5 +178,32 @@ describe('ChiefCard header', () => {
       payload: expected.payload,
     });
     expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('shows and toggles Auto-approve workspaces in the Assistant header when supported', async () => {
+    appStore.dispatch(
+      bulkUpsertSessions([{ ...makeChiefSession(), autoApproveProposedWorkspaces: false }]),
+    );
+    const dispatch = vi.spyOn(appStore, 'dispatch');
+    render(ChiefCard, { props: {} });
+    const trigger = await screen.findByTestId('agent-view-settings-trigger');
+    dispatch.mockClear();
+    await fireEvent.click(trigger);
+    const toggle = await screen.findByRole('menuitemcheckbox', {
+      name: m.ui_viewSettings_autoApproveProposedWorkspaces_label(),
+    });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    await fireEvent.click(toggle);
+    const expected = setAgentAutoApproveProposedWorkspacesRequested(
+      CHIEF_WORKSPACE_ID,
+      agentId,
+      true,
+    );
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: expected.type,
+        payload: expected.payload,
+      }),
+    );
   });
 });

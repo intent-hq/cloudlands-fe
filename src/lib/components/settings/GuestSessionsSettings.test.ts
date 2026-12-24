@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GuestSessionRecord } from '$shared/types/guest-sessions';
 import type { Workspace } from '$shared/types';
 import { TC_ADDRESS } from '../../../test/fixtures/tc-address.fixture';
+import { clickRowAction, hasRowAction, rowActionDisabled } from '../../../test/row-actions';
 import {
   HostedRosterOperationError,
   type HostedRoster,
@@ -95,6 +96,7 @@ import {
 } from '$store/renderer/slices/workspace/workspace-slice';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
 import type { RemoveAllHostedGuestsResult } from '$store/renderer/slices/guest-sessions/guest-sessions-types';
+import { m } from '$shared/paraglide/messages.js';
 
 const transport = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('$lib/client/live/backend-transport', async () =>
@@ -221,10 +223,10 @@ describe('GuestSessionsSettings', () => {
     mocks.sessions = [{ ...guest, hostRole: 'member' }];
     mocks.syncPolicy.mockResolvedValueOnce(false);
     render(GuestSessionsSettings);
-    await fireEvent.click(screen.getByRole('button', { name: 'Open', exact: true }));
+    await clickRowAction(document.body, 'Open');
     await screen.findByTestId('guest-sessions-open-error');
     expect(mocks.open).not.toHaveBeenCalled();
-    await fireEvent.click(screen.getByRole('button', { name: 'Open', exact: true }));
+    await clickRowAction(document.body, 'Open');
     await waitFor(() => expect(mocks.open).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId('guest-sessions-open-error')).toBeNull();
   });
@@ -235,7 +237,7 @@ describe('GuestSessionsSettings', () => {
       const pending = Promise.withResolvers<boolean>();
       mocks.syncPolicy.mockImplementationOnce(() => pending.promise);
       render(GuestSessionsSettings);
-      await fireEvent.click(screen.getByRole('button', { name: 'Open', exact: true }));
+      await clickRowAction(document.body, 'Open');
       await waitFor(() => expect(mocks.syncPolicy).toHaveBeenCalledTimes(1));
       if (change === 'session') {
         mocks.sessions = [{ ...mocks.sessions[0], pairedAt: 2 }];
@@ -265,12 +267,12 @@ describe('GuestSessionsSettings', () => {
         : Promise.reject(new Error('Multiplayer is unavailable')),
     }));
     render(GuestSessionsSettings);
-    await fireEvent.click(screen.getByRole('button', { name: 'Open', exact: true }));
+    await clickRowAction(document.body, 'Open');
     await waitFor(() => expect(mocks.syncPolicy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mocks.open).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId('guest-sessions-open-error')).toBeNull();
     published = false;
-    await fireEvent.click(screen.getByRole('button', { name: 'Open', exact: true }));
+    await clickRowAction(document.body, 'Open');
     await waitFor(() => expect(mocks.syncPolicy).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(mocks.open).toHaveBeenCalledTimes(2));
     expect(screen.queryByTestId('guest-sessions-open-error')).toBeNull();
@@ -456,7 +458,7 @@ describe('GuestSessionsSettings', () => {
     ).toBe('true');
   });
 
-  it('uses each joined account profile and provider without exposing identity keys', () => {
+  it('uses each joined account profile without exposing identity keys', () => {
     mocks.sessions = [
       {
         ...guest,
@@ -482,9 +484,7 @@ describe('GuestSessionsSettings', () => {
       screen.getByTestId('guest-sessions-joined').querySelectorAll('[data-session-id]'),
     );
     expect(rows[0].textContent).toContain('@joined-person');
-    expect(rows[0].textContent).toContain('GitHub');
     expect(rows[1].textContent).toContain('@other-person');
-    expect(rows[1].textContent).toContain('GitLab (gitlab.team.example)');
     expect(rows[2].textContent).toContain('Profile unavailable');
     expect(rows[2].textContent).not.toContain('@joined-person');
     for (const key of [
@@ -545,7 +545,7 @@ describe('GuestSessionsSettings', () => {
     expect(within(ip).getByText('10.0.0.9')).toBeTruthy();
   });
 
-  it('nests the joined workspaces under their host, each with its own Leave', () => {
+  it('nests the joined workspaces under their host, each with its own Leave', async () => {
     mocks.sessions = [guest, { ...guest, id: 'guest-2', label: 'desk.local', workspaces: [] }];
     render(GuestSessionsSettings);
     const joined = screen.getByTestId('guest-sessions-joined');
@@ -553,9 +553,9 @@ describe('GuestSessionsSettings', () => {
     const nested = within(first as HTMLElement).getByTestId('guest-session-workspaces');
     const rows = within(nested).getAllByRole('listitem');
     expect(rows.map((row) => row.getAttribute('data-workspace-id'))).toEqual(['ws-a', 'ws-b']);
-    expect(within(nested).getAllByRole('button', { name: 'Leave' })).toHaveLength(2);
+    for (const row of rows) expect(await hasRowAction(row, 'Leave')).toBe(true);
     expect(within(second as HTMLElement).queryByTestId('guest-session-workspaces')).toBeNull();
-    expect(within(second as HTMLElement).queryByRole('button', { name: 'Leave' })).toBeNull();
+    expect(await hasRowAction(second as HTMLElement, 'Leave')).toBe(false);
   });
 
   it('confirms before leaving one workspace and dispatches workspace.members.leave for it only', async () => {
@@ -565,7 +565,7 @@ describe('GuestSessionsSettings', () => {
       .getByTestId('guest-sessions-joined')
       .querySelector('[data-workspace-id="ws-b"]')!;
 
-    await fireEvent.click(within(row as HTMLElement).getByRole('button', { name: 'Leave' }));
+    await clickRowAction(row as HTMLElement, 'Leave');
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(mocks.leaveWorkspace).not.toHaveBeenCalled();
     expect(mocks.leave).not.toHaveBeenCalled();
@@ -595,7 +595,7 @@ describe('GuestSessionsSettings', () => {
       .getByTestId('guest-sessions-joined')
       .querySelector('[data-workspace-id="ws-a"]')!;
 
-    await fireEvent.click(within(row as HTMLElement).getByRole('button', { name: 'Leave' }));
+    await clickRowAction(row as HTMLElement, 'Leave');
     const confirmButtons = screen.getAllByRole('button', { name: 'Leave' });
     await fireEvent.click(confirmButtons[confirmButtons.length - 1]);
 
@@ -623,7 +623,7 @@ describe('GuestSessionsSettings', () => {
         .querySelector(
           kind === 'host' ? '[data-session-id="guest-1"]' : '[data-workspace-id="ws-a"]',
         ) as HTMLElement;
-      await fireEvent.click(within(row).getByRole('button', { name, exact: true }));
+      await clickRowAction(row, name);
       await fireEvent.click(
         within(screen.getByRole('dialog')).getByRole('button', { name, exact: true }),
       );
@@ -680,10 +680,9 @@ describe('GuestSessionsSettings', () => {
           ? '[data-session-id="guest-2"]'
           : '[data-session-id="guest-1"] [data-workspace-id="ws-b"]';
       const clickRow = async (selector: string) =>
-        fireEvent.click(
-          within(
-            screen.getByTestId('guest-sessions-joined').querySelector(selector) as HTMLElement,
-          ).getByRole('button', { name, exact: true }),
+        clickRowAction(
+          screen.getByTestId('guest-sessions-joined').querySelector(selector) as HTMLElement,
+          name,
         );
       const confirm = async () => {
         await fireEvent.click(
@@ -733,7 +732,7 @@ describe('GuestSessionsSettings', () => {
         .querySelector(
           kind === 'host' ? '[data-session-id="guest-1"]' : '[data-workspace-id="ws-a"]',
         ) as HTMLElement;
-      await fireEvent.click(within(row).getByRole('button', { name, exact: true }));
+      await clickRowAction(row, name);
       const confirm = within(screen.getByRole('dialog')).getByRole('button', { name, exact: true });
       await replaceAdmission();
       await fireEvent.click(confirm);
@@ -748,11 +747,11 @@ describe('GuestSessionsSettings', () => {
     expect(screen.queryByTestId('guest-session-workspaces')).toBeNull();
     mocks.sessions = [{ ...guest, pairedAt: 101, hostRole: 'guest' }];
     mocks.publish();
-    const button = await screen.findAllByRole('button', { name: 'Leave', exact: true });
-    await fireEvent.click(button[0]);
+    await waitFor(() => expect(screen.queryByTestId('guest-session-workspaces')).toBeTruthy());
+    await clickRowAction(screen.getByTestId('guest-session-workspaces'), 'Leave');
     expect(mocks.leaveWorkspace).not.toHaveBeenCalled();
     await fireEvent.click(
-      within(screen.getByRole('dialog')).getByRole('button', { name: 'Leave', exact: true }),
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Leave' }),
     );
     await waitFor(() => expect(mocks.leaveWorkspace).toHaveBeenCalledWith('guest-1', 'ws-a'));
   });
@@ -775,7 +774,7 @@ describe('GuestSessionsSettings', () => {
     it('names it Untitled in the Leave confirm dialog', async () => {
       mocks.sessions = [untitled];
       render(GuestSessionsSettings);
-      await fireEvent.click(within(untitledRow()).getByRole('button', { name: 'Leave' }));
+      await clickRowAction(untitledRow() as HTMLElement, 'Leave');
       expect(screen.getByRole('dialog').textContent).toContain('Untitled');
     });
 
@@ -787,7 +786,7 @@ describe('GuestSessionsSettings', () => {
         promise: Promise.reject(new Error('daemon')),
       }));
       render(GuestSessionsSettings);
-      await fireEvent.click(within(untitledRow()).getByRole('button', { name: 'Leave' }));
+      await clickRowAction(untitledRow() as HTMLElement, 'Leave');
       const confirmButtons = screen.getAllByRole('button', { name: 'Leave' });
       await fireEvent.click(confirmButtons[confirmButtons.length - 1]);
 
@@ -828,11 +827,11 @@ describe('GuestSessionsSettings', () => {
       const rowA = joined.querySelector('[data-workspace-id="ws-a"]') as HTMLElement;
       const rowB = joined.querySelector('[data-workspace-id="ws-b"]') as HTMLElement;
 
-      await fireEvent.click(within(rowA).getByRole('button', { name: 'Leave' }));
+      await clickRowAction(rowA as HTMLElement, 'Leave');
       await confirmDialog('Leave');
       expect(mocks.leaveWorkspace).toHaveBeenCalledWith('guest-1', 'ws-a');
 
-      await fireEvent.click(within(rowB).getByRole('button', { name: 'Leave' }));
+      await clickRowAction(rowB as HTMLElement, 'Leave');
       expect(screen.getByRole('dialog').textContent).toContain('Release notes');
       await cancelDialog();
 
@@ -860,14 +859,12 @@ describe('GuestSessionsSettings', () => {
       const rowA = joined.querySelector('[data-workspace-id="ws-a"]') as HTMLElement;
       const rowB = joined.querySelector('[data-workspace-id="ws-b"]') as HTMLElement;
 
-      await fireEvent.click(within(rowA).getByRole('button', { name: 'Leave' }));
+      await clickRowAction(rowA as HTMLElement, 'Leave');
       await confirmDialog('Leave');
-      await fireEvent.click(within(rowB).getByRole('button', { name: 'Leave' }));
+      await clickRowAction(rowB as HTMLElement, 'Leave');
 
       leaveA.resolve({ id: 'guest-1', workspaceId: 'ws-a', left: true });
-      await waitFor(() =>
-        expect((within(rowA).getByRole('button') as HTMLButtonElement).disabled).toBe(false),
-      );
+      await waitFor(async () => expect(await rowActionDisabled(rowA, 'Leave')).toBe(false));
       expect(screen.getByRole('dialog').textContent).toContain('Release notes');
       await confirmDialog('Leave');
       expect(mocks.leaveWorkspace).toHaveBeenLastCalledWith('guest-1', 'ws-b');
@@ -888,11 +885,11 @@ describe('GuestSessionsSettings', () => {
       const rowA = joined.querySelector('[data-session-id="guest-1"]') as HTMLElement;
       const rowB = joined.querySelector('[data-session-id="guest-2"]') as HTMLElement;
 
-      await fireEvent.click(within(rowA).getByRole('button', { name: 'Leave host' }));
+      await clickRowAction(rowA as HTMLElement, 'Leave host');
       await confirmDialog('Leave host');
       expect(mocks.leave).toHaveBeenCalledWith('guest-1');
 
-      await fireEvent.click(within(rowB).getByRole('button', { name: 'Leave host' }));
+      await clickRowAction(rowB as HTMLElement, 'Leave host');
       expect(screen.getByRole('dialog').textContent).toContain('second.local');
       await cancelDialog();
 
@@ -935,16 +932,16 @@ describe('GuestSessionsSettings', () => {
       const rowA = joined.querySelector('[data-workspace-id="ws-a"]') as HTMLElement;
       const rowB = joined.querySelector('[data-workspace-id="ws-b"]') as HTMLElement;
 
-      await fireEvent.click(within(rowA).getByRole('button', { name: 'Leave' }));
+      await clickRowAction(rowA as HTMLElement, 'Leave');
       await confirmDialog('Leave');
-      await fireEvent.click(within(rowB).getByRole('button', { name: 'Leave' }));
+      await clickRowAction(rowB as HTMLElement, 'Leave');
       await confirmDialog('Leave');
       expect(mocks.leaveWorkspace.mock.calls).toEqual([
         ['guest-1', 'ws-a'],
         ['guest-1', 'ws-b'],
       ]);
-      expect((within(rowA).getByRole('button') as HTMLButtonElement).disabled).toBe(true);
-      expect((within(rowB).getByRole('button') as HTMLButtonElement).disabled).toBe(true);
+      expect(await rowActionDisabled(rowA, /^Leav/)).toBe(true);
+      expect(await rowActionDisabled(rowB, /^Leav/)).toBe(true);
 
       leaveA.reject(new Error('transport'));
       leaveB.reject(new Error('transport'));
@@ -982,9 +979,9 @@ describe('GuestSessionsSettings', () => {
       const rowA = joined.querySelector('[data-session-id="guest-1"]') as HTMLElement;
       const rowB = joined.querySelector('[data-session-id="guest-2"]') as HTMLElement;
 
-      await fireEvent.click(within(rowA).getByRole('button', { name: 'Leave host' }));
+      await clickRowAction(rowA as HTMLElement, 'Leave host');
       await confirmDialog('Leave host');
-      await fireEvent.click(within(rowB).getByRole('button', { name: 'Leave host' }));
+      await clickRowAction(rowB as HTMLElement, 'Leave host');
       await confirmDialog('Leave host');
       expect(mocks.leave.mock.calls).toEqual([['guest-1'], ['guest-2']]);
 
@@ -1005,7 +1002,7 @@ describe('GuestSessionsSettings', () => {
     });
   });
 
-  it('shows no connection status for a joined host that has no window open', () => {
+  it('shows no connection status for a joined host that has no window open', async () => {
     mocks.sessions = [guest];
     mocks.openIds = [];
     // A stale pooled-connection id must not be mistaken for an open window.
@@ -1014,8 +1011,8 @@ describe('GuestSessionsSettings', () => {
     const joined = screen.getByTestId('guest-sessions-joined');
     const [row] = within(joined).getAllByRole('listitem');
     expect(row.querySelector('[data-guest-connected]')).toBeNull();
-    expect(within(row).getByRole('button', { name: 'Open' })).toBeTruthy();
-    expect(within(row).getByRole('button', { name: 'Leave host' })).toBeTruthy();
+    expect(await hasRowAction(row, 'Open')).toBe(true);
+    expect(await hasRowAction(row, 'Leave host')).toBe(true);
   });
 
   it('opens a joined host through connections/openRequested', async () => {
@@ -1024,7 +1021,7 @@ describe('GuestSessionsSettings', () => {
     const row = screen
       .getByTestId('guest-sessions-joined')
       .querySelector('[data-session-id="guest-1"]')!;
-    await fireEvent.click(within(row as HTMLElement).getByRole('button', { name: 'Open' }));
+    await clickRowAction(row as HTMLElement, 'Open');
     expect(mocks.open).toHaveBeenCalledWith('guest-1');
     expect(mocks.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1045,7 +1042,7 @@ describe('GuestSessionsSettings', () => {
     const row = screen
       .getByTestId('guest-sessions-joined')
       .querySelector('[data-session-id="guest-1"]')!;
-    await fireEvent.click(within(row as HTMLElement).getByRole('button', { name: 'Open' }));
+    await clickRowAction(row as HTMLElement, 'Open');
     const alert = await screen.findByTestId('guest-sessions-open-error');
     expect(alert.getAttribute('role')).toBe('alert');
     expect(alert.textContent).toContain('studio.local');
@@ -1062,7 +1059,7 @@ describe('GuestSessionsSettings', () => {
     const row = screen
       .getByTestId('guest-sessions-joined')
       .querySelector('[data-session-id="guest-1"]')!;
-    await fireEvent.click(within(row as HTMLElement).getByRole('button', { name: 'Open' }));
+    await clickRowAction(row as HTMLElement, 'Open');
     expect((await screen.findByTestId('guest-sessions-open-error')).textContent).toContain(
       'studio.local',
     );
@@ -1077,7 +1074,7 @@ describe('GuestSessionsSettings', () => {
     }));
     render(GuestSessionsSettings);
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Leave host' }));
+    await clickRowAction(document.body, 'Leave host');
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(mocks.leave).not.toHaveBeenCalled();
 
@@ -1121,17 +1118,17 @@ describe('GuestSessionsSettings', () => {
       ).toBeTruthy();
     });
 
-    it('renders a withheld roster with no member rows, no Remove, and no alert', () => {
+    it('renders a withheld roster with no member rows, no Remove, and no alert', async () => {
       mocks.rosters = { 'ws-1': { status: 'withheld', members: [] } };
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
       expect(within(roster).getByTestId('hosted-roster-withheld')).toBeTruthy();
       expect(within(roster).queryByRole('list')).toBeNull();
-      expect(within(roster).queryByRole('button', { name: 'Remove' })).toBeNull();
+      expect(await hasRowAction(roster, 'Remove')).toBe(false);
       expect(within(roster).queryByRole('alert')).toBeNull();
     });
 
-    it('lists only collaborators, each with Remove, and never the owner', () => {
+    it('lists only collaborators, each with Remove, and never the owner', async () => {
       mocks.rosters = { 'ws-1': { status: 'loaded', members: [owner, collaborator] } };
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
@@ -1139,18 +1136,18 @@ describe('GuestSessionsSettings', () => {
       expect(rows).toHaveLength(1);
       expect(rows[0].textContent).toContain('guestlogin');
       expect(rows[0].textContent).not.toContain('Host Person');
-      expect(within(rows[0]).getByRole('button', { name: 'Remove' })).toBeTruthy();
+      expect(await hasRowAction(rows[0], 'Remove')).toBe(true);
     });
 
-    it('renders no rows when the loaded roster holds only the owner', () => {
+    it('renders no rows when the loaded roster holds only the owner', async () => {
       mocks.rosters = { 'ws-1': { status: 'loaded', members: [owner] } };
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
       expect(within(roster).queryAllByRole('listitem')).toHaveLength(0);
       expect(roster.textContent).not.toContain('Host Person');
-      expect(within(roster).queryByRole('button', { name: 'Remove' })).toBeNull();
       expect(within(roster).queryByRole('status')).toBeNull();
       expect(within(roster).queryByRole('alert')).toBeNull();
+      expect(await hasRowAction(roster, 'Remove')).toBe(false);
     });
 
     it('leads each collaborator row with an avatar image or an initial fallback', () => {
@@ -1193,14 +1190,12 @@ describe('GuestSessionsSettings', () => {
       expect(within(row).getByTestId('hosted-roster-avatar-fallback').textContent).toBe('P');
     });
 
-    it('disables Remove while a removal for that member is in flight', () => {
+    it('disables Remove while a removal for that member is in flight', async () => {
       mocks.rosters = { 'ws-1': { status: 'loaded', members: [owner, collaborator] } };
       mocks.removingIds = { 'ws-1': ['p-collab'] };
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
-      expect(
-        (within(roster).getByRole('button', { name: 'Remove' }) as HTMLButtonElement).disabled,
-      ).toBe(true);
+      expect(await rowActionDisabled(roster, 'Remove')).toBe(true);
     });
 
     it('confirms before removing a collaborator and dispatches workspace.members.remove', async () => {
@@ -1208,7 +1203,7 @@ describe('GuestSessionsSettings', () => {
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
 
-      await fireEvent.click(within(roster).getByRole('button', { name: 'Remove' }));
+      await clickRowAction(roster as HTMLElement, 'Remove');
       expect(screen.getByRole('dialog')).toBeTruthy();
       expect(mocks.removeMember).not.toHaveBeenCalled();
 
@@ -1233,7 +1228,7 @@ describe('GuestSessionsSettings', () => {
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
 
-      await fireEvent.click(within(roster).getByRole('button', { name: 'Remove' }));
+      await clickRowAction(roster as HTMLElement, 'Remove');
       const removeButtons = screen.getAllByRole('button', { name: 'Remove' });
       await fireEvent.click(removeButtons[removeButtons.length - 1]);
       await waitFor(() => expect(mocks.removeMember).toHaveBeenCalledTimes(1));
@@ -1251,7 +1246,7 @@ describe('GuestSessionsSettings', () => {
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
 
-      await fireEvent.click(within(roster).getByRole('button', { name: 'Remove' }));
+      await clickRowAction(roster as HTMLElement, 'Remove');
       const removeButtons = screen.getAllByRole('button', { name: 'Remove' });
       await fireEvent.click(removeButtons[removeButtons.length - 1]);
 
@@ -1269,7 +1264,7 @@ describe('GuestSessionsSettings', () => {
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
       const confirmRemoval = async () => {
-        await fireEvent.click(within(roster).getByRole('button', { name: 'Remove' }));
+        await clickRowAction(roster as HTMLElement, 'Remove');
         await fireEvent.click(
           within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }),
         );
@@ -1290,7 +1285,8 @@ describe('GuestSessionsSettings', () => {
       await waitFor(() => expect(within(roster).queryByRole('alert')).toBeNull());
       const readded = { ...collaborator, addedAt: '2026-09-24T00:00:00Z' };
       await refresh([owner, readded]);
-      await within(roster).findByRole('button', { name: 'Remove' });
+      await waitFor(() => expect(within(roster).getAllByRole('listitem')).toHaveLength(1));
+      expect(await hasRowAction(roster, 'Remove')).toBe(true);
       expect(within(roster).queryByRole('alert')).toBeNull();
       expect(mocks.removeMember).toHaveBeenCalledTimes(1);
 
@@ -1304,9 +1300,7 @@ describe('GuestSessionsSettings', () => {
       await fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
       await refresh([owner, readded]);
       await waitFor(() => expect(within(roster).queryByRole('alert')).toBeNull());
-      expect(
-        (within(roster).getByRole('button', { name: 'Remove' }) as HTMLButtonElement).disabled,
-      ).toBe(true);
+      expect(await rowActionDisabled(roster, 'Remove')).toBe(true);
       expect(transport.request).toHaveBeenCalledWith('workspace.members.list', {
         workspaceId: 'ws-1',
       });
@@ -1316,11 +1310,7 @@ describe('GuestSessionsSettings', () => {
       });
       expect(mocks.removeMember).toHaveBeenCalledTimes(3);
       retry.resolve({ removed: true });
-      await waitFor(() =>
-        expect(
-          (within(roster).getByRole('button', { name: 'Remove' }) as HTMLButtonElement).disabled,
-        ).toBe(false),
-      );
+      await waitFor(async () => expect(await rowActionDisabled(roster, 'Remove')).toBe(false));
     });
 
     it('retries the removal that failed, never a later cancelled dialog target', async () => {
@@ -1337,16 +1327,16 @@ describe('GuestSessionsSettings', () => {
       mocks.removeMember.mockImplementationOnce(() => removeA.action);
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
-      const rowButtons = within(roster).getAllByRole('button', { name: 'Remove' });
+      const memberRows = within(roster).getAllByRole('listitem');
 
-      await fireEvent.click(rowButtons[0]);
+      await clickRowAction(memberRows[0], 'Remove');
       await fireEvent.click(
         within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }),
       );
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expect(mocks.removeMember).toHaveBeenCalledWith('ws-1', 'p-collab');
 
-      await fireEvent.click(rowButtons[1]);
+      await clickRowAction(memberRows[1], 'Remove');
       expect(screen.getByRole('dialog').textContent).toContain('otherguest');
       await fireEvent.click(
         within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }),
@@ -1364,11 +1354,11 @@ describe('GuestSessionsSettings', () => {
       ]);
     });
 
-    it('hides Remove all guests on a withheld roster', () => {
+    it('hides Remove all guests on a withheld roster', async () => {
       mocks.rosters = { 'ws-1': { status: 'withheld', members: [] } };
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
-      expect(within(roster).queryByTestId('hosted-roster-remove-all')).toBeNull();
+      expect(await hasRowAction(roster, /^Remov/)).toBe(false);
     });
 
     it('confirms before Remove all guests and dispatches the sweep for that workspace', async () => {
@@ -1376,7 +1366,7 @@ describe('GuestSessionsSettings', () => {
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
 
-      await fireEvent.click(within(roster).getByTestId('hosted-roster-remove-all'));
+      await clickRowAction(roster, 'Remove all guests');
       expect(screen.getByRole('dialog')).toBeTruthy();
       expect(mocks.removeAll).not.toHaveBeenCalled();
 
@@ -1395,14 +1385,12 @@ describe('GuestSessionsSettings', () => {
       );
     });
 
-    it('disables Remove all guests while the sweep is in flight', () => {
+    it('disables Remove all guests while the sweep is in flight', async () => {
       mocks.rosters = { 'ws-1': { status: 'loaded', members: [owner, collaborator] } };
       mocks.clearingIds = ['ws-1'];
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
-      expect(
-        (within(roster).getByTestId('hosted-roster-remove-all') as HTMLButtonElement).disabled,
-      ).toBe(true);
+      expect(await rowActionDisabled(roster, 'Removing…')).toBe(true);
     });
 
     it('reports every step of a partially failed sweep and offers a retry', async () => {
@@ -1422,7 +1410,7 @@ describe('GuestSessionsSettings', () => {
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
 
-      await fireEvent.click(within(roster).getByTestId('hosted-roster-remove-all'));
+      await clickRowAction(roster, 'Remove all guests');
       const confirmButtons = screen.getAllByRole('button', { name: 'Remove all guests' });
       await fireEvent.click(confirmButtons[confirmButtons.length - 1]);
 
@@ -1452,7 +1440,7 @@ describe('GuestSessionsSettings', () => {
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
 
-      await fireEvent.click(within(roster).getByTestId('hosted-roster-remove-all'));
+      await clickRowAction(roster, 'Remove all guests');
       const confirmButtons = screen.getAllByRole('button', { name: 'Remove all guests' });
       await fireEvent.click(confirmButtons[confirmButtons.length - 1]);
       expect(mocks.removeAll).toHaveBeenCalledWith('ws-1');
@@ -1488,7 +1476,7 @@ describe('GuestSessionsSettings', () => {
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
 
-      await fireEvent.click(within(roster).getByTestId('hosted-roster-remove-all'));
+      await clickRowAction(roster, 'Remove all guests');
       const confirmButtons = screen.getAllByRole('button', { name: 'Remove all guests' });
       await fireEvent.click(confirmButtons[confirmButtons.length - 1]);
 
@@ -1519,7 +1507,7 @@ describe('GuestSessionsSettings', () => {
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
 
-      await fireEvent.click(within(roster).getByTestId('hosted-roster-remove-all'));
+      await clickRowAction(roster, 'Remove all guests');
       const confirmButtons = screen.getAllByRole('button', { name: 'Remove all guests' });
       await fireEvent.click(confirmButtons[confirmButtons.length - 1]);
 
@@ -1537,7 +1525,7 @@ describe('GuestSessionsSettings', () => {
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
 
-      await fireEvent.click(within(roster).getByTestId('hosted-roster-remove-all'));
+      await clickRowAction(roster, 'Remove all guests');
       const confirmButtons = screen.getAllByRole('button', { name: 'Remove all guests' });
       await fireEvent.click(confirmButtons[confirmButtons.length - 1]);
 
@@ -1558,7 +1546,7 @@ describe('GuestSessionsSettings', () => {
       render(GuestSessionsSettings);
       const roster = screen.getByTestId('hosted-workspace-roster');
 
-      await fireEvent.click(within(roster).getByTestId('hosted-roster-remove-all'));
+      await clickRowAction(roster, 'Remove all guests');
       const confirmButtons = screen.getAllByRole('button', { name: 'Remove all guests' });
       await fireEvent.click(confirmButtons[confirmButtons.length - 1]);
 
@@ -1597,8 +1585,8 @@ describe('GuestSessionsSettings', () => {
     render(GuestSessionsSettings);
     appStore.dispatch(principalContextChanged(null));
     await waitFor(() => expect(screen.queryByTestId('host-membership-settings')).toBeNull());
-    expect(screen.getByRole('button', { name: 'Open' }).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByRole('button', { name: 'Leave host' }).hasAttribute('disabled')).toBe(true);
+    expect(await rowActionDisabled(document.body, 'Open')).toBe(true);
+    expect(await rowActionDisabled(document.body, 'Leave host')).toBe(true);
   });
   it('omits ordinary workspaces whose effective members all inherit instance access', async () => {
     mocks.hosted = [hostedWorkspace];
@@ -1627,14 +1615,16 @@ describe('GuestSessionsSettings', () => {
       },
     ];
     const { container } = render(GuestSessionsSettings);
-    expect(screen.getByRole('heading', { name: 'Joined instances' })).toBeTruthy();
+    expect(
+      screen.getByRole('heading', { name: m.collaboration_lists_joinedInstances_title() }),
+    ).toBeTruthy();
     const instance = container.querySelector('[data-session-id="instance-1"]')!;
     expect(within(instance as HTMLElement).queryByTestId('guest-session-workspaces')).toBeNull();
     expect(
-      within(instance as HTMLElement).getByRole('button', { name: 'Leave instance' }),
-    ).toBeTruthy();
+      await hasRowAction(instance as HTMLElement, m.collaboration_lists_leaveInstance_label()),
+    ).toBe(true);
     expect(screen.getByText('Direct shared workspace')).toBeTruthy();
-    await fireEvent.click(within(instance as HTMLElement).getByRole('button', { name: 'Open' }));
+    await clickRowAction(instance as HTMLElement, 'Open');
     await waitFor(() => expect(mocks.open).toHaveBeenCalledWith('instance-1'));
   });
   it('retains pending-only sharing without an empty guest badge and targets the existing Share dialog', async () => {
@@ -1643,10 +1633,11 @@ describe('GuestSessionsSettings', () => {
       'ws-1': { status: 'loaded', members: [owner], guestCount: 1, guestLimit: 10 },
     };
     render(GuestSessionsSettings);
-    expect(screen.getByText('Pending invitations: 1')).toBeTruthy();
-    expect(screen.queryByTestId('hosted-guest-seats')).toBeNull();
+    expect(screen.getByTestId('hosted-guest-seats').textContent).toBe(
+      m.collaboration_lists_pending_label({ count: '1' }),
+    );
     expect(screen.queryByText('No items')).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: 'Manage sharing' }));
+    await clickRowAction(document.body, 'Manage sharing');
     expect(mocks.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'workspaceShare/openDialog',
@@ -1663,19 +1654,15 @@ describe('GuestSessionsSettings', () => {
     const pending = pendingAction('connections/openRequested', ['guest-1']);
     mocks.open.mockImplementationOnce(() => pending.action);
     render(GuestSessionsSettings);
-    await fireEvent.click(screen.getByRole('button', { name: 'Open', exact: true }));
+    await clickRowAction(document.body, 'Open');
     mocks.sessions = [
       { ...guest, hostRole: 'member', pairedAt: 2, hostname: 'Replacement instance' },
     ];
     mocks.publish();
     pending.reject(new Error('old-session-failure'));
-    await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'Open', exact: true }).hasAttribute('disabled'),
-      ).toBe(false),
-    );
+    await waitFor(async () => expect(await rowActionDisabled(document.body, 'Open')).toBe(false));
     expect(screen.queryByTestId('guest-sessions-open-error')).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: 'Open', exact: true }));
+    await clickRowAction(document.body, 'Open');
     await waitFor(() => expect(mocks.open).toHaveBeenCalledTimes(2));
     expect(screen.queryByTestId('guest-sessions-open-error')).toBeNull();
   });

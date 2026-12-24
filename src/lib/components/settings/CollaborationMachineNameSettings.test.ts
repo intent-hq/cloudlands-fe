@@ -90,13 +90,7 @@ it('loads, saves on the connected host, reloads persisted name, and resets to fr
   expect(wire.request).toHaveBeenCalledWith('system.status');
   expect(input).toHaveProperty('placeholder', 'Studio');
   await fireEvent.input(input, { target: { value: '  Team studio  ' } });
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Save', exact: true })).toHaveProperty(
-      'disabled',
-      false,
-    ),
-  );
-  await fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
+  await fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
   await waitFor(() => expect(input).toHaveProperty('value', 'Team studio'));
   expect(wire.request).toHaveBeenCalledWith('settings.update', {
     changes: [{ path, value: 'Team studio' }],
@@ -104,7 +98,8 @@ it('loads, saves on the connected host, reloads persisted name, and resets to fr
   view.unmount();
   view = mount();
   await waitFor(() => expect(screen.getByRole('textbox')).toHaveProperty('value', 'Team studio'));
-  await fireEvent.click(screen.getByRole('button', { name: 'Use default name' }));
+  await fireEvent.input(screen.getByRole('textbox'), { target: { value: '' } });
+  await fireEvent.blur(screen.getByRole('textbox'));
   await waitFor(() => expect(screen.getByRole('textbox')).toHaveProperty('value', ''));
   expect(wire.request).toHaveBeenLastCalledWith('settings.update', {
     changes: [{ path, value: '' }],
@@ -119,30 +114,19 @@ it('retains the draft and saved host value after a rejected or unapplied save', 
   await waitFor(() => expect(screen.getByRole('textbox')).toHaveProperty('value', 'Original'));
   await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'New name' } });
   wire.request.mockRejectedValueOnce(new Error('Forbidden'));
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Save', exact: true })).toHaveProperty(
-      'disabled',
-      false,
-    ),
-  );
-  await fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
-  await screen.findByText('Could not save the machine name. Try again.');
+  await fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+  await screen.findByText("Couldn't save the machine name. Try again.");
   expect(saved).toBe('Original');
   expect(screen.getByRole('textbox')).toHaveProperty('value', 'New name');
   wire.request.mockResolvedValueOnce({ applied: [] });
+  await waitFor(() => expect(screen.getByRole('textbox')).toHaveProperty('disabled', false));
+  await fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
   await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Save', exact: true })).toHaveProperty(
-      'disabled',
-      false,
+    expect(wire.request.mock.calls.filter(([method]) => method === 'settings.update')).toHaveLength(
+      2,
     ),
   );
-  await fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Save', exact: true })).toHaveProperty(
-      'disabled',
-      false,
-    ),
-  );
+  await waitFor(() => expect(screen.getByRole('textbox')).toHaveProperty('disabled', false));
   expect(saved).toBe('Original');
   expect(screen.queryByText('Machine name saved')).toBeNull();
 });
@@ -151,16 +135,10 @@ it('confirms a concurrent same-name save from the host when applied is empty', a
   mount();
   await waitFor(() => expect(screen.getByRole('textbox')).toHaveProperty('disabled', false));
   await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Team studio' } });
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Save', exact: true })).toHaveProperty(
-      'disabled',
-      false,
-    ),
-  );
   // Another owner window already saved the same value before this request arrived.
   saved = 'Team studio';
   wire.request.mockResolvedValueOnce({ applied: [] });
-  await fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
+  await fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
   await screen.findByText('Machine name saved');
   expect(wire.request).toHaveBeenLastCalledWith('settings.get', { path });
 });
@@ -172,19 +150,11 @@ it('retries a failed read and validates Unicode length and control characters be
   await waitFor(() => expect(screen.getByRole('textbox')).toHaveProperty('disabled', false));
   for (const value of ['😀'.repeat(101), 'a\u0007b']) {
     await fireEvent.input(screen.getByRole('textbox'), { target: { value } });
-    expect(screen.getByRole('button', { name: 'Save', exact: true })).toHaveProperty(
-      'disabled',
-      true,
-    );
+    await fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+    await fireEvent.blur(screen.getByRole('textbox'));
   }
   await fireEvent.input(screen.getByRole('textbox'), { target: { value: '😀'.repeat(100) } });
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Save', exact: true })).toHaveProperty(
-      'disabled',
-      false,
-    ),
-  );
-  await fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
+  await fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
   await waitFor(() => expect(saved).toBe('😀'.repeat(100)));
   expect(wire.request.mock.calls.filter(([method]) => method === 'settings.update')).toHaveLength(
     1,

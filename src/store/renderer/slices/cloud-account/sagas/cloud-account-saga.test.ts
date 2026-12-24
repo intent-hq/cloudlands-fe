@@ -10,6 +10,9 @@ import {
 } from '../cloud-account-slice';
 import { cloudAccountSaga } from './cloud-account-saga';
 
+const notifyInfo = vi.hoisted(() => vi.fn());
+vi.mock('$lib/components/patterns/notify', () => ({ notify: { info: notifyInfo } }));
+
 const settle = async () => {
   for (let i = 0; i < 8; i++) await Promise.resolve();
 };
@@ -40,6 +43,7 @@ function installMain(answers: Record<string, (payload: any) => unknown>) {
   return {
     invoke,
     push: (state: CloudAccountSnapshot) => listeners.get('cloud-account:changed')?.(state),
+    pushRemoved: (event: unknown) => listeners.get('cloud-account:tenant-removed')?.(event),
   };
 }
 
@@ -69,6 +73,19 @@ describe('cloudAccountSaga', () => {
     main.push(on({ status: 'signed-in', user: USER }));
     await settle();
     expect(getState().account).toEqual({ status: 'signed-in', user: USER });
+    task.cancel();
+  });
+
+  it('tells the user once when a cloud tenant left the list', async () => {
+    notifyInfo.mockClear();
+    const main = installMain({ 'cloud-account:get-state': () => on(SIGNED_OUT) });
+    const { task } = createHarness();
+    await settle();
+    main.pushRemoved({ name: 'Acme' });
+    main.pushRemoved({ name: 42 });
+    await settle();
+    expect(notifyInfo).toHaveBeenCalledTimes(1);
+    expect(String(notifyInfo.mock.calls[0][0])).toContain('Acme');
     task.cancel();
   });
 

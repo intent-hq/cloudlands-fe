@@ -2,10 +2,7 @@
   import { SettingsFieldRow } from '$lib/components/patterns/settings';
   import { highlightTarget } from '$lib/components/ui/highlight/highlight-target';
   import { Select } from '$lib/components/ui/select';
-  import { Switch } from '$lib/components/ui/switch';
   import { isUpdateChannel } from '$features/auto-update/types';
-  import { selectShareUpdateStatistics } from '$store/renderer/slices/auto-update/auto-update-selectors';
-  import { setShareUpdateStatistics } from '$store/renderer/slices/auto-update/auto-update-slice';
   import { setUpdateChannel } from '$store/renderer/slices/user-preferences/user-preferences-slice';
   import { selectUpdateChannel } from '$store/renderer/slices/user-preferences/user-preferences-selectors';
   import { store as appStore } from '$store/renderer/store';
@@ -14,7 +11,6 @@
   let { show }: { show: (row: string) => boolean } = $props();
 
   const updateChannel$ = selectUpdateChannel();
-  const shareUpdateStatistics$ = selectShareUpdateStatistics();
 
   const updateChannelOptions = [
     {
@@ -69,12 +65,12 @@
           label={m.settings_updateChannel_label()}
           description={m.settings_updateChannel_description()}
         >
-          <div class="w-45 flex-shrink-0">
+          <div class="w-56 max-w-full flex-shrink-0">
             <Select.Root value={$updateChannel$} onchange={handleUpdateChannelChange}>
               <Select.Trigger aria-label={m.settings_updateChannel_ariaLabel()}>
                 <span class="truncate">{updateChannelLabel}</span>
               </Select.Trigger>
-              <Select.Content portal class="max-h-75 w-45">
+              <Select.Content portal class="max-h-75 w-56 max-w-full">
                 {#each updateChannelOptions as option (option.value)}
                   <Select.Item value={option.value}>
                     <span class="truncate">{option.label}</span>
@@ -83,25 +79,6 @@
               </Select.Content>
             </Select.Root>
           </div>
-        </SettingsFieldRow>
-      </section>
-    {/if}
-    {#if show('share-update-statistics')}
-      <section data-slot="settings-section-body" class="px-6 py-4">
-        <SettingsFieldRow
-          id="settings-shareUpdateStatistics-label-field"
-          label={m.settings_shareUpdateStatistics_label()}
-          description={m.settings_shareUpdateStatistics_description()}
-          info={m.settings_shareUpdateStatistics_info()}
-        >
-          <Switch
-            id="share-update-statistics-switch"
-            size="sm"
-            class="mb-auto"
-            checked={$shareUpdateStatistics$}
-            onCheckedChange={(enabled) => appStore.dispatch(setShareUpdateStatistics(enabled))}
-            ariaLabel={m.settings_shareUpdateStatistics_label()}
-          />
         </SettingsFieldRow>
       </section>
     {/if}

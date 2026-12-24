@@ -117,6 +117,7 @@ import {
 import { buildCreateWorkspaceRequestFromProposal } from '../utils/workspace-create-proposal';
 import { outstandingWork, type WorkspaceRemovalKind } from '../outstanding-work';
 import { purgeRefusalReason } from '../utils/purge-refusal';
+import { selectCurrentConnectionIsCloud } from '$store/renderer/slices/connections/connections-selectors';
 
 const logger = createLogger('WorkspaceOperationsSaga');
 export const WORKSPACE_OPERATION_UNDO_DURATION_MS = 15_000;
@@ -1048,11 +1049,16 @@ function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGener
       return;
     }
     if (!result.ok) {
+      const cloudTenant = yield* selectCurrentConnectionIsCloud.effect();
       yield* failProposal(
         proposalId,
         result.error,
         result.errorCode,
-        formatWorkspaceCreateErrorToast(result.error),
+        formatWorkspaceCreateErrorToast(result.error, {
+          cloudTenant,
+          ...(result.errorCode ? { errorCode: result.errorCode } : {}),
+          ...(result.errorReason ? { errorReason: result.errorReason } : {}),
+        }),
       );
       return;
     }
@@ -1084,7 +1090,13 @@ function* applyCreateProposal(payload: WorkspaceProposalApplyPayload): SagaGener
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    yield* failProposal(proposalId, message, undefined, formatWorkspaceCreateErrorToast(error));
+    const cloudTenant = yield* selectCurrentConnectionIsCloud.effect();
+    yield* failProposal(
+      proposalId,
+      message,
+      undefined,
+      formatWorkspaceCreateErrorToast(error, { cloudTenant }),
+    );
   }
 }
 

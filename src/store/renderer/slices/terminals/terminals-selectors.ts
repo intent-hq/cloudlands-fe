@@ -9,6 +9,11 @@ import {
 import { getItem, getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { terminalDisplayName } from '$lib/utils/terminal-display-name';
 
+/** The backend opens terminals on other machines and sandboxes (`terminalTargets: 1`). */
+export const selectTerminalTargetsSupported = store.createSelector(
+  (state): boolean => state.principal?.snapshot?.capabilities.terminalTargets === 1,
+);
+
 export const selectTerminalCreationOutcome = store.createSelector(
   (state, consumerId: string, workspaceId: string, resourceId: string) => {
     const outcome = getItem(state.terminals.creationOutcomes, consumerId);

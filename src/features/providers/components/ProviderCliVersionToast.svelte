@@ -19,6 +19,7 @@
     checkProviderCliRequirementsRequested,
     providerCliUpdateRequested,
   } from '$store/renderer/slices/host-requirements/host-requirements-slice';
+  import { selectProviderCatalogEntry } from '$store/renderer/slices/provider-catalog/provider-catalog-selectors';
   import type { ProviderCliWarning } from '$features/providers/utils/provider-cli-warnings';
 
   const owner$ = selectHostAdministrationContext();
@@ -53,20 +54,18 @@
       ]);
       if (shown.has(key)) continue;
       shown.add(key);
-      const bundledVersion = warning.bundledVersion;
-      const title = bundledVersion
-        ? m.providers_cliVersionWarning_bundled_title({ provider: warning.providerName })
-        : m.providers_cliVersionWarning_title({ provider: warning.providerName });
-      const description = bundledVersion
-        ? m.providers_cliVersionWarning_bundled_description({
-            version: warning.version,
-            minimumVersion: warning.minimumVersion,
-            bundledVersion,
-          })
-        : m.providers_cliVersionWarning_description({
-            version: warning.version,
-            minimumVersion: warning.minimumVersion,
-          });
+      const provider =
+        selectProviderCatalogEntry.select(appStore.state, warning.providerId)?.shortName ??
+        warning.providerName;
+      // CLIs print decorated versions such as "2.1.314 (Claude Code)".
+      const version = /\d+\.\d+\.\d+\S*/.exec(warning.version)?.[0] ?? warning.version;
+      const versions = { version, minimumVersion: warning.minimumVersion };
+      const title = warning.bundledVersion
+        ? m.providers_cliVersionWarning_bundled_title({ provider })
+        : m.providers_cliVersionWarning_title({ provider });
+      const description = warning.bundledVersion
+        ? m.providers_cliVersionWarning_bundled_description(versions)
+        : m.providers_cliVersionWarning_description(versions);
       notify.warning(title, {
         description,
         ...(warning.updateCommand

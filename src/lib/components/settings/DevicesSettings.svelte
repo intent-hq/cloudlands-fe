@@ -3,7 +3,6 @@
   import { Button } from '$lib/components/patterns/settings/custom-controls';
   import { ListView } from '$lib/components/patterns/collection';
   import { Fa } from 'svelte-fa';
-  import { faArrowRightArrowLeft, faPlus } from '@fortawesome/free-solid-svg-icons';
   import BulkActionConfirmDialog from '$lib/components/modals/BulkActionConfirmDialog.svelte';
   import DeviceRow, { type DevicePanelMode } from './DeviceRow.svelte';
   import { m } from '$shared/paraglide/messages.js';
@@ -27,6 +26,7 @@
   import RemoteMachinesSection from '$features/remote-machines/RemoteMachinesSection.svelte';
   import RemoteMachineRow from '$features/remote-machines/RemoteMachineRow.svelte';
   import TransferMachinesModal from '$features/remote-machines/TransferMachinesModal.svelte';
+  import AddMachineRow from '$features/remote-machines/AddMachineRow.svelte';
   import {
     selectCurrentBackendLabel,
     selectLocalMachineFingerprint,
@@ -37,8 +37,8 @@
     selectMachineRolesVisible,
     selectMachineStrategy,
     selectMachineStrategySaving,
-    selectMachineTransferSupported,
     selectRemoteMachines,
+    selectMachineTransferSupported,
     selectRemoteMachinesVisible,
   } from '$features/remote-machines/remote-machines-selectors';
   import OrderedMachinesList from '$features/remote-machines/OrderedMachinesList.svelte';
@@ -167,6 +167,7 @@
   // an intent://node link): nodes, as far as this app is concerned.
   const remoteVisible$ = selectRemoteMachinesVisible();
   const remoteMachines$ = selectRemoteMachines();
+  const canAddRunner = $derived($remoteVisible$ || canAddCloud);
   const localFingerprint$ = selectLocalMachineFingerprint();
   const unlinkedMachineRows = $derived<MachineRow[]>(
     $remoteVisible$
@@ -197,9 +198,9 @@
   const strategySaving$ = selectMachineStrategySaving();
   const rolesVisible$ = selectMachineRolesVisible();
   const roleSaving$ = selectMachineRoleSaving();
-  const machineTransferSupported$ = selectMachineTransferSupported();
   const canAdminister$ = selectCanAdministerHost();
   const backendLabel$ = selectCurrentBackendLabel();
+  const machineTransferSupported$ = selectMachineTransferSupported();
   const transferTargets = $derived(
     rows.filter(
       (device) =>
@@ -212,8 +213,8 @@
   let transferModalOpen = $state(false);
   let transferTargetId = $state<string | null>(null);
 
-  function openTransferModal(target?: ConnectionRecord) {
-    transferTargetId = target?.id ?? transferTargets[0]?.id ?? null;
+  function openTransferModal(target: ConnectionRecord) {
+    transferTargetId = target.id;
     transferModalOpen = true;
   }
   /**
@@ -321,74 +322,59 @@
       </p>
     </div>
 
-    <ListView
-      virtualize={false}
-      items={listRows}
-      getKey={rowKey}
-      getText={rowText}
-      status={$loaded$ ? 'ready' : 'loading'}
-      ariaLabel={m.settings_devices_hosts_title()}
-      class="overflow-visible rounded-xl border border-border bg-card [&>div>div[aria-hidden=true]]:hidden"
-    >
-      {#snippet row({ item, index })}
-        {#if item.kind === 'device'}
-          {@const device = item.device}
-          <DeviceRow
-            {device}
-            last={index === listRows.length - 1}
-            highlighted={$highlightId$ === device.id}
-            panelMode={activeDeviceId === device.id ? activePanel : null}
-            onOpenPanel={(panel) => openPanel(device.id, panel)}
-            onClosePanel={closePanel}
-            onRequestRemove={requestRemove}
-            onRequestTransferTo={canTransferMachines ? openTransferModal : undefined}
-          />
-        {:else if item.kind === 'cloud'}
-          {@render cloudRow(item, false, undefined, true)}
-        {/if}
-      {/snippet}
-      {#snippet loading()}
-        <p
-          class="rounded-xl border border-border bg-card p-6 type-body text-muted-foreground"
-          role="status"
-        >
-          {m.settings_devices_loading_label()}
-        </p>
-      {/snippet}
-      {#snippet empty()}
-        <div class="rounded-xl border border-dashed border-border bg-card p-8 text-left">
-          <p class="type-body font-medium text-foreground">{m.settings_devices_empty_title()}</p>
-          <p class="mt-1 type-body text-muted-foreground">
-            {m.settings_devices_empty_description()}
+    <div class="overflow-visible rounded-xl border border-border bg-card">
+      <ListView
+        virtualize={false}
+        items={listRows}
+        getKey={rowKey}
+        getText={rowText}
+        status={$loaded$ ? 'ready' : 'loading'}
+        ariaLabel={m.settings_devices_hosts_title()}
+        class="overflow-visible [&>div>div[aria-hidden=true]]:hidden"
+      >
+        {#snippet row({ item })}
+          {#if item.kind === 'device'}
+            {@const device = item.device}
+            <DeviceRow
+              {device}
+              highlighted={$highlightId$ === device.id}
+              panelMode={activeDeviceId === device.id ? activePanel : null}
+              onOpenPanel={(panel) => openPanel(device.id, panel)}
+              onClosePanel={closePanel}
+              onRequestRemove={requestRemove}
+              onRequestTransferTo={canTransferMachines ? openTransferModal : undefined}
+            />
+          {:else if item.kind === 'cloud'}
+            {@render cloudRow(item, false, undefined, true)}
+          {/if}
+        {/snippet}
+        {#snippet loading()}
+          <p class="p-6 type-body text-muted-foreground" role="status">
+            {m.settings_devices_loading_label()}
           </p>
-        </div>
-      {/snippet}
-    </ListView>
+        {/snippet}
+        {#snippet empty()}
+          <div class="p-8 text-left">
+            <p class="type-body font-medium text-foreground">{m.settings_devices_empty_title()}</p>
+            <p class="mt-1 type-body text-muted-foreground">
+              {m.settings_devices_empty_description()}
+            </p>
+          </div>
+        {/snippet}
+      </ListView>
+      {#if $loaded$}
+        <AddMachineRow
+          inset="status"
+          class={listRows.length > 0 ? 'border-t border-border' : undefined}
+          label={m.settings_devices_addHost_label()}
+          data-testid="add-host"
+          onclick={() => appStore.dispatch(machineSetupOpened('pick', 'host'))}
+        />
+      {/if}
+    </div>
     {#if !$hostManagesConnections$ && $keychainSync$?.supported}
       <div id="backend-sync" class="scroll-mt-20 pt-2"><BackendSyncSettings /></div>
     {/if}
-    <div class="flex justify-end gap-2">
-      {#if canTransferMachines}
-        <Button
-          variant="ghost"
-          size="sm"
-          data-testid="transfer-machines"
-          onclick={() => openTransferModal()}
-        >
-          <Fa icon={faArrowRightArrowLeft} class="mr-1.5" size="xs" />
-          {m.machineTransfer_action_label()}
-        </Button>
-      {/if}
-      <Button
-        variant="ghost"
-        size="sm"
-        class="-mr-2.5"
-        data-testid="add-host"
-        onclick={() => appStore.dispatch(machineSetupOpened('pick', 'host'))}
-      >
-        {@render addLabel(m.settings_devices_addHost_label())}
-      </Button>
-    </div>
   </section>
 
   {#if $orderVisible$}
@@ -410,6 +396,9 @@
           <div class="border-t border-border">{@render cloudRow(newCloudRow, true)}</div>
         {/if}
       {/snippet}
+      {#snippet addRow(handles)}
+        {#if canAddRunner}{@render addRunnerRow(handles ? 'handle' : 'none')}{/if}
+      {/snippet}
     </OrderedMachinesList>
   {:else if nodeRows.length > 0}
     <section class="space-y-3" aria-labelledby="nodes-title" data-nodes-section>
@@ -419,109 +408,51 @@
           {m.nodes_section_description()}
         </p>
       </div>
-      <ListView
-        virtualize={false}
-        items={nodeRows}
-        getKey={rowKey}
-        getText={rowText}
-        status="ready"
-        ariaLabel={m.nodes_section_title()}
-        class="overflow-visible rounded-xl border border-border bg-card [&>div>div[aria-hidden=true]]:hidden"
-      >
-        {#snippet row({ item, index })}
-          {#if item.kind === 'device'}
-            {@const device = item.device}
-            <DeviceRow
-              {device}
-              first={index === 0}
-              last={index === nodeRows.length - 1}
-              highlighted={$highlightId$ === device.id}
-              panelMode={activeDeviceId === device.id ? activePanel : null}
-              onOpenPanel={(panel) => openPanel(device.id, panel)}
-              onClosePanel={closePanel}
-              onRequestRemove={requestRemove}
-            />
-          {:else if item.kind === 'machine'}
-            <RemoteMachineRow
-              machine={item.machine}
-              highlighted={$highlightId$ === item.machine.id}
-              first={index === 0}
-              last={index === nodeRows.length - 1}
-            />
-          {:else}
-            {@render cloudRow(item, index === 0)}
-          {/if}
-        {/snippet}
-      </ListView>
+      <div class="overflow-visible rounded-xl border border-border bg-card">
+        <ListView
+          virtualize={false}
+          items={nodeRows}
+          getKey={rowKey}
+          getText={rowText}
+          status="ready"
+          ariaLabel={m.nodes_section_title()}
+          class="overflow-visible [&>div>div[aria-hidden=true]]:hidden"
+        >
+          {#snippet row({ item, index })}
+            {#if item.kind === 'device'}
+              {@const device = item.device}
+              <DeviceRow
+                {device}
+                first={index === 0}
+                highlighted={$highlightId$ === device.id}
+                panelMode={activeDeviceId === device.id ? activePanel : null}
+                onOpenPanel={(panel) => openPanel(device.id, panel)}
+                onClosePanel={closePanel}
+                onRequestRemove={requestRemove}
+              />
+            {:else if item.kind === 'machine'}
+              <RemoteMachineRow
+                machine={item.machine}
+                highlighted={$highlightId$ === item.machine.id}
+                first={index === 0}
+              />
+            {:else}
+              {@render cloudRow(item, index === 0)}
+            {/if}
+          {/snippet}
+        </ListView>
+        {#if canAddRunner}
+          <div class="border-t border-border">{@render addRunnerRow('none')}</div>
+        {/if}
+      </div>
     </section>
+  {:else if canAddRunner}
+    <div class="overflow-visible rounded-xl border border-border bg-card">
+      {@render addRunnerRow('none')}
+    </div>
   {/if}
 
   {#if !$orderVisible$}<RemoteMachinesSection />{/if}
-
-  {#snippet addLabel(label: string)}
-    <Fa icon={faPlus} class="mr-1.5" size="xs" />
-    {label}
-  {/snippet}
-
-  {#if $remoteVisible$ || canAddCloud}
-    <div class="-mt-5 flex justify-end" data-add-runner>
-      {#if !canAddCloud}
-        <Button
-          variant="ghost"
-          size="sm"
-          class="-mr-2.5"
-          data-testid="add-machine-menu"
-          onclick={installRunner}
-        >
-          {@render addLabel(m.settings_devices_addRunner_label())}
-        </Button>
-      {:else}
-        <Menu.Root bind:open={addMenuOpen}>
-          <Menu.Trigger>
-            {#snippet child({ props })}
-              <Button
-                {...props}
-                variant="ghost"
-                size="sm"
-                class="-mr-2.5"
-                data-testid="add-machine-menu"
-              >
-                {@render addLabel(m.settings_devices_addRunner_label())}
-              </Button>
-            {/snippet}
-          </Menu.Trigger>
-          <Menu.Content align="end" class="w-56">
-            {#if $remoteVisible$}
-              <Menu.Item onSelect={installRunner} data-testid="add-machine-setup">
-                {#snippet leading()}<Fa icon={faCirclePlus} />{/snippet}
-                {m.machineSetup_pick_node_label()}
-              </Menu.Item>
-            {/if}
-            {#if $cloudKinds$.length === 1}
-              <Menu.Item onSelect={() => addCloud('e2b')} data-testid="add-cloud-e2b">
-                {#snippet leading()}<Fa icon={faCloud} />{/snippet}
-                {m.cloudMachines_addMenu_e2b_label()}
-              </Menu.Item>
-            {:else}
-              <Menu.Sub bind:open={addCloudOpen}>
-                <Menu.SubTrigger data-testid="add-cloud-machine">
-                  {#snippet leading()}<Fa icon={faCloud} />{/snippet}
-                  {m.cloudMachines_addMenu_cloud_label()}
-                </Menu.SubTrigger>
-                <Menu.SubContent class="w-56">
-                  {#each $cloudKinds$ as kind (kind)}
-                    <Menu.Item onSelect={() => addCloud(kind)} data-testid="add-cloud-{kind}">
-                      {cloudProviderName(kind)}
-                    </Menu.Item>
-                  {/each}
-                </Menu.SubContent>
-              </Menu.Sub>
-            {/if}
-          </Menu.Content>
-        </Menu.Root>
-      {/if}
-    </div>
-  {/if}
 
   {#if removeError}
     <div
@@ -535,6 +466,58 @@
     </div>
   {/if}
 </div>
+
+{#snippet addRunnerRow(inset: 'none' | 'handle')}
+  {#if !canAddCloud}
+    <AddMachineRow
+      {inset}
+      label={m.settings_devices_addRunner_label()}
+      data-testid="add-machine-menu"
+      onclick={installRunner}
+    />
+  {:else}
+    <Menu.Root bind:open={addMenuOpen}>
+      <Menu.Trigger>
+        {#snippet child({ props })}
+          <AddMachineRow
+            {...props}
+            {inset}
+            label={m.settings_devices_addRunner_label()}
+            data-testid="add-machine-menu"
+          />
+        {/snippet}
+      </Menu.Trigger>
+      <Menu.Content align="start" class="w-56">
+        {#if $remoteVisible$}
+          <Menu.Item onSelect={installRunner} data-testid="add-machine-setup">
+            {#snippet leading()}<Fa icon={faCirclePlus} />{/snippet}
+            {m.machineSetup_pick_node_label()}
+          </Menu.Item>
+        {/if}
+        {#if $cloudKinds$.length === 1}
+          <Menu.Item onSelect={() => addCloud('e2b')} data-testid="add-cloud-e2b">
+            {#snippet leading()}<Fa icon={faCloud} />{/snippet}
+            {m.cloudMachines_addMenu_e2b_label()}
+          </Menu.Item>
+        {:else}
+          <Menu.Sub bind:open={addCloudOpen}>
+            <Menu.SubTrigger data-testid="add-cloud-machine">
+              {#snippet leading()}<Fa icon={faCloud} />{/snippet}
+              {m.cloudMachines_addMenu_cloud_label()}
+            </Menu.SubTrigger>
+            <Menu.SubContent class="w-56">
+              {#each $cloudKinds$ as kind (kind)}
+                <Menu.Item onSelect={() => addCloud(kind)} data-testid="add-cloud-{kind}">
+                  {cloudProviderName(kind)}
+                </Menu.Item>
+              {/each}
+            </Menu.SubContent>
+          </Menu.Sub>
+        {/if}
+      </Menu.Content>
+    </Menu.Root>
+  {/if}
+{/snippet}
 
 {#snippet orderedRow(entry: MachineOrderRow, order: MachineOrderControls)}
   {@const machine =

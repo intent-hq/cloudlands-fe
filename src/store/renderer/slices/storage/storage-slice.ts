@@ -13,6 +13,7 @@ export type StorageRangeHours = 6 | 24 | 168 | 720;
 
 export type StorageState = {
   rangeHours: StorageRangeHours;
+  category: string;
   loading: boolean;
   scanning: boolean;
   runningCleanup: boolean;
@@ -23,6 +24,7 @@ export type StorageState = {
 
 const initialState: StorageState = {
   rangeHours: 24,
+  category: 'all',
   loading: false,
   scanning: false,
   runningCleanup: false,
@@ -34,9 +36,10 @@ const initialState: StorageState = {
 export const storagePageOpened = createAction<[]>('storage/pageOpened');
 export const storagePageClosed = createAction<[]>('storage/pageClosed');
 export const storageStatusRequested =
-  createAction<[rangeHours?: StorageRangeHours]>('storage/statusRequested');
+  createAction<[rangeHours?: StorageRangeHours, category?: string]>('storage/statusRequested');
 export const storageRangeChanged =
   createAction<[rangeHours: StorageRangeHours]>('storage/rangeChanged');
+export const storageCategoryChanged = createAction<[category: string]>('storage/categoryChanged');
 export const storageScanRequested = createAction<[force?: boolean]>('storage/scanRequested');
 export const storageDeleteRequested = createAction<[itemIds: string[]]>('storage/deleteRequested');
 export const storageRunCleanupRequested = createAction<
@@ -44,7 +47,7 @@ export const storageRunCleanupRequested = createAction<
 >('storage/runCleanupRequested');
 
 export const storageStatusLoaded =
-  createAction<[rangeHours: StorageRangeHours, status: StorageStatusResponse]>(
+  createAction<[rangeHours: StorageRangeHours, category: string, status: StorageStatusResponse]>(
     'storage/statusLoaded',
   );
 export const storageStatusFailed = createAction<[error: string]>('storage/statusFailed');
@@ -54,9 +57,10 @@ export const storageCleanupSettled = createAction<[]>('storage/cleanupSettled');
 
 export const storageReducer = createReducer<StorageState>(initialState);
 
-storageReducer.with(storageStatusRequested, (state, { payload: [rangeHours] }) => ({
+storageReducer.with(storageStatusRequested, (state, { payload: [rangeHours, category] }) => ({
   ...state,
   rangeHours: rangeHours ?? state.rangeHours,
+  category: category ?? state.category,
   loading: state.status === null,
   error: null,
 }));
@@ -65,6 +69,12 @@ storageReducer.with(storageRangeChanged, (state, { payload: [rangeHours] }) => (
   ...state,
   rangeHours,
   loading: true,
+  error: null,
+}));
+
+storageReducer.with(storageCategoryChanged, (state, { payload: [category] }) => ({
+  ...state,
+  category,
   error: null,
 }));
 
@@ -104,8 +114,8 @@ storageReducer.with(storageCleanupSettled, (state) => ({
   runningCleanup: false,
 }));
 
-storageReducer.with(storageStatusLoaded, (state, { payload: [rangeHours, status] }) => {
-  if (rangeHours !== state.rangeHours) return state;
+storageReducer.with(storageStatusLoaded, (state, { payload: [rangeHours, category, status] }) => {
+  if (rangeHours !== state.rangeHours || category !== state.category) return state;
   return {
     ...state,
     loading: false,

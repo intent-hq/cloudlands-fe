@@ -16,6 +16,8 @@ export interface SettingsSearchSection {
   title: () => string;
   /** Rows the settings page can show on their own inside this section. */
   rows?: readonly SettingsSearchRow[];
+  /** Collapsed under the tab's Advanced disclosure; search results still show it directly. */
+  advanced?: boolean;
 }
 
 /** In tab order, then in page order within each tab. */
@@ -36,6 +38,11 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_section_globalInstructions(),
   },
   {
+    id: 'tool-approvals',
+    tab: 'agent-behavior',
+    title: () => m.settings_section_toolApprovals(),
+  },
+  {
     id: 'integrations',
     tab: 'connections',
     title: () => m.settings_tab_accounts(),
@@ -51,19 +58,33 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_section_plugins(),
   },
   {
+    id: 'agent-features',
+    tab: 'token-savings',
+    title: () => m.settings_section_agentFeatures(),
+  },
+  {
     id: 'cli-optimization',
     tab: 'token-savings',
     title: () => m.settings_section_cliOptimization(),
+    advanced: true,
   },
   {
     id: 'workspace-api',
     tab: 'token-savings',
     title: () => m.settings_section_workspaceApi(),
+    advanced: true,
   },
   {
-    id: 'agent-features',
+    id: 'agent-limits',
     tab: 'token-savings',
-    title: () => m.settings_section_agentFeatures(),
+    title: () => m.settings_section_agentLimits(),
+    advanced: true,
+  },
+  {
+    id: 'resume-cost',
+    tab: 'token-savings',
+    title: () => m.settings_section_resumeCost(),
+    advanced: true,
   },
   {
     id: 'devices',
@@ -84,7 +105,7 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     id: 'updates',
     tab: 'app-behavior',
     title: () => m.settings_section_updates(),
-    rows: [{ id: 'update-channel' }, { id: 'share-update-statistics' }],
+    rows: [{ id: 'update-channel' }],
   },
   {
     id: 'open-in',
@@ -102,9 +123,19 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_section_notifications(),
   },
   {
+    id: 'share-update-statistics',
+    tab: 'app-behavior',
+    title: () => m.settings_section_privacy(),
+  },
+  {
     id: 'licenses',
     tab: 'app-behavior',
     title: () => m.settings_licenses_title_label(),
+  },
+  {
+    id: 'reset',
+    tab: 'app-behavior',
+    title: () => m.settings_section_reset(),
   },
   {
     id: 'theme',
@@ -119,7 +150,6 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
         id: 'chat-appearance',
       },
       { id: 'menu-bar-auto-hide' },
-      { id: 'machine-rail' },
     ],
   },
   {
@@ -152,11 +182,6 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     ],
   },
   {
-    id: 'agent-backend',
-    tab: 'performance',
-    title: () => m.settings_section_agentBackend(),
-  },
-  {
     id: 'dock-lab',
     tab: 'input',
     title: () => m.settings_dockLab_label(),
@@ -187,14 +212,19 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_sidebar_passkeys_label(),
   },
   {
-    id: 'git-workspace',
-    tab: 'setup',
+    id: 'workspace-storage',
+    tab: 'storage',
     title: () => m.settings_sidebar_setup_label(),
   },
   {
     id: 'storage',
     tab: 'storage',
     title: () => m.settings_sidebar_storage_label(),
+  },
+  {
+    id: 'git-workspace',
+    tab: 'advanced',
+    title: () => m.settings_section_gitAndShell(),
   },
   {
     id: 'cloud-account',
@@ -217,14 +247,14 @@ export const SETTINGS_SEARCH_SECTIONS: readonly SettingsSearchSection[] = [
     title: () => m.settings_tunnel_relay_label(),
   },
   {
+    id: 'agent-backend',
+    tab: 'advanced',
+    title: () => m.settings_section_agentBackend(),
+  },
+  {
     id: 'connection',
     tab: 'advanced',
     title: () => m.settings_section_connection(),
-  },
-  {
-    id: 'reset',
-    tab: 'advanced',
-    title: () => m.settings_section_reset(),
   },
 ];
 

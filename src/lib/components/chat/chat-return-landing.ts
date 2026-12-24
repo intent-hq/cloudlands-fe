@@ -84,6 +84,14 @@ export interface ChatReturnLandingState {
   readonly retainedTranscriptAgentId: string | null;
   readonly latchedDividerSessionAgentId: string | null;
   readonly dividerEntryScrollApplied: boolean;
+  /**
+   * A remount into a latched divider session that was left following the
+   * bottom: the divider entry is skipped, and entry follows the bottom even
+   * while the reopened subscription reloads older history. Cleared by user
+   * scroll input and by a workspace return; otherwise it lingers harmlessly,
+   * since it only acts while history is pending and follow is still on.
+   */
+  readonly remountFollowsBottom: boolean;
   readonly deactivatedAt: number | null;
   readonly deactivatedScroll: ChatReturnScrollSnapshot | undefined;
   readonly landing: ChatReturnLanding | null;
@@ -151,6 +159,8 @@ export function createChatReturnLandingState(input: CreateChatReturnLandingInput
   const dividerEntryScrollApplied =
     input.cachedScroll !== undefined &&
     (input.dividerSessionInStore as { anchorId?: string | null } | null)?.anchorId != null;
+  const remountFollowsBottom =
+    dividerEntryScrollApplied && input.cachedScroll?.shouldFollowBottom === true;
 
   if (input.isActive && input.transcriptHydratedOnce) {
     const kind = classifyChatReturn({
@@ -185,6 +195,7 @@ export function createChatReturnLandingState(input: CreateChatReturnLandingInput
       retainedTranscriptAgentId,
       latchedDividerSessionAgentId: null,
       dividerEntryScrollApplied,
+      remountFollowsBottom,
       deactivatedAt: null,
       deactivatedScroll: undefined,
       landing,
@@ -323,12 +334,14 @@ export function activateChatReturnLanding(
 
   let latchedDividerSessionAgentId = state.latchedDividerSessionAgentId;
   let dividerEntryScrollApplied = state.dividerEntryScrollApplied;
+  let remountFollowsBottom = state.remountFollowsBottom;
   let shouldFollowBottom: boolean | undefined;
   let restoreTop: number | null = null;
 
   if (kind === 'workspace') {
     latchedDividerSessionAgentId = null;
     dividerEntryScrollApplied = false;
+    remountFollowsBottom = false;
     shouldFollowBottom = !retained && !input.transcriptDetached;
   } else if (!isFirstActivation && state.deactivatedScroll) {
     const shouldRestoreFollow =
@@ -356,6 +369,7 @@ export function activateChatReturnLanding(
       retainedTranscriptAgentId,
       latchedDividerSessionAgentId,
       dividerEntryScrollApplied,
+      remountFollowsBottom,
       landing,
       nextLandingId: state.nextLandingId + 1,
     },
@@ -618,7 +632,11 @@ export function decideNewMessagesScroll(
   }
   const shouldScroll =
     (input.isFirstMessage || input.shouldFollowBottom) &&
-    !(input.initialHistoryPending && state.dividerEntryScrollApplied) &&
+    !(
+      input.initialHistoryPending &&
+      state.dividerEntryScrollApplied &&
+      !state.remountFollowsBottom
+    ) &&
     !isHoldingRetainedWorkspaceReturn(state) &&
     !input.hasUnreadEntryHold;
   if (
@@ -677,6 +695,7 @@ export function decideInitialScroll(
     }
     return 'none';
   }
+  if (state.remountFollowsBottom) return 'follow-bottom';
   if (state.dividerEntryScrollApplied || input.newMessagesDividerAnchorId !== null) {
     return 'none';
   }
@@ -702,12 +721,17 @@ export function recordReturnLandingUserInput(
     state.landing && !state.landing.userScrolled
       ? { ...state.landing, userScrolled: true }
       : state.landing;
-  if (nextDividerApplied === state.dividerEntryScrollApplied && nextLanding === state.landing) {
+  if (
+    nextDividerApplied === state.dividerEntryScrollApplied &&
+    nextLanding === state.landing &&
+    !state.remountFollowsBottom
+  ) {
     return state;
   }
   return {
     ...state,
     dividerEntryScrollApplied: nextDividerApplied,
+    remountFollowsBottom: false,
     landing: nextLanding,
   };
 }

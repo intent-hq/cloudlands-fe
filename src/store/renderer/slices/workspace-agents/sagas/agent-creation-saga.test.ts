@@ -901,7 +901,7 @@ describe('agentCreationSaga', () => {
     channel.put(createAgentRequested(WS));
     await settle();
 
-    expect(mocks.toastError).toHaveBeenCalledWith('Failed to create agent', {
+    expect(mocks.toastError).toHaveBeenCalledWith("Couldn't create agent", {
       description: 'Check your provider setup and selected model in Settings, then try again.',
     });
     expect(JSON.stringify(mocks.toastError.mock.calls)).not.toContain('secret details');
@@ -918,7 +918,7 @@ describe('agentCreationSaga', () => {
     channel.put(createAgentWithSpecialistRequested(WS, null));
     await settle();
 
-    expect(mocks.toastError).toHaveBeenCalledWith('Failed to create agent', {
+    expect(mocks.toastError).toHaveBeenCalledWith("Couldn't create agent", {
       description:
         'The selected model does not belong to this provider. Choose a model for this provider in Settings, then try again.',
     });
@@ -1403,7 +1403,7 @@ describe('agentCreationSaga', () => {
     await settle();
     task.cancel();
 
-    await expect(action.promise).rejects.toThrow('Failed to create agent');
+    await expect(action.promise).rejects.toThrow("Couldn't create agent");
     await task.toPromise();
   });
 

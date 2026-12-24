@@ -50,12 +50,7 @@ function* loadStatus(request: SettingsFormRequest): SagaGenerator<void> {
   try {
     const status = yield* call([appClient.push, appClient.push.status]);
     values.supported = status !== null;
-    if (status) {
-      values.enabled = status.enabled;
-      values.linked = status.linked;
-      values.linkedDevices = status.linkedDevices;
-      values.publishing = status.publishing;
-    }
+    if (status) values.enabled = status.enabled;
   } catch {
     error = m.settings_push_statusError();
   }

@@ -492,6 +492,7 @@ function buildFrameRailSnapshot(
       detectedDeviceKind: guest ? guest.detectedDeviceKind : record?.detectedDeviceKind,
       os: record?.hostOs ?? null,
       known: record !== null || guest !== null,
+      ...(record?.cloud ? { cloudProblem: record.cloud.problem } : {}),
       selected: id === state.selectedId,
       status,
       offline: record !== null || guest !== null ? status !== 'connected' : false,

@@ -34,6 +34,7 @@ import {
 } from '$shared/types/workspace-home';
 import type {
   CreateWorkspaceRequest,
+  PullRequestInfo,
   UpdateWorkspaceRequest,
   Workspace,
   WorkspaceCreateProposalOutcome,
@@ -472,7 +473,9 @@ export class LiveWorkspacesClient implements WorkspacesClient {
       if (conflict) return { success: false, error: message, conflict };
       const errorCode = extractErrorCode(error);
       const launchFailure = extractLaunchFailure(error);
-      const baseRefreshFailure = parseBaseRefreshFailure((error as { data?: unknown })?.data);
+      const data = (error as { data?: unknown } | null)?.data;
+      const baseRefreshFailure = parseBaseRefreshFailure(data);
+      const reason = (data as { reason?: unknown } | null | undefined)?.reason;
       return errorCode
         ? {
             success: false,
@@ -480,6 +483,7 @@ export class LiveWorkspacesClient implements WorkspacesClient {
             errorCode,
             ...(launchFailure ? { launchFailure } : {}),
             ...(baseRefreshFailure ? { baseRefreshFailure } : {}),
+            ...(typeof reason === 'string' ? { errorReason: reason } : {}),
           }
         : { success: false, error: message };
     }
@@ -620,6 +624,36 @@ export class LiveWorkspacesClient implements WorkspacesClient {
   }
 
   /**
+   * `workspace.listPullRequests` (PROTOCOL §5.1): paged full merged PR pool
+   * (workspace + secondary git roots + non-cancelled PR monitors, unslimmed).
+   * Returns `null` when the daemon predates the method (-32601) so callers
+   * can fall back to `workspace.get`; every other error propagates.
+   */
+  async listPullRequests(workspaceId: string): Promise<PullRequestInfo[] | null> {
+    try {
+      const page = await collectListPages(
+        (params) =>
+          backendRequest<{
+            pullRequests?: PullRequestInfo[];
+            total?: number;
+            nextToken?: string | null;
+          }>('workspace.listPullRequests', params),
+        { workspaceId },
+        'pullRequests',
+      );
+      return Array.isArray(page?.pullRequests) ? page.pullRequests : [];
+    } catch (error) {
+      if (
+        error instanceof BackendError &&
+        (error.rpcCode === -32601 || error.code === 'METHOD_NOT_FOUND')
+      ) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
    * `workspace.diskUsage` (PROTOCOL §5.1): on-demand cached footprint of the
    * workspace's daemon-managed directory — `{ diskUsage?, refreshing }`.
    * `null` when the daemon predates the method (-32601 METHOD_NOT_FOUND) so
@@ -737,6 +771,7 @@ export class LiveWorkspacesClient implements WorkspacesClient {
         continuation: {
           method: 'workspace.list',
           key: 'workspaces',
+          timeoutMs: WORKSPACE_LIST_PAGE_TIMEOUT_MS,
           params: (scope) => ({
             includeArchived: true,
             ...(scope.includeRetired === true ? { includeRetired: true } : {}),

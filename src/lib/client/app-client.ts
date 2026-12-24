@@ -415,6 +415,8 @@ export interface WorkspaceCreateResult extends MutationResult {
   launchFailure?: WorkspaceCreateLaunchFailure;
   /** Set with `errorCode: "base-refresh-failed"` (PROTOCOL §9.2): the base fetch failed. */
   baseRefreshFailure?: BaseRefreshFailure;
+  /** The daemon's `error.data.reason`, e.g. `"no-agent-machine"` with `placement-unavailable`. */
+  errorReason?: string;
 }
 
 /**
@@ -575,6 +577,14 @@ export interface WorkspacesClient {
    * `workspace:tokenUsage-changed` event (§6.5).
    */
   getTokenUsage(workspaceId: string): Promise<TokenUsage | null>;
+  /**
+   * `workspace.listPullRequests` (PROTOCOL §5.1): paged full merged PR pool
+   * (workspace + secondary git roots + non-cancelled PR monitors, unslimmed
+   * detail entries). Collects all pages via `nextToken`. Returns `null` when
+   * the daemon predates the method (-32601 METHOD_NOT_FOUND) so callers can
+   * fall back to `workspace.get`.
+   */
+  listPullRequests(workspaceId: string): Promise<PullRequestInfo[] | null>;
   /**
    * `workspace.diskUsage` (PROTOCOL §5.1): on-demand cached footprint of the
    * workspace's daemon-managed directory — `{ diskUsage?, refreshing }`.
@@ -1167,6 +1177,17 @@ export interface AgentsClient {
     workspaceId: string;
     permissionPolicy: AgentPermissionPolicy | null;
   }): Promise<MutationResult>;
+  /**
+   * Set the per-agent preference to automatically approve future
+   * `workspace-create` proposals (`agent.update { changes: {
+   * autoApproveProposedWorkspaces } }`, §5.5). Persisted without advancing
+   * `updatedAt`; emits `agent:updated`.
+   */
+  setAutoApproveProposedWorkspaces(params: {
+    agentId: string;
+    workspaceId: string;
+    autoApproveProposedWorkspaces: boolean;
+  }): Promise<MutationResult>;
   /** Persist foreground/background mode through the partial agent.update writer. */
   setBackground(params: {
     agentId: string;
@@ -1424,6 +1445,23 @@ export interface TerminalCreateParams {
   command?: string;
   /** Layered onto the daemon's inherited environment (later keys override). */
   env?: Record<string, string>;
+  /** Where to open it on an orchestrator (`terminalTargets: 1`); omitted ⇒ the home. */
+  target?: TerminalTargetRequest;
+}
+
+/** `terminal.create`'s `target` (PROTOCOL nodes.md "Terminal targets"). */
+export type TerminalTargetRequest =
+  { kind: 'home' } | { kind: 'agent'; remoteAgentId: string } | { kind: 'machine'; nodeId: string };
+
+/** One `terminal.targets` row; also a `terminal.list` row's `target`. */
+export interface TerminalTarget {
+  kind: 'home' | 'agent' | 'machine';
+  nodeId?: string;
+  remoteAgentId?: string;
+  label: string;
+  machineName?: string;
+  available: boolean;
+  reason?: 'offline' | 'update-required' | 'home-unavailable' | 'agent-stopped';
 }
 
 /** Decoded `terminal:data` payload — `chunk` is the UTF-8 string the daemon base64-encoded. */
@@ -1459,6 +1497,29 @@ export interface TerminalEventHandlers {
 }
 
 /**
+ * Read position in one terminal's output stream (PROTOCOL §5.13 output
+ * cursors). The caller owns it and `subscribeEvents` updates it, so a later
+ * subscription for the same terminal resumes after the last byte delivered.
+ */
+export interface TerminalOutputCursor {
+  terminalId?: string;
+  bootId?: string;
+  next?: bigint;
+  /** Holds a character's leading bytes when a subscription ends mid-character. */
+  decoder?: TextDecoder;
+  /** Set once retained output was restored (older daemons send no positions). */
+  restored?: boolean;
+}
+
+export interface TerminalSubscribeOptions {
+  /**
+   * When set, each new subscription first replays retained output the
+   * cursor has not seen (all of it for a fresh cursor) through `onData`.
+   */
+  cursor?: TerminalOutputCursor;
+}
+
+/**
  * `terminal.list` result envelope (PROTOCOL §5.13). `daemonBootId` identifies
  * the daemon boot that produced the snapshot, letting the store distinguish an
  * authoritative same-boot empty list (every PTY genuinely gone — converge to
@@ -1478,6 +1539,8 @@ export interface TerminalsClient {
    * terminalId is surfaced as `MutationResult.id`.
    */
   create(params: TerminalCreateParams): Promise<MutationResult>;
+  /** `terminal.targets` (`terminalTargets: 1`): the rows of the new-terminal picker. */
+  targets?(workspaceId: string): Promise<TerminalTarget[]>;
   /** `terminal.write` — `data` is plain text; the live client base64-encodes it. */
   write(terminalId: string, data: string, workspaceId?: string): Promise<MutationResult>;
   /** `terminal.resize`. */
@@ -1506,6 +1569,7 @@ export interface TerminalsClient {
     terminalId: string,
     handlers: TerminalEventHandlers,
     workspaceId?: string,
+    options?: TerminalSubscribeOptions,
   ): Unsubscribe;
   subscribe(handler: SubscriptionHandler<TerminalTab[]>): Unsubscribe;
 }
@@ -2636,9 +2700,16 @@ export interface StorageRunCleanupResponse {
   remainingAvailableBytes: number | null;
 }
 
+/** Optional query parameters for `storage.status` (PROTOCOL §5.61). */
+export interface StorageStatusOptions {
+  rangeHours?: number;
+  category?: StorageItemCategory | string;
+  limit?: number;
+}
+
 /** Daemon-global storage monitoring and cleanup client (PROTOCOL §5.61). */
 export interface StorageClient {
-  status(rangeHours?: number): Promise<StorageStatusResponse>;
+  status(options?: number | StorageStatusOptions): Promise<StorageStatusResponse>;
   scan(force?: boolean): Promise<StorageScanResponse>;
   delete(itemIds: string[]): Promise<StorageDeleteResponse>;
   runCleanup(options?: {

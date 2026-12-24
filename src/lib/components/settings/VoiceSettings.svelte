@@ -1,7 +1,7 @@
 <script lang="ts">
   import { SettingsDisclosure, SettingsFieldRow } from '$lib/components/patterns/settings';
   import { Button, Input, Select } from '$lib/components/patterns/settings/custom-controls';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, type Snippet } from 'svelte';
   import { faXmark } from '@fortawesome/free-solid-svg-icons';
   import Fa from 'svelte-fa';
   import { m } from '$shared/paraglide/messages.js';
@@ -42,7 +42,6 @@
     setVoiceSettingsError,
   } from '$store/renderer/slices/voice-settings/voice-settings-slice';
   import {
-    selectConfiguredVoiceEngine,
     selectVoiceBusyProvider,
     selectVoiceEngine,
     selectVoiceInputDeviceId,
@@ -111,7 +110,6 @@
   const whisperModels$ = selectVoiceWhisperModelList();
   const whisperModel$ = selectVoiceWhisperModel();
   const whisperBusyModel$ = selectVoiceWhisperBusyModel();
-  const effectiveEngine$ = selectConfiguredVoiceEngine();
 
   // Language names localized to the active UI locale via Intl.DisplayNames —
   // no name table; unknown codes fall back to the raw tag. One instance per
@@ -182,6 +180,7 @@
   // Test dictation: ephemeral component-local state; the controller owns the
   // microphone and is disposed with the page so no stream outlives it.
   let dictationTestState = $state<DictationTestState>({ phase: 'idle' });
+  let testedProvider = $state<VoiceProviderId | null>(null);
   const dictationTest = createDictationTest({
     deviceId: () => selectVoiceInputDeviceId.select(appStore.state) ?? null,
     onState: (next) => (dictationTestState = next),
@@ -196,16 +195,17 @@
     return null;
   }
 
-  /** The engine the next test uses, as named in the rows above. */
-  const testEngineLabel = $derived(
-    $effectiveEngine$ === 'os'
-      ? m.settings_voice_osEngine_label()
-      : (knownProviderName($provider$) ?? m.settings_voice_test_defaultProvider()),
-  );
+  /** Name of the provider under test. */
+  const testEngineLabel = $derived(testedProvider ? providerName(testedProvider) : '');
 
   /** Name of the provider that served a test (OS results report none). */
   function servedByLabel(provider: string | undefined): string {
     return knownProviderName(provider) ?? testEngineLabel;
+  }
+
+  function startTest(id: VoiceProviderId) {
+    testedProvider = id;
+    dictationTest.start(id);
   }
 
   function handleSetProviderDefault(target: VoiceProvider) {
@@ -259,6 +259,7 @@
         canSetDefault: true,
         canEdit: true,
         canRemove: true,
+        canTest: $busyProvider$ !== id,
       });
     }
     if ($localWhisperSupported$ && $whisperModels$ !== null && whisperAdded) {
@@ -281,6 +282,7 @@
         canSetDefault: ready,
         canEdit: true,
         canRemove: true,
+        canTest: ready,
       });
     }
     if (showOsRow && $osEngineAvailable$) {
@@ -291,6 +293,7 @@
         canSetDefault: true,
         canEdit: false,
         canRemove: false,
+        canTest: true,
       });
     }
     return rows;
@@ -424,11 +427,26 @@
   }
 </script>
 
-<div class="space-y-4">
+{#snippet card(body: Snippet)}
+  <div class="flex flex-col rounded-xl bg-card">
+    <section data-slot="settings-section-body" class="space-y-4 px-6 py-4">
+      {@render body()}
+    </section>
+  </div>
+{/snippet}
+
+{#snippet testPanel()}
+  <VoiceDictationTest
+    test={dictationTestState}
+    engineLabel={testEngineLabel}
+    providerLabel={servedByLabel}
+  />
+{/snippet}
+
+{#snippet providersBody()}
   {#if $error$}
     <p class="type-body text-danger">{$error$}</p>
   {/if}
-
   {#if $isLoading$}
     <div class="space-y-2">
       <div class="h-4 w-48 bg-muted/50 rounded animate-pulse"></div>
@@ -437,179 +455,182 @@
   {:else if !$available$}
     <p class="type-body text-subtle">{m.settings_voice_unavailable()}</p>
   {:else}
-    <div class="space-y-6">
-      <VoiceProviderList
-        rows={providerRows}
-        addable={addableProviders}
-        onAdd={(id) => openProviderDialog(id, 'add')}
-        onEdit={(id) => openProviderDialog(id, 'edit')}
-        onSetDefault={handleSetDefault}
-        onRemove={(id) => void handleRemoveProvider(id)}
-      />
+    <VoiceProviderList
+      rows={providerRows}
+      addable={addableProviders}
+      onAdd={(id) => openProviderDialog(id, 'add')}
+      onEdit={(id) => openProviderDialog(id, 'edit')}
+      onSetDefault={handleSetDefault}
+      onRemove={(id) => void handleRemoveProvider(id)}
+      test={testedProvider ? { id: testedProvider, phase: dictationTestState.phase } : null}
+      onTest={startTest}
+      onStopTest={() => dictationTest.stop()}
+      onCancelTest={() => dictationTest.cancel()}
+      {testPanel}
+    />
+  {/if}
+{/snippet}
 
-      {#if $language$ !== null}
-        <SettingsFieldRow id="voice-language" label={m.settings_voice_language_label()}>
-          <Select.Root value={$language$} onchange={handleLanguageChange}>
-            <Select.Trigger
-              class="h-7 type-body w-[280px]"
-              aria-label={m.settings_voice_language_ariaLabel()}
-            >
+{#snippet dictationBody()}
+  {#if $language$ !== null}
+    <SettingsFieldRow id="voice-language" label={m.settings_voice_language_label()}>
+      <div class="w-56 max-w-full">
+        <Select.Root value={$language$} onchange={handleLanguageChange}>
+          <Select.Trigger aria-label={m.settings_voice_language_ariaLabel()}>
+            <span class="truncate">
               {$language$ === VOICE_LANGUAGE_AUTO
                 ? m.settings_voice_language_auto()
                 : languageDisplayName($language$)}
-            </Select.Trigger>
-            <Select.Content>
-              <Select.Item value={VOICE_LANGUAGE_AUTO}>
-                <span class="type-body">{m.settings_voice_language_auto()}</span>
+            </span>
+          </Select.Trigger>
+          <Select.Content>
+            <Select.Item value={VOICE_LANGUAGE_AUTO}>
+              {m.settings_voice_language_auto()}
+            </Select.Item>
+            {#each languageOptions as code (code)}
+              <Select.Item value={code}>
+                {languageDisplayName(code)}
               </Select.Item>
-              {#each languageOptions as code (code)}
-                <Select.Item value={code}>
-                  <span class="type-body">{languageDisplayName(code)}</span>
-                </Select.Item>
-              {/each}
-            </Select.Content>
-          </Select.Root>
-        </SettingsFieldRow>
-      {/if}
+            {/each}
+          </Select.Content>
+        </Select.Root>
+      </div>
+    </SettingsFieldRow>
+  {/if}
 
-      <SettingsFieldRow id="voice-input-device" label={m.settings_voice_inputDevice_label()}>
-        <Select.Root value={$inputDeviceId$ ?? ''} onchange={handleInputDeviceChange}>
-          <Select.Trigger
-            class="h-7 type-body w-[280px]"
-            aria-label={m.settings_voice_inputDevice_ariaLabel()}
-          >
+  <SettingsFieldRow id="voice-input-device" label={m.settings_voice_inputDevice_label()}>
+    <div class="w-56 max-w-full">
+      <Select.Root value={$inputDeviceId$ ?? ''} onchange={handleInputDeviceChange}>
+        <Select.Trigger aria-label={m.settings_voice_inputDevice_ariaLabel()}>
+          <span class="truncate">
             {selectedInputDevice
               ? inputDeviceLabel(selectedInputDevice, $inputDevices$.indexOf(selectedInputDevice))
               : $inputDeviceId$
                 ? m.settings_voice_inputDevice_unavailable({ id: $inputDeviceId$ })
                 : m.settings_voice_inputDevice_default()}
-          </Select.Trigger>
-          <Select.Content>
-            <Select.Item value="">
-              <span class="type-body">{m.settings_voice_inputDevice_default()}</span>
+          </span>
+        </Select.Trigger>
+        <Select.Content>
+          <Select.Item value="">
+            {m.settings_voice_inputDevice_default()}
+          </Select.Item>
+          {#if $inputDeviceId$ && !selectedInputDevice}
+            <Select.Item value={$inputDeviceId$} disabled>
+              {m.settings_voice_inputDevice_unavailable({ id: $inputDeviceId$ })}
             </Select.Item>
-            {#if $inputDeviceId$ && !selectedInputDevice}
-              <Select.Item value={$inputDeviceId$} disabled>
-                {m.settings_voice_inputDevice_unavailable({ id: $inputDeviceId$ })}
-              </Select.Item>
-            {/if}
-            {#each $inputDevices$ as device, index (device.deviceId)}
-              <Select.Item value={device.deviceId}>
-                <span class="type-body">{inputDeviceLabel(device, index)}</span>
-              </Select.Item>
-            {:else}
-              <p class="type-caption px-2 py-1.5 text-muted-foreground" role="status">
-                {m.settings_voice_inputDevice_empty()}
-              </p>
-            {/each}
-          </Select.Content>
-        </Select.Root>
-      </SettingsFieldRow>
+          {/if}
+          {#each $inputDevices$ as device, index (device.deviceId)}
+            <Select.Item value={device.deviceId}>
+              {inputDeviceLabel(device, index)}
+            </Select.Item>
+          {:else}
+            <p class="type-caption px-2 py-1.5 text-muted-foreground" role="status">
+              {m.settings_voice_inputDevice_empty()}
+            </p>
+          {/each}
+        </Select.Content>
+      </Select.Root>
+    </div>
+  </SettingsFieldRow>
 
-      <VoiceDictationTest
-        test={dictationTestState}
-        engineLabel={testEngineLabel}
-        providerLabel={servedByLabel}
-        onStart={() => dictationTest.start()}
-        onStop={() => dictationTest.stop()}
-        onCancel={() => dictationTest.cancel()}
-      />
-
-      {#if $vocabulary$ !== null || $workspaceVocabularyMaxTerms$ !== null}
-        <SettingsDisclosure label={m.settings_voice_vocabularySection_label()} flush>
-          <div class="type-body space-y-3 pt-1 text-foreground">
-            {#if $workspaceVocabularyMaxTerms$ !== null}
+  {#if $vocabulary$ !== null || $workspaceVocabularyMaxTerms$ !== null}
+    <SettingsDisclosure label={m.settings_voice_vocabularySection_label()} flush>
+      <div class="type-body space-y-3 pt-1 text-foreground">
+        {#if $workspaceVocabularyMaxTerms$ !== null}
+          <div class="space-y-1">
+            <div class="flex items-center justify-between gap-3">
               <div class="space-y-1">
-                <div class="flex items-center justify-between gap-3">
-                  <div class="space-y-1">
-                    <span class="type-body text-foreground">
-                      {m.settings_voice_workspaceVocabulary_label()}
-                    </span>
-                    <p class="type-body text-subtle">
-                      {m.settings_voice_workspaceVocabulary_description()}
-                    </p>
-                  </div>
-                  <Input
-                    type="number"
-                    bind:value={maxTermsDraft}
-                    min={VOICE_WORKSPACE_VOCABULARY_MAX_TERMS_MIN}
-                    max={VOICE_WORKSPACE_VOCABULARY_MAX_TERMS_MAX}
-                    step={1}
-                    class="h-7 type-body w-[100px] shrink-0"
-                    aria-label={m.settings_voice_workspaceVocabulary_input_ariaLabel()}
-                    aria-invalid={maxTermsDraftError !== null}
-                    oninput={() => (maxTermsDraftError = null)}
-                    onchange={handleCommitMaxTerms}
-                    onkeydown={(e) => {
-                      if (e.key === 'Enter') handleCommitMaxTerms();
-                    }}
-                  />
-                </div>
-                {#if maxTermsDraftError}
-                  <p class="type-body text-danger">{maxTermsDraftError}</p>
-                {/if}
+                <span class="type-body text-foreground">
+                  {m.settings_voice_workspaceVocabulary_label()}
+                </span>
+                <p class="type-body text-subtle">
+                  {m.settings_voice_workspaceVocabulary_description()}
+                </p>
               </div>
+              <Input
+                type="number"
+                bind:value={maxTermsDraft}
+                min={VOICE_WORKSPACE_VOCABULARY_MAX_TERMS_MIN}
+                max={VOICE_WORKSPACE_VOCABULARY_MAX_TERMS_MAX}
+                step={1}
+                class="h-7 type-body w-[100px] shrink-0"
+                aria-label={m.settings_voice_workspaceVocabulary_input_ariaLabel()}
+                aria-invalid={maxTermsDraftError !== null}
+                oninput={() => (maxTermsDraftError = null)}
+                onchange={handleCommitMaxTerms}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') handleCommitMaxTerms();
+                }}
+              />
+            </div>
+            {#if maxTermsDraftError}
+              <p class="type-body text-danger">{maxTermsDraftError}</p>
             {/if}
+          </div>
+        {/if}
 
-            {#if $vocabulary$ !== null}
-              <div class="space-y-2">
-                <div class="space-y-1">
-                  <span class="type-body text-foreground"
-                    >{m.settings_voice_vocabulary_label()}</span
+        {#if $vocabulary$ !== null}
+          <div class="space-y-2">
+            <div class="space-y-1">
+              <span class="type-body text-foreground">{m.settings_voice_vocabulary_label()}</span>
+              <p class="type-body text-subtle">{m.settings_voice_vocabulary_description()}</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <Input
+                bind:value={vocabularyDraft}
+                placeholder={m.settings_voice_vocabulary_placeholder()}
+                class="h-7 type-body flex-1"
+                aria-label={m.settings_voice_vocabulary_input_ariaLabel()}
+                oninput={() => (vocabularyDraftError = null)}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') handleAddVocabularyTerm();
+                }}
+              />
+              <Button
+                type="button"
+                class="text-primary-ink hover:text-primary-ink/80 cursor-pointer transition-colors font-medium type-body"
+                onclick={handleAddVocabularyTerm}
+                disabled={!vocabularyDraft.trim()}
+              >
+                {m.settings_voice_vocabulary_add()}
+              </Button>
+            </div>
+            {#if vocabularyDraftError}
+              <p class="type-body text-danger">{vocabularyDraftError}</p>
+            {/if}
+            {#if $vocabulary$.length > 0}
+              <div class="flex flex-wrap gap-1.5">
+                {#each $vocabulary$ as term (term)}
+                  <span
+                    class="inline-flex items-center gap-1 rounded-full bg-muted/50 px-2 py-0.5 type-caption text-foreground"
                   >
-                  <p class="type-body text-subtle">{m.settings_voice_vocabulary_description()}</p>
-                </div>
-                <div class="flex items-center gap-2">
-                  <Input
-                    bind:value={vocabularyDraft}
-                    placeholder={m.settings_voice_vocabulary_placeholder()}
-                    class="h-7 type-body flex-1"
-                    aria-label={m.settings_voice_vocabulary_input_ariaLabel()}
-                    oninput={() => (vocabularyDraftError = null)}
-                    onkeydown={(e) => {
-                      if (e.key === 'Enter') handleAddVocabularyTerm();
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    class="text-primary-ink hover:text-primary-ink/80 cursor-pointer transition-colors font-medium type-body"
-                    onclick={handleAddVocabularyTerm}
-                    disabled={!vocabularyDraft.trim()}
-                  >
-                    {m.settings_voice_vocabulary_add()}
-                  </Button>
-                </div>
-                {#if vocabularyDraftError}
-                  <p class="type-body text-danger">{vocabularyDraftError}</p>
-                {/if}
-                {#if $vocabulary$.length > 0}
-                  <div class="flex flex-wrap gap-1.5">
-                    {#each $vocabulary$ as term (term)}
-                      <span
-                        class="inline-flex items-center gap-1 rounded-full bg-muted/50 px-2 py-0.5 type-caption text-foreground"
-                      >
-                        {term}
-                        <Button
-                          variant="ghost"
-                          size="icon-compact"
-                          iconOnly
-                          type="button"
-                          class="size-5 text-muted-foreground hover:text-danger cursor-pointer transition-colors"
-                          aria-label={m.settings_voice_vocabulary_remove_ariaLabel({ term })}
-                          onclick={() => handleRemoveVocabularyTerm(term)}
-                        >
-                          <Fa icon={faXmark} />
-                        </Button>
-                      </span>
-                    {/each}
-                  </div>
-                {/if}
+                    {term}
+                    <Button
+                      variant="ghost"
+                      size="icon-compact"
+                      iconOnly
+                      type="button"
+                      class="size-5 text-muted-foreground hover:text-danger cursor-pointer transition-colors"
+                      aria-label={m.settings_voice_vocabulary_remove_ariaLabel({ term })}
+                      onclick={() => handleRemoveVocabularyTerm(term)}
+                    >
+                      <Fa icon={faXmark} />
+                    </Button>
+                  </span>
+                {/each}
               </div>
             {/if}
           </div>
-        </SettingsDisclosure>
-      {/if}
-    </div>
+        {/if}
+      </div>
+    </SettingsDisclosure>
+  {/if}
+{/snippet}
+
+<div class="flex flex-col gap-3">
+  {@render card(providersBody)}
+  {#if !$isLoading$ && $available$}
+    {@render card(dictationBody)}
   {/if}
 </div>
 

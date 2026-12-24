@@ -6725,6 +6725,33 @@ describe('daemonEventsBridge (session lifecycle — agent:created/renamed/update
     expect(refreshAgentSessionAfterEventSpy).toHaveBeenCalledWith(AGENT, WS);
   });
 
+  it('agent:updated carrying autoApproveProposedWorkspaces updates the session directly without agent.get', async () => {
+    appStore.dispatch(
+      bulkUpsertSessions([
+        {
+          id: AGENT,
+          backendSessionId: 'backend-1',
+          workspaceId: WS,
+          name: 'A',
+          status: AgentStatus.Active,
+          messages: [],
+          autoApproveProposedWorkspaces: false,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        } as unknown as AgentSession,
+      ]),
+    );
+    refreshAgentSessionAfterEventSpy.mockClear();
+
+    capturedHandlers[0]!(
+      notification('agent:updated', { agentId: AGENT, autoApproveProposedWorkspaces: true }),
+    );
+    await flush();
+
+    expect(appStore.state.agentSessions.byAgentId[AGENT]?.autoApproveProposedWorkspaces).toBe(true);
+    expect(refreshAgentSessionAfterEventSpy).not.toHaveBeenCalled();
+  });
+
   it('forwards an agent:updated event that arrives while the prior refresh is in flight', async () => {
     let resolveFirst!: () => void;
     refreshAgentSessionAfterEventSpy.mockImplementationOnce(
@@ -13212,7 +13239,7 @@ describe('daemonEventsBridge (RESUB-1 — daemon-restart replay + coarse-state r
 
       const chatState = appStore.state.chatState.byAgentId[agentId];
       // When no explicit error is provided, the reducer supplies a default message
-      expect(chatState?.error).toBe('The response was interrupted. Please try again.');
+      expect(chatState?.error).toBe('The response was interrupted. Try again.');
     });
 
     it('dispatches chatSendFailed even when no stream state exists for the agent', async () => {

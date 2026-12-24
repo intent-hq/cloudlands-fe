@@ -5,23 +5,46 @@
 -->
 <script lang="ts">
   import { defineSettings, SettingsForm } from '$lib/components/patterns/settings';
+  import { ListView } from '$lib/components/patterns/collection';
   import { Button, IntentMarkLoader } from '$lib/components/patterns/settings/custom-controls';
   import { m } from '$shared/paraglide/messages.js';
   import type {
     CloudAccountProblem,
     CloudAccountProvider,
     CloudAccountState,
+    CloudTenantProblem,
+    CloudTenantRole,
   } from '$shared/types/cloud-account';
+
+  /** One cloud host of the account, as the connections list carries it. */
+  interface CloudTenantRow {
+    id: string;
+    name: string;
+    role: CloudTenantRole;
+    problem: CloudTenantProblem | null;
+  }
 
   interface Props {
     account: CloudAccountState;
+    /** The account's cloud hosts (shown while signed in, and while signed out with a cached list). */
+    tenants?: CloudTenantRow[];
     signingOut: boolean;
     onSignIn: (provider: CloudAccountProvider) => void;
     onCancel: () => void;
     onSignOut: () => void;
   }
 
-  let { account, signingOut, onSignIn, onCancel, onSignOut }: Props = $props();
+  let { account, tenants = [], signingOut, onSignIn, onCancel, onSignOut }: Props = $props();
+
+  function tenantState(row: CloudTenantRow): string {
+    const name = row.name;
+    if (row.problem === 'signed-out') return m.machineRail_item_cloudSignedOut_label({ name });
+    if (row.problem === 'access-removed') {
+      return m.machineRail_item_cloudAccessRemoved_label({ name });
+    }
+    if (row.problem === 'unavailable') return m.machineRail_item_cloudUnavailable_label({ name });
+    return name;
+  }
 
   const PROVIDER_NAMES: Record<CloudAccountProvider, string> = {
     github: 'GitHub', // i18n-ignore (brand name)
@@ -92,6 +115,43 @@
           {#if signingOut}<IntentMarkLoader size={14} />{/if}
           {m.cloudAccount_signOut_label()}
         </Button>
+      </div>
+      <div class="flex flex-col gap-1" data-testid="cloud-account-tenants">
+        <p class="type-label text-foreground">{m.cloudAccount_tenants_title()}</p>
+        {#if tenants.length === 0}
+          <p class="type-caption text-muted-foreground">{m.cloudAccount_tenants_empty()}</p>
+        {:else}
+          <ListView
+            items={tenants}
+            getKey={(row) => row.id}
+            getText={(row) => row.name}
+            interaction="passive"
+            ariaLabel={m.cloudAccount_tenants_title()}
+          >
+            {#snippet row({ item })}
+              <div
+                class="flex min-h-7 items-center justify-between gap-3"
+                data-testid="cloud-account-tenant"
+                data-tenant-id={item.id}
+                data-problem={item.problem ?? undefined}
+              >
+                <span
+                  class={item.problem
+                    ? 'type-body min-w-0 truncate text-muted-foreground'
+                    : 'type-body min-w-0 truncate text-foreground'}
+                >
+                  {tenantState(item)}
+                </span>
+                <span class="type-caption shrink-0 text-muted-foreground">
+                  {item.role === 'admin'
+                    ? m.cloudAccount_tenant_admin_label()
+                    : m.cloudAccount_tenant_member_label()}
+                </span>
+              </div>
+            {/snippet}
+          </ListView>
+          <p class="type-caption text-muted-foreground">{m.cloudAccount_tenants_hint()}</p>
+        {/if}
       </div>
     {:else if account.status === 'signing-in'}
       <div class="flex items-center justify-between gap-4">

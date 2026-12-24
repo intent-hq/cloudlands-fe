@@ -29,6 +29,7 @@ import { formatBytesBinary } from '$lib/i18n/format';
 import { m } from '$shared/paraglide/messages.js';
 import { store } from '$store/renderer/store';
 import {
+  storageCategoryChanged,
   storageCleanupSettled,
   storageDeleteRequested,
   storageDeleteSettled,
@@ -76,10 +77,15 @@ function createStorageEventsChannel(): EventChannel<StorageChannelSignal> {
   });
 }
 
-function* fetchStorageStatus(rangeHours: StorageRangeHours): SagaGenerator<void> {
+function* fetchStorageStatus(rangeHours: StorageRangeHours, category: string): SagaGenerator<void> {
   try {
-    const result = yield* call(() => appClient.storage.status(rangeHours));
-    yield* put(storageStatusLoaded(rangeHours, result));
+    const result = yield* call(() =>
+      appClient.storage.status({
+        rangeHours,
+        category: category === 'all' ? undefined : category,
+      }),
+    );
+    yield* put(storageStatusLoaded(rangeHours, category, result));
   } catch (err) {
     yield* put(storageStatusFailed(errorMessage(err)));
   }
@@ -89,12 +95,20 @@ function* handleStatusRequested(
   action: ReturnType<typeof storageStatusRequested>,
 ): SagaGenerator<void> {
   const rangeHours = action.payload[0] ?? store.state.storage.rangeHours;
-  yield* call(fetchStorageStatus, rangeHours);
+  const category = action.payload[1] ?? store.state.storage.category;
+  yield* call(fetchStorageStatus, rangeHours, category);
 }
 
 function* handleRangeChanged(action: ReturnType<typeof storageRangeChanged>): SagaGenerator<void> {
   const [rangeHours] = action.payload;
-  yield* call(fetchStorageStatus, rangeHours);
+  yield* call(fetchStorageStatus, rangeHours, store.state.storage.category);
+}
+
+function* handleCategoryChanged(
+  action: ReturnType<typeof storageCategoryChanged>,
+): SagaGenerator<void> {
+  const [category] = action.payload;
+  yield* call(fetchStorageStatus, store.state.storage.rangeHours, category);
 }
 
 function* handleScanRequested(
@@ -105,7 +119,7 @@ function* handleScanRequested(
     const res = yield* call(() => appClient.storage.scan(force));
     yield* put(storageScanSettled(res.scanning));
     if (!res.scanning) {
-      yield* call(fetchStorageStatus, store.state.storage.rangeHours);
+      yield* call(fetchStorageStatus, store.state.storage.rangeHours, store.state.storage.category);
     }
   } catch (err) {
     yield* put(storageStatusFailed(errorMessage(err)));
@@ -140,7 +154,7 @@ function* handleDeleteRequested(
     if (firstFailure) {
       notify.error(firstFailure);
     }
-    yield* call(fetchStorageStatus, store.state.storage.rangeHours);
+    yield* call(fetchStorageStatus, store.state.storage.rangeHours, store.state.storage.category);
   } catch (err) {
     notify.error(errorMessage(err) || m.settings_storage_delete_failed());
   } finally {
@@ -168,7 +182,7 @@ function* handleRunCleanupRequested(
     } else {
       notify.info(m.settings_storage_cleanup_nothingToClean());
     }
-    yield* call(fetchStorageStatus, store.state.storage.rangeHours);
+    yield* call(fetchStorageStatus, store.state.storage.rangeHours, store.state.storage.category);
   } catch (err) {
     notify.error(errorMessage(err) || m.settings_storage_cleanup_failed());
   } finally {
@@ -246,6 +260,7 @@ export function* storageSaga(): SagaGenerator<void> {
   yield* takeLatest(storagePageOpened, handleStoragePageOpened);
   yield* takeLatest(storageStatusRequested, handleStatusRequested);
   yield* takeLatest(storageRangeChanged, handleRangeChanged);
+  yield* takeLatest(storageCategoryChanged, handleCategoryChanged);
   yield* takeLatest(storageScanRequested, handleScanRequested);
   yield* takeEvery(storageDeleteRequested, handleDeleteRequested);
   yield* takeLatest(storageRunCleanupRequested, handleRunCleanupRequested);

@@ -9,6 +9,7 @@ vi.mock('$lib/client', () => ({
   appClient: {
     workspaces: {
       get: vi.fn(() => Promise.resolve(null as Workspace | null)),
+      listPullRequests: vi.fn(() => Promise.resolve(null as PullRequestInfo[] | null)),
     },
   },
 }));
@@ -40,6 +41,9 @@ import {
 import { workspaceSetupScriptText } from './utils/workspace-setup-script';
 
 const getMock = appClient.workspaces.get as unknown as ReturnType<typeof vi.fn>;
+const listPullRequestsMock = appClient.workspaces.listPullRequests as unknown as ReturnType<
+  typeof vi.fn
+>;
 const WS = 'ws-detail-hydration-1';
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
@@ -88,6 +92,8 @@ afterEach(() => {
   __resetWorkspaceDetailHydrationForTesting();
   getMock.mockReset();
   getMock.mockImplementation(() => Promise.resolve(null));
+  listPullRequestsMock.mockReset();
+  listPullRequestsMock.mockImplementation(() => Promise.resolve(null));
 });
 
 describe('fetchWorkspaceDetail', () => {
@@ -236,5 +242,57 @@ describe('ensureWorkspacePullRequestPool', () => {
     await ensureWorkspacePullRequestPool(WS);
     expect(getMock).toHaveBeenCalledTimes(2);
     expect(stored()?.pullRequests).toHaveLength(6);
+  });
+
+  it('completes a truncated pool from workspace.listPullRequests without calling workspace.get', async () => {
+    const capped = [pr(1), pr(2), pr(3), pr(4), pr(5)];
+    appStore.dispatch(
+      replaceWorkspaceList([makeWorkspace({ pullRequests: capped, pullRequestsTotal: 7 })]),
+    );
+    listPullRequestsMock.mockResolvedValueOnce([...capped, pr(6), pr(7)]);
+
+    const result = await ensureWorkspacePullRequestPool(WS);
+
+    expect(listPullRequestsMock).toHaveBeenCalledWith(WS);
+    expect(getMock).not.toHaveBeenCalled();
+    expect(result?.pullRequests?.map((p) => p.number)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(result?.pullRequestsTotal).toBeUndefined();
+
+    // Complete now: no second read.
+    await ensureWorkspacePullRequestPool(WS);
+    expect(listPullRequestsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('single-flights concurrent ensureWorkspacePullRequestPool calls', async () => {
+    const capped = [pr(1), pr(2), pr(3), pr(4), pr(5)];
+    appStore.dispatch(
+      replaceWorkspaceList([makeWorkspace({ pullRequests: capped, pullRequestsTotal: 6 })]),
+    );
+    let resolve!: (value: PullRequestInfo[] | null) => void;
+    listPullRequestsMock.mockImplementation(
+      () => new Promise<PullRequestInfo[] | null>((r) => (resolve = r)),
+    );
+
+    const a = ensureWorkspacePullRequestPool(WS);
+    const b = ensureWorkspacePullRequestPool(WS);
+    await vi.waitFor(() => expect(listPullRequestsMock).toHaveBeenCalledWith(WS));
+    expect(listPullRequestsMock).toHaveBeenCalledTimes(1);
+    resolve([...capped, pr(6)]);
+    expect((await a)?.pullRequests).toHaveLength(6);
+    expect((await b)?.pullRequests).toHaveLength(6);
+  });
+
+  it('preserves pullRequestsTotal when a capped workspace.get lands before workspace.listPullRequests', async () => {
+    const capped = [pr(1), pr(2), pr(3), pr(4), pr(5)];
+    appStore.dispatch(replaceWorkspaceList([makeWorkspace()]));
+    getMock.mockResolvedValueOnce(makeWorkspace({ pullRequests: capped, pullRequestsTotal: 9 }));
+
+    await ensureWorkspaceDetail(WS);
+    expect(stored()?.pullRequestsTotal).toBe(9);
+
+    listPullRequestsMock.mockResolvedValueOnce([...capped, pr(6), pr(7), pr(8), pr(9)]);
+    const completed = await ensureWorkspacePullRequestPool(WS);
+    expect(completed?.pullRequests).toHaveLength(9);
+    expect(completed?.pullRequestsTotal).toBeUndefined();
   });
 });

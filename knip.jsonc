@@ -74,6 +74,8 @@
     // open-external.ts replaces src/main/open-external there through a Vite alias
     "test/fixtures/cloud-account/main-entry.ts",
     "test/fixtures/cloud-account/open-external.ts",
+    // Bundled for the Electron main process by test/electron-cloud-tenants.spec.ts.
+    "test/fixtures/cloud-tenants/main-entry.ts",
     // Loaded by the module script in test/fixtures/dock-shortcut-settings/index.html;
     // the isolated Electron shortcut-settings fixture serves this HTML entry.
     "test/fixtures/dock-shortcut-settings/Harness.svelte",

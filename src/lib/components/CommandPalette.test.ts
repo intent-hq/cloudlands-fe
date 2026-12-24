@@ -471,9 +471,9 @@ describe('CommandPalette new actions', () => {
     ['appearance', /Appearance/i, 'display'],
     ['general', /General/i, 'app-behavior'],
     ['input shortcuts', /^Inputs/i, 'input'],
-    ['workspace setup', /^Workspaces.*Settings/i, 'setup'],
-    ['advanced', /Advanced/i, 'advanced'],
-    ['labs', /Advanced/i, 'advanced'],
+    ['archiving', /^Storage/i, 'storage'],
+    ['advanced', /Development/i, 'advanced'],
+    ['labs', /Development/i, 'advanced'],
     ['specialists', /Specialists/i, 'specialists'],
     ['Linear', /Connections/i, 'connections'],
     ['settings linear', /Connections/i, 'connections'],
@@ -658,11 +658,13 @@ describe('CommandPalette new actions', () => {
       const input = screen.getByRole('textbox');
 
       await fireEvent.input(input, { target: { value: 'experimental' } });
-      await screen.findByRole('button', { name: /Advanced/i });
+      await screen.findByRole('button', { name: /Development/i });
       expect(screen.queryByRole('button', { name: /experimental multiplayer/i })).toBeNull();
 
       await fireEvent.input(input, { target: { value: 'multiplayer' } });
-      await waitFor(() => expect(screen.queryByRole('button', { name: /Advanced/i })).toBeNull());
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: /Development/i })).toBeNull(),
+      );
       expect(screen.queryByRole('button', { name: /experimental multiplayer/i })).toBeNull();
     },
   );

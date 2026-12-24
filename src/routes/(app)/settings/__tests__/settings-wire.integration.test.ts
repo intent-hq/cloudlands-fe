@@ -330,7 +330,9 @@ describe('Settings deterministic mock-BE contracts', () => {
     );
     const input = await screen.findByRole('combobox', { name: m.settings_listenTargets_label() });
     await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false));
-    const identity = getItems(appStore.state.settingsEvents.forms)[0];
+    const identity = getItems(appStore.state.settingsEvents.forms).find(
+      (form) => form.kind === 'websocket-api',
+    )!;
     input.focus();
     await fireEvent.pointerUp(await screen.findByRole('option', { name: '198.51.100.7' }), {
       button: 0,

@@ -48,9 +48,11 @@ import { hydrateWorkspaceNavigation } from '../../workspace-navigation/workspace
 import { setWorkspaceEntity } from '../../workspace/workspace-slice';
 import { createWorkspaceWithLayout } from '../../workspace/sagas/create-workspace-saga';
 import {
+  cloudTenantNeedsMachine,
   formatWorkspaceCreateErrorToast,
   type WorkspaceCreateErrorToast,
 } from '../../workspace/utils/workspace-create-error-toast';
+import { selectCurrentConnectionIsCloud } from '$store/renderer/slices/connections/connections-selectors';
 import { workspaceClient } from '../../workspace/utils/workspace.client';
 import { recordLastUsedSetupScript } from '$features/setup-scripts/last-used';
 import { importSession } from '$features/session-import/importable-sessions.client';
@@ -172,6 +174,7 @@ function* finish(
 function detachedFailureToast(
   stage: WorkspaceInitializationOutcome['stage'],
   error: unknown,
+  cloudTenant = false,
 ): WorkspaceCreateErrorToast {
   const detail = (error instanceof Error ? error.message : String(error ?? ''))
     .replace(/\s+/g, ' ')
@@ -197,14 +200,15 @@ function detachedFailureToast(
           : m.workspace_compactInitializer_firstMessageSendFailed_description(),
     };
   }
-  return formatWorkspaceCreateErrorToast(error);
+  return formatWorkspaceCreateErrorToast(error, { cloudTenant });
 }
 
 function* notifyDetachedFailure(
   stage: WorkspaceInitializationOutcome['stage'],
   error: unknown,
 ): SagaGenerator<void> {
-  const { title, description } = detachedFailureToast(stage, error);
+  const cloudTenant = yield* selectCurrentConnectionIsCloud.effect();
+  const { title, description } = detachedFailureToast(stage, error, cloudTenant);
   if (description) {
     yield* call(notify.error, title, { description });
   } else {
@@ -584,10 +588,21 @@ function* initialize(action: InitializationRun): SagaGenerator<void> {
         const launch = launchNodeId ? result.launchFailure : undefined;
         if (!launch) {
           yield* call(abortPreCreateUploads, request.createRequest);
-          throw Object.assign(new Error(message), {
-            errorCode: result.errorCode,
-            baseRefreshFailure: result.baseRefreshFailure,
-          });
+          // An Intent cloud tenant runs repository workspaces only on a
+          // machine or sandbox: say so instead of the daemon's detail.
+          const needsMachine =
+            (yield* selectCurrentConnectionIsCloud.effect()) &&
+            cloudTenantNeedsMachine({ code: result.errorCode, reason: result.errorReason });
+          throw Object.assign(
+            new Error(needsMachine ? m.workspace_cloudTenant_needsMachine_description() : message),
+            {
+              errorCode: result.errorCode,
+              baseRefreshFailure: result.baseRefreshFailure,
+              ...(needsMachine
+                ? { data: { code: result.errorCode, reason: result.errorReason } }
+                : {}),
+            },
+          );
         }
         // Keep its identity first: if the read below fails, the failure is
         // resumable and a retry installs this workspace instead of creating.

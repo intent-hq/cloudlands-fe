@@ -22,6 +22,7 @@
   import { m } from '$shared/paraglide/messages.js';
   import ChatPanel from '$lib/components/chat/ChatPanel.svelte';
   import ContextUsageMenuButton from '$features/resume-cost/components/ContextUsageMenuButton.svelte';
+  import AgentViewSettingsDropdown from '$features/layout/tab-types/AgentViewSettingsDropdown.svelte';
   import AssistantThreadTitle from '$lib/components/chat/AssistantThreadTitle.svelte';
   import { createAssistantThreadRename } from '$lib/components/chat/assistant-thread-rename.svelte';
   import { Select } from '$lib/components/ui/select';
@@ -483,6 +484,13 @@
     </div>
     {#if contextUsageMenu && !tabClosed}
       <ContextUsageMenuButton content={contextUsageMenu} />
+    {/if}
+    {#if activeAgentId && !tabClosed && !activeThread?.retired && !$hidesAgentLifecycleActions$}
+      <AgentViewSettingsDropdown
+        workspaceId={CHIEF_WORKSPACE_ID}
+        agentId={activeAgentId}
+        hideWhenEmpty
+      />
     {/if}
     {#if !benchTabs && activeThread && !$hidesAgentLifecycleActions$}
       <Button

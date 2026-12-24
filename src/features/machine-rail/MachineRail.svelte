@@ -84,6 +84,7 @@
         : item.record?.detectedDeviceKind,
       os: item.record?.hostOs ?? null,
       known: item.record !== null || item.guest !== null,
+      ...(item.record?.cloud ? { cloudProblem: item.record.cloud.problem } : {}),
       selected: item.selected,
       status: item.status,
       offline: item.offline,

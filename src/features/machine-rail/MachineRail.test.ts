@@ -349,3 +349,40 @@ it('is hidden while the window holds a single machine', () => {
   render(MachineRail);
   expect(screen.queryByTestId('machine-rail')).toBeNull();
 });
+
+it('shows why a cloud host cannot connect, in its name and with a dot', () => {
+  setState({ machineIds: ['local', 'cloud:tacme', 'cloud:tlab'] });
+  const connections = mocks.state.connections as Record<string, unknown>;
+  const cloud = (
+    id: string,
+    label: string,
+    problem: NonNullable<ConnectionRecord['cloud']>['problem'],
+  ): ConnectionRecord => ({
+    ...record(id, problem ? 'disconnected' : 'connected'),
+    label,
+    host: `${id.slice(6)}.cloud.intentapp.dev`,
+    port: 443,
+    detectedDeviceKind: 'cloudVm',
+    cloud: { tenantId: id.slice(6), role: 'member', problem },
+  });
+  mocks.state = {
+    ...mocks.state,
+    connections: {
+      ...connections,
+      connections: createCollection<ConnectionRecord, 'id'>('id', [
+        record('local'),
+        cloud('cloud:tacme', 'Acme', 'signed-out'),
+        cloud('cloud:tlab', 'Lab', null),
+      ]),
+    },
+  };
+  render(MachineRail);
+  const [, acme, lab] = railItems();
+  expect(acme.getAttribute('aria-label')).toBe('Acme (signed out)');
+  expect(acme.dataset.cloudProblem).toBe('signed-out');
+  expect(lab.getAttribute('aria-label')).toBe('Lab');
+  expect(lab.dataset.cloudProblem).toBeUndefined();
+  expect(
+    screen.getAllByTestId('machine-rail-cloud-problem-dot').map((dot) => dot.dataset.machineId),
+  ).toEqual(['cloud:tacme']);
+});

@@ -41,6 +41,7 @@
   let {
     source,
     sourceUrl,
+    live = false,
     draft,
     onChange,
     selectedMarkId = $bindable(null),
@@ -53,6 +54,7 @@
   }: {
     source: DockMediaSource;
     sourceUrl: string;
+    live?: boolean;
     draft: DockMediaEdit;
     onChange: (edit: DockMediaEdit) => void;
     selectedMarkId?: string | null;
@@ -98,7 +100,9 @@
       !!cropCandidate ||
         !!editingTextId ||
         gesturePending ||
-        (source.visuals === 'clean' && (previewPending || displayedPreview?.key !== visualKey)),
+        (!live &&
+          source.visuals === 'clean' &&
+          (previewPending || displayedPreview?.key !== visualKey)),
     );
   });
   onDestroy(() => onInteractionPending?.(false));
@@ -135,7 +139,7 @@
   const frameKey = $derived(
     JSON.stringify([source.id, source.revision, sourceUrl, previewEdit.crop]),
   );
-  const frameReady = $derived(displayedPreview?.frameKey === frameKey);
+  const frameReady = $derived(live || displayedPreview?.frameKey === frameKey);
   const redactionsReady = $derived(frameReady && displayedPreview?.redactionKey === redactionKey);
   function rasterReady(url: string) {
     if (publishedPreview?.url !== url) return;
@@ -214,7 +218,7 @@
       currentSource = source,
       url = sourceUrl,
       attempt = previewRetry;
-    if (currentSource.visuals !== 'clean') {
+    if (live || currentSource.visuals !== 'clean') {
       previewPending = false;
       previewFailed = false;
       return;
@@ -312,7 +316,7 @@
     const identity = sourceIdentity;
     untrack(() => {
       cropCandidate = null;
-      tool = 'pointer';
+      tool = live ? 'arrow' : 'pointer';
       selectedIds = [];
       selectedMarkId = null;
       selectionAnchor = null;
@@ -373,6 +377,7 @@
     tool = next === 'blur' && !canCreateV2 ? 'pointer' : next;
   }
   function crop() {
+    if (live) return;
     if (blocked) return;
     if (cropCandidate) {
       cropCandidate = null;
@@ -497,7 +502,7 @@
       blocked || gesturePending || !!editingTextId || !!pendingTextMark || !!cropCandidate,
       shortcutDialog,
     );
-    if (shortcut && (shortcut !== 'blur' || canCreateV2)) {
+    if (shortcut && !(live && shortcut === 'crop') && (shortcut !== 'blur' || canCreateV2)) {
       event.preventDefault();
       event.stopPropagation();
       if (shortcut === 'crop') crop();
@@ -644,7 +649,7 @@
 <svelte:window onkeydowncapture={onToolEscape} />
 
 {#snippet main()}
-  <div class="main-view">
+  <div class="main-view" class:live>
     <div class="image-view">
       {#if source.visuals !== 'clean'}<p class="type-caption notice">
           {m.dock_screenshotEditor_readonly()}
@@ -662,6 +667,7 @@
           >{m.dock_screenshotEditor_retry()}</Button
         >{/if}
       <ScreenshotCanvas
+        {live}
         sourceUrl={source.visuals === 'clean' ? (previewUrl ?? '') : sourceUrl}
         raster={source.visuals === 'clean'}
         hidden={source.visuals === 'clean' && !frameReady}
@@ -707,13 +713,13 @@
         disabled={blocked || !!cropCandidate}
         onSelect={setTool}
       >
-        <ScreenshotHeaderActions
-          cropping={tool === 'crop'}
-          disabled={blocked}
-          onCrop={crop}
-          onApplyCrop={applyCrop}
-          canApplyCrop={!previewPending && !previewFailed}
-        />
+        {#if !live}<ScreenshotHeaderActions
+            cropping={tool === 'crop'}
+            disabled={blocked}
+            onCrop={crop}
+            onApplyCrop={applyCrop}
+            canApplyCrop={!previewPending && !previewFailed}
+          />{/if}
       </ScreenshotTools>
     </div>
   </div>
@@ -758,6 +764,20 @@
     flex: 0 0 auto;
     padding: 4px 8px 8px;
     min-height: 52px;
+  }
+  .main-view.live {
+    padding: 0;
+  }
+  .live .toolbar-dock {
+    position: absolute;
+    inset: auto 0 0;
+    pointer-events: none;
+  }
+  .live .toolbar-dock :global(.capture-toolbar) {
+    pointer-events: auto;
+  }
+  .live .toolbar-dock :global(.capture-tool-separator:last-child) {
+    display: none;
   }
   .image-view {
     display: flex;

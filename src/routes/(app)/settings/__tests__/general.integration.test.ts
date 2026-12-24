@@ -249,7 +249,7 @@ describe('Settings migration', () => {
 
   it('does not activate reset from Escape and preserves focus', async () => {
     const recorder = installDispatchRecorder();
-    renderAdvanced();
+    renderAppBehavior();
     const trigger = screen.getByRole('button', { name: 'Reset to Defaults' });
     trigger.focus();
     await fireEvent.keyDown(trigger, { key: 'Escape' });
@@ -262,7 +262,7 @@ describe('Settings migration', () => {
 
   it('runs the existing reset action sequence without resetting update preferences', async () => {
     const recorder = installDispatchRecorder();
-    renderAdvanced();
+    renderAppBehavior();
     const trigger = screen.getByRole('button', { name: 'Reset to Defaults' });
     trigger.focus();
     await fireEvent.click(trigger);

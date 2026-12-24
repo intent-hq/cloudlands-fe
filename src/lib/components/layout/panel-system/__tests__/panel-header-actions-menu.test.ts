@@ -4,6 +4,7 @@ import { createRawSnippet } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PanelTab } from '$store/renderer/slices/panel-layout/panel-layout-types';
 import { invoke } from '$lib/electron-bridge';
+import { closeTerminalRequested } from '$store/renderer/slices/terminals/terminals-slice';
 
 const mocks = vi.hoisted(() => {
   let columnCount = 2;
@@ -11,6 +12,8 @@ const mocks = vi.hoisted(() => {
   return {
     dispatch: vi.fn(),
     workspaceHostLocal: true,
+    actionContext: 'owner' as string | null,
+    otherActionContext: 'owner' as string | null,
     panelColumnCount: {
       subscribe(run: (value: number) => void) {
         subscribers.add(run);
@@ -118,6 +121,11 @@ vi.mock('$store/renderer/slices/workspace/workspace-selectors', async (importOri
   >()),
   selectWorkspaceById: { select: () => null },
   selectIsWorkspaceHostLocal: () => readable(mocks.workspaceHostLocal),
+  selectWorkspaceActionContext: (
+    await import('$store/renderer/utils/test-helpers/selector-runtime')
+  ).createMockSelector((wsId: unknown) =>
+    wsId === 'workspace-2' ? mocks.otherActionContext : mocks.actionContext,
+  ),
 }));
 vi.mock(
   '$store/renderer/slices/workspace-agents/workspace-agents-selectors',
@@ -388,6 +396,74 @@ describe('traditional tab context commands', () => {
     expect(writeText).toHaveBeenCalledExactlyOnceWith('intent://local/ws-custom/agent/agent-two');
     expect(onTabClick).not.toHaveBeenCalled();
     writeText.mockRestore();
+  });
+
+  it('closes a shell terminal from its tab context menu', async () => {
+    const { container } = renderHeader('note', {
+      showTabStrip: true,
+      tabs: [
+        tab('note'),
+        {
+          id: 'shell',
+          type: 'terminal',
+          title: 'Terminal 1',
+          terminalId: 'term-1',
+          closable: true,
+        },
+      ],
+    });
+    await fireEvent.contextMenu(container.querySelector('[data-tab-id="shell"]')!);
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Close terminal' }));
+    expect(mocks.dispatch).toHaveBeenCalledWith(closeTerminalRequested('workspace-1', 'term-1'));
+  });
+
+  it('closes a terminal tab in its own workspace', async () => {
+    const { container } = renderHeader('note', {
+      showTabStrip: true,
+      tabs: [
+        tab('note'),
+        {
+          id: 'shell',
+          type: 'terminal',
+          title: 'Terminal 1',
+          terminalId: 'term-1',
+          workspaceId: 'workspace-2',
+          closable: true,
+        },
+      ],
+    });
+    await fireEvent.contextMenu(container.querySelector('[data-tab-id="shell"]')!);
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Close terminal' }));
+    expect(mocks.dispatch).toHaveBeenCalledWith(closeTerminalRequested('workspace-2', 'term-1'));
+  });
+
+  it.each([
+    ['a script tab', { terminalId: 'term-1', scriptId: 'script-1' }, 'owner', 'owner'],
+    ['a collaborator', { terminalId: 'term-1' }, null, 'owner'],
+    [
+      'a collaborator on the tab workspace',
+      { terminalId: 'term-1', workspaceId: 'workspace-2' },
+      'owner',
+      null,
+    ],
+  ])('omits Close terminal for %s', async (_case, target, context, otherContext) => {
+    mocks.actionContext = context;
+    mocks.otherActionContext = otherContext;
+    try {
+      const { container } = renderHeader('note', {
+        showTabStrip: true,
+        tabs: [
+          tab('note'),
+          { id: 'shell', type: 'terminal', title: 'Run', closable: true, ...target },
+        ],
+      });
+      await fireEvent.contextMenu(container.querySelector('[data-tab-id="shell"]')!);
+      await screen.findByRole('menuitem', { name: 'Copy Terminal Name' });
+      expect(screen.queryByRole('menuitem', { name: 'Close terminal' })).toBeNull();
+    } finally {
+      mocks.actionContext = 'owner';
+      mocks.otherActionContext = 'owner';
+    }
   });
 
   it('omits Copy link from non-agent tab context menus', async () => {

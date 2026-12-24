@@ -45,7 +45,7 @@ import {
 } from './cloud-machines-slice';
 import { cloudProviderCopy, sandboxLabel } from './cloud-machines-format';
 
-/** The key (E2B, Agent37) or token (Northflank, Vercel), pasted or copied, and the provider's own members. */
+/** The key (E2B, Agent37, NoMac) or token (Northflank, Vercel), pasted or copied, and the provider's own members. */
 function secretParams(
   provider: CloudProviderKind,
   input: CloudMachineConfigureInput,
@@ -250,13 +250,17 @@ function* remove(action: ReturnType<typeof cloudMachinesRemoveRequested>): SagaG
             ? sandboxes > 0
               ? m.cloudMachines_vercel_remove_entryWithSandboxes_description()
               : m.cloudMachines_vercel_remove_entry_description()
-            : entries
+            : kind === 'nomac'
               ? sandboxes > 0
-                ? m.cloudMachines_remove_entryWithSandboxes_description()
-                : m.cloudMachines_remove_entry_description()
-              : sandboxes > 0
-                ? m.cloudMachines_remove_confirmWithSandboxes_description()
-                : m.cloudMachines_remove_confirm_description(),
+                ? m.cloudMachines_nomac_remove_entryWithMacs_description()
+                : m.cloudMachines_nomac_remove_entry_description()
+              : entries
+                ? sandboxes > 0
+                  ? m.cloudMachines_remove_entryWithSandboxes_description()
+                  : m.cloudMachines_remove_entry_description()
+                : sandboxes > 0
+                  ? m.cloudMachines_remove_confirmWithSandboxes_description()
+                  : m.cloudMachines_remove_confirm_description(),
     confirmLabel: m.cloudMachines_remove_label(),
     destructive: true,
   });

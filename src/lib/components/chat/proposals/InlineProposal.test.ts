@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Proposal } from '$shared/types/proposal';
+import { NOTIFY_DURATION } from '$lib/components/patterns/notify';
 
 const state = vi.hoisted(() => ({
   pendingProposals: [] as Array<{ proposalId: string; messageId: string }>,
@@ -13,7 +14,7 @@ const state = vi.hoisted(() => ({
   lifecycle: {} as Record<
     string,
     {
-      status: 'idle' | 'applying' | 'applied' | 'undoing' | 'failed' | 'dismissed';
+      status: 'idle' | 'applying' | 'applied' | 'undoing' | 'failed' | 'dismissing' | 'dismissed';
       error?: string;
       completedAt?: number;
       result?: {
@@ -356,8 +357,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** A dismissal reaches the daemon once it can no longer be undone. */
+async function endUndoWindow(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(NOTIFY_DURATION.undoable);
+}
+
 describe('InlineProposal', () => {
-  it('renders a metadata-pending ProposalCard and routes Apply and confirmed Dismiss', async () => {
+  it('renders a metadata-pending ProposalCard and routes Apply and Dismiss', async () => {
+    vi.useFakeTimers();
     const proposal = makeBulkProposal('tool-pending');
     state.pendingProposals = [{ proposalId: 'tool-pending', messageId: 'message-inline' }];
     renderProposal(proposal);
@@ -369,7 +376,7 @@ describe('InlineProposal', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
     expect(actionMocks.resolve).not.toHaveBeenCalled();
-    await fireEvent.click(await screen.findByRole('button', { name: 'Dismiss proposal' }));
+    await endUndoWindow();
     expect(actionMocks.resolve).toHaveBeenCalledWith(AGENT_ID, WORKSPACE_ID, {
       proposalId: 'tool-pending',
       outcome: 'dismissed',
@@ -377,18 +384,22 @@ describe('InlineProposal', () => {
   });
 
   it('keeps the draft on a rejected dismissal and lets a subsequent dismissal retry', async () => {
+    vi.useFakeTimers();
     const proposalId = 'tool-dismiss-retry';
     state.pendingProposals = [{ proposalId, messageId: 'message-inline' }];
-    actionMocks.dispatch.mockRejectedValueOnce(new Error('resolution failed'));
+    actionMocks.dispatch
+      .mockImplementationOnce((action) => action)
+      .mockImplementationOnce((action) => action)
+      .mockRejectedValueOnce(new Error('resolution failed'));
     renderProposal(makeBulkProposal(proposalId));
 
     await fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
-    await fireEvent.click(await screen.findByRole('button', { name: 'Dismiss proposal' }));
+    await endUndoWindow();
     expect(actionMocks.resolve).toHaveBeenCalledOnce();
     expect(actionMocks.clearDraft).not.toHaveBeenCalled();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
-    await fireEvent.click(await screen.findByRole('button', { name: 'Dismiss proposal' }));
+    await endUndoWindow();
     expect(actionMocks.resolve).toHaveBeenCalledTimes(2);
     await vi.waitFor(() =>
       expect(actionMocks.clearDraft).toHaveBeenCalledWith(AGENT_ID, proposalId),
@@ -656,6 +667,7 @@ describe('InlineProposal', () => {
   });
 
   it('keeps a daemon-declined card pending and interactive (intent-hq/intent#8086)', async () => {
+    vi.useFakeTimers();
     const proposal = makeWorkspaceProposal('tool-declined');
     state.pendingProposals = [{ proposalId: 'tool-declined', messageId: 'message-inline' }];
     state.lifecycle = {
@@ -671,7 +683,7 @@ describe('InlineProposal', () => {
     renderProposal(proposal);
 
     await fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
-    await fireEvent.click(await screen.findByRole('button', { name: 'Dismiss proposal' }));
+    await endUndoWindow();
     expect(actionMocks.resolve).toHaveBeenCalledWith(AGENT_ID, WORKSPACE_ID, {
       proposalId: 'tool-declined',
       outcome: 'dismissed',
@@ -723,17 +735,21 @@ function makeTransferProposal(id: string): Proposal {
 }
 
 it('cancels an inline transfer directly, persists dismissal and never starts transfer work', async () => {
+  vi.useFakeTimers();
   const proposal = makeTransferProposal('transfer-dismiss');
   state.pendingProposals = [{ proposalId: 'transfer-dismiss', messageId: 'message-inline' }];
   renderProposal(proposal);
   await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await endUndoWindow();
   expect(actionMocks.resolve).toHaveBeenCalledWith(AGENT_ID, WORKSPACE_ID, {
     proposalId: 'transfer-dismiss',
     outcome: 'dismissed',
   });
-  expect(actionMocks.dispatch.mock.calls.every(([action]) => action.type === 'agent/resolve')).toBe(
-    true,
-  );
+  expect(actionMocks.dispatch.mock.calls.map(([action]) => action.type)).toEqual([
+    'proposalLifecycle/proposalDismissStarted',
+    'proposalLifecycle/proposalDismissUndoEnded',
+    'agent/resolve',
+  ]);
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
