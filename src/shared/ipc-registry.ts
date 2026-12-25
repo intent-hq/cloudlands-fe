@@ -533,6 +533,7 @@ export const IPC_CHANNELS = {
     UPDATE_DOCK_PLACEMENT: 'window:update-dock-placement',
     // Dock right-click: main pops a native menu (move, hide) over the dock window.
     SHOW_DOCK_MENU: 'window:show-dock-menu',
+    SHOW_APPLICATION_MENU: forwarded('window:show-application-menu', none),
     // Dock header double-click: main brings Intent forward as it was, like a click
     // on the app icon (focus the last window, or restore the saved session) → { activated }.
     ACTIVATE_APP: 'window:activate-app',
@@ -1498,6 +1499,7 @@ export const IPC_CHANNELS = {
     // frame page and routes popups/tooltips to the shown machine view.
     GET_FRAME_RAIL: forwarded('machine-rail:get-frame-rail', () => null),
     FRAME_RAIL_CHANGED: 'machine-rail:frame-rail-changed',
+    OPEN_APPLICATION_MENU: forwarded('machine-rail:open-application-menu', ok),
     OPEN_ADD_MENU: forwarded('machine-rail:open-add-menu', ok),
     OPEN_ITEM_MENU: forwarded('machine-rail:open-item-menu', ok),
     SET_TOOLTIP: forwarded('machine-rail:set-tooltip', ok),

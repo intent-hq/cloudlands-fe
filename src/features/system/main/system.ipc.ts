@@ -10,6 +10,7 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  Menu,
   nativeTheme,
   shell,
   webContents as electronWebContents,
@@ -33,9 +34,12 @@ import {
   getRendererWebContents,
   getShownRendererWebContents,
   getWindowForWebContents,
+  isFrameWindow,
   isMachineViewOf,
   isShownRenderer,
 } from '../../../main/window-backend';
+import { isTabWindow } from '../../../main/tab-window-identity';
+import { WINDOW_TITLEBAR_HEIGHT_PX, windowsTitleBarOverlay } from '../../../shared/window-titlebar';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
 import {
   clearWindowBrowserFocusOwner,
@@ -68,6 +72,7 @@ import {
   WindowSetThemeSchema,
   WindowSetTranslucencySchema,
   WindowSetMenuBarAutoHideSchema,
+  WindowShowApplicationMenuSchema,
   WindowSetTitleSchema,
   WindowSetInWorkspaceSchema,
   WindowSetOpenWorkspaceTabsSchema,
@@ -151,11 +156,15 @@ type WindowOpenRequestEntry = {
 };
 
 function refreshNativeWindowBackgrounds(): void {
-  const backgroundColor = getWindowBackgroundColor(nativeTheme.shouldUseDarkColors);
+  const dark = nativeTheme.shouldUseDarkColors;
+  const backgroundColor = getWindowBackgroundColor(dark);
   for (const window of BrowserWindow.getAllWindows()) {
     if (isDockWindow(window) || isDockAnnotationWindow(window) || isDesktopOverlayWindow(window))
       continue;
     window.setBackgroundColor(backgroundColor);
+    if (process.platform === 'win32' && isFrameWindow(window) && !isTabWindow(window)) {
+      window.setTitleBarOverlay(windowsTitleBarOverlay(dark));
+    }
   }
 }
 
@@ -1293,6 +1302,29 @@ export function setupSystemIPC() {
         return { success: true };
       },
       WINDOW_CHANNELS.SET_TRANSLUCENCY,
+    ),
+  );
+
+  ipcMain.handle(
+    WINDOW_CHANNELS.SHOW_APPLICATION_MENU,
+    createValidatedHandler(
+      WindowShowApplicationMenuSchema,
+      async (event, { offsetFromRight }) => {
+        const window = getWindowForWebContents(event.sender);
+        if (
+          process.platform !== 'win32' ||
+          !window ||
+          !window.isFocused() ||
+          !isFrameWindow(window) ||
+          isTabWindow(window) ||
+          !isShownRenderer(window, event.sender)
+        )
+          return;
+        const x = window.getContentBounds().width - offsetFromRight;
+        if (x < 0) return;
+        Menu.getApplicationMenu()?.popup({ window, x, y: WINDOW_TITLEBAR_HEIGHT_PX });
+      },
+      WINDOW_CHANNELS.SHOW_APPLICATION_MENU,
     ),
   );
 

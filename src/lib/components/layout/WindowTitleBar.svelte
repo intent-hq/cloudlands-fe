@@ -63,9 +63,16 @@
 
   interface Props {
     workspaceId?: string;
+    windowsOverlay?: boolean;
   }
 
-  let { workspaceId }: Props = $props();
+  let {
+    workspaceId,
+    windowsOverlay = typeof navigator !== 'undefined' &&
+      hasCapability('windowChrome') &&
+      // i18n-ignore (Windows user-agent token)
+      navigator.userAgent.includes('Windows NT'),
+  }: Props = $props();
   let activeTabBounds = $state<WorkspaceTabBorderMaskBounds | null>(null);
   let activeTabTracking = $state(false);
   const reducedMotion = watchReducedMotion();
@@ -174,6 +181,14 @@
     });
   });
 
+  function showApplicationMenu(event: MouseEvent) {
+    const button = event.currentTarget as HTMLElement;
+    const offsetFromRight = Math.round(
+      (window.innerWidth - button.getBoundingClientRect().left) * $zoomFactor,
+    );
+    void invoke(IPC_CHANNELS.WINDOW.SHOW_APPLICATION_MENU, { offsetFromRight });
+  }
+
   async function handleSettings() {
     if (page.url.pathname.startsWith('/settings')) {
       await navigateBackFromSettings();
@@ -205,6 +220,25 @@
   </Tooltip>
 {/snippet}
 
+{#snippet applicationMenu()}
+  <div class="app-no-drag absolute left-1 z-10 self-center">
+    <Button
+      variant="ghost"
+      size="icon"
+      iconOnly
+      class="size-7! text-muted-foreground"
+      onclick={showApplicationMenu}
+      aria-label={m.ui_dropdownMenu_ariaLabel()}
+      aria-haspopup="menu"
+      data-titlebar-menu
+    >
+      <span class={TITLEBAR_NAVIGATION_GLYPH_CLASS} data-titlebar-navigation-glyph>
+        <IntentNavigationIcon name="dandelion" size={16} class="pointer-events-none size-4!" />
+      </span>
+    </Button>
+  </div>
+{/snippet}
+
 <!-- Counter-scale wrapper to maintain fixed position relative to macOS traffic lights -->
 {#if bench}
   {#if hasCapability('windowChrome') && (!routedWorkspaceId || routedWorkspaceId === 'creating')}
@@ -228,12 +262,16 @@
         hasTrafficLights ? 'window-title-bar-mac' : 'window-title-bar-windows',
       )}
       style:height="{WINDOW_TITLEBAR_HEIGHT_PX}px"
+      style:padding-right={windowsOverlay ? '144px' : undefined}
       style:transform="scale({$counterScale})"
       style:transform-origin="top left"
       style:width="{100 * $zoomFactor}%"
     >
       <!-- Left column -->
       <div class={TITLEBAR_LEFT_DRAG_SURFACE_CLASS} data-title-bar-navigation>
+        {#if windowsOverlay && !$machineRailShown$}
+          {@render applicationMenu()}
+        {/if}
         <div
           class="titlebar-left-drag-handle shrink-0 self-stretch"
           data-titlebar-left-drag-handle

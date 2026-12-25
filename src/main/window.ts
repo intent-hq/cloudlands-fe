@@ -1,5 +1,6 @@
 import { routeForView, viewFromRoute } from '../shared/desktop-views';
 import { registerChatWindow } from './chat-window-identity';
+import { windowsTitleBarOverlay } from '../shared/window-titlebar';
 import { isDevConsoleRoute } from '../shared/dev-console-route';
 import { isDesktopOverlayRoute } from '../shared/desktop-overlay';
 import { isCaptureRegionRoute } from '../shared/capture-region';
@@ -208,6 +209,7 @@ function buildWindowOptions(opts: {
   show?: boolean;
   /** The window's own page privileges (default: the app renderer's). */
   webPreferences?: Electron.WebPreferences;
+  workspaceTabs?: boolean;
 }): Electron.BrowserWindowConstructorOptions {
   const isDarkMode = nativeTheme.shouldUseDarkColors;
   return {
@@ -220,6 +222,12 @@ function buildWindowOptions(opts: {
     ...(opts.show === false && { show: false }),
     webPreferences: opts.webPreferences ?? buildRendererWebPreferences(),
     ...getWindowTitleBarOptions(),
+    ...(opts.workspaceTabs && process.platform === 'win32'
+      ? {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: windowsTitleBarOverlay(isDarkMode),
+        }
+      : {}),
     title: opts.title,
     ...getWindowAppearanceOptions(isDarkMode),
     ...(opts.iconPath && { icon: opts.iconPath }),
@@ -814,6 +822,7 @@ async function createFrameWindow(opts: {
     iconPath,
     show: opts.show,
     webPreferences: buildFramePageWebPreferences(),
+    workspaceTabs: !opts.tabWindow,
   });
   markFrameWindow(window);
   if (typeof window.webContents.setZoomMode === 'function') {
