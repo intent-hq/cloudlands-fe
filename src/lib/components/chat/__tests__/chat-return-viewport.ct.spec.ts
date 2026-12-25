@@ -15,7 +15,11 @@ test.setTimeout(60_000);
 test.use({ viewport: { width: 900, height: 1000 } });
 
 type Harness = {
-  leave(path: ReturnPath, unread?: number, options?: { watchedStreaming?: boolean }): void;
+  leave(
+    path: ReturnPath,
+    unread?: number,
+    options?: { watchedStreaming?: boolean; appendSeenUserPrompt?: boolean },
+  ): void;
   reactivate(options?: { startHydrationLoading?: boolean }): void;
   deliverSnapshot(options?: { deferSettle?: boolean }): void;
   awaitingSkeleton(): boolean;
@@ -489,5 +493,29 @@ test('remounted workspace return with unread rows lands on the divider without s
   const divider = component.locator('[data-new-messages-divider]');
   await expect(divider).toHaveCount(1, { timeout: 1500 });
   await expect(divider).toBeInViewport({ timeout: 1500 });
+  expect(breadcrumbs).toEqual([]);
+});
+
+test('remounted workspace return with a single tall unread assistant reply in the same turn lands at the divider without following to bottom', async ({
+  mount,
+  page,
+}) => {
+  const breadcrumbs: string[] = [];
+  page.on('console', (message) => {
+    if (message.text().includes('chat-return-landing-correction')) breadcrumbs.push(message.text());
+  });
+  const { component, viewport } = await openChat(page, mount(ChatReturnHost));
+  await page.evaluate(() =>
+    (window as unknown as { chatReturn: Harness }).chatReturn.leave('workspace-rebuilt', 1, {
+      appendSeenUserPrompt: true,
+    }),
+  );
+  await reactivateAndDeliver(page, viewport);
+  const divider = component.locator('[data-new-messages-divider]');
+  await expect(divider).toHaveCount(1, { timeout: 1500 });
+  await expect(divider).toBeInViewport({ timeout: 1500 });
+  // The tall unread reply exceeds the viewport, so landing must stay at the
+  // divider rather than measuring a 200px placeholder and following to bottom.
+  expect(await distanceFromBottom(viewport)).toBeGreaterThan(200);
   expect(breadcrumbs).toEqual([]);
 });

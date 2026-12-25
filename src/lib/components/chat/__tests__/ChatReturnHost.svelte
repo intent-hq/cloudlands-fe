@@ -184,10 +184,33 @@
   let leftPath: ReturnPath | null = null;
 
   /** Leave the chat: hide its wrapper, release the subscription, run the boundary. */
-  function leave(path: ReturnPath, unread = 0, options?: { watchedStreaming?: boolean }) {
+  function leave(
+    path: ReturnPath,
+    unread = 0,
+    options?: { watchedStreaming?: boolean; appendSeenUserPrompt?: boolean },
+  ) {
     leftPath = path;
     active = false;
     visible = false;
+    if (options?.appendSeenUserPrompt) {
+      // Simulate sending a user prompt (even index => user role) and marking it
+      // seen right before switching away, so a single unread assistant reply
+      // lands in the SAME turn as the seen anchor.
+      newest++;
+      const prompt = message(newest, false);
+      store.dispatch(addMessage(agentId, prompt));
+      const session = store.state.agentSessions.byAgentId[agentId];
+      if (session) {
+        store.dispatch(
+          bulkUpsertSessions([
+            {
+              ...session,
+              metadata: { ...session.metadata, lastSeenMessageId: prompt.id },
+            } as AgentSession,
+          ]),
+        );
+      }
+    }
     if (path.startsWith('workspace-')) {
       // Workspace stop-looking boundary (unread-tracking saga finishBoundary).
       clearCachedChatScroll([agentId]);

@@ -1250,9 +1250,14 @@
     currentAgentId: string,
     currentSeenMarkerId: string | undefined,
   ): boolean {
-    if (!currentAgentId || !currentSeenMarkerId) return false;
+    if (!currentAgentId) return false;
+    const storeSeenMarkerId = selectAgentSession.select(appStore.state, currentAgentId)?.metadata
+      ?.lastSeenMessageId;
+    const resolvedSeenMarkerId =
+      typeof storeSeenMarkerId === 'string' ? storeSeenMarkerId : currentSeenMarkerId;
+    if (!resolvedSeenMarkerId) return false;
     return (
-      selectWatchedStreamingTail.select(appStore.state, currentAgentId) === currentSeenMarkerId
+      selectWatchedStreamingTail.select(appStore.state, currentAgentId) === resolvedSeenMarkerId
     );
   }
 
@@ -6549,19 +6554,30 @@
         const messageEl = scrollContainer.querySelector<HTMLElement>(
           `[data-message-id="${CSS.escape(cachedUnreadAnchorId)}"]`,
         );
-        const turnKey = messageIdToTurnKey.get(cachedUnreadAnchorId) ?? cachedUnreadAnchorId;
-        const turnEl = scrollContainer.querySelector<HTMLElement>(
-          `[data-lazy-turn-key="${CSS.escape(turnKey)}"]`,
+        const anchorLazyEl = scrollContainer.querySelector<HTMLElement>(
+          `[data-lazy-turn-key="${CSS.escape(cachedUnreadAnchorId)}"]`,
         );
+        const turnKey = messageIdToTurnKey.get(cachedUnreadAnchorId) ?? cachedUnreadAnchorId;
+        const turnEl =
+          turnKey !== cachedUnreadAnchorId
+            ? scrollContainer.querySelector<HTMLElement>(
+                `[data-lazy-turn-key="${CSS.escape(turnKey)}"]`,
+              )
+            : null;
         const peekTarget = isVisibleInScrollContainer(scrollContainer, messageEl)
           ? messageEl
-          : isVisibleInScrollContainer(scrollContainer, turnEl)
-            ? turnEl
-            : null;
+          : isVisibleInScrollContainer(scrollContainer, anchorLazyEl)
+            ? anchorLazyEl
+            : isVisibleInScrollContainer(scrollContainer, turnEl)
+              ? turnEl
+              : null;
         if (peekTarget) {
           const containerRect = scrollContainer.getBoundingClientRect();
           const peekRect = peekTarget.getBoundingClientRect();
-          const targetEdge = peekTarget === messageEl ? peekRect.bottom : peekRect.top;
+          const targetEdge =
+            peekTarget === messageEl || peekTarget === anchorLazyEl
+              ? peekRect.bottom
+              : peekRect.top;
           const targetOffsetTop = scrollContainer.scrollTop + (targetEdge - containerRect.top);
           if (
             dividerVisibleWhenScrolledToBottom(
@@ -7436,21 +7452,35 @@
 
     const anchorTurnKey = messageIdToTurnKey.get(anchorMessageId) ?? anchorMessageId;
     const anchorTurnIndex = globalTurnIndexMap.get(anchorTurnKey);
+    const anchorItem =
+      anchorTurnIndex !== undefined ? conversationRenderItems[anchorTurnIndex] : undefined;
     const nextItem =
       anchorTurnIndex !== undefined ? conversationRenderItems[anchorTurnIndex + 1] : undefined;
-    const followingTurnKey = nextItem?.key ?? null;
-    const followingTurnNeedsMaterialize =
-      followingTurnKey !== null &&
-      scrollContainer.querySelector(
-        `[data-lazy-turn-key="${CSS.escape(followingTurnKey)}"][data-lazy-visible="false"]`,
-      ) !== null;
+    const lazyKeysToCheck = new Set<string>([anchorMessageId, anchorTurnKey]);
+    if (nextItem) lazyKeysToCheck.add(nextItem.key);
+    for (const item of [anchorItem, nextItem]) {
+      if (!item) continue;
+      if (item.turn.userMessage) lazyKeysToCheck.add(item.turn.userMessage.id);
+      for (const msg of item.turn.bodyMessages) lazyKeysToCheck.add(msg.id);
+    }
+    let turnsNeedMaterialize = false;
+    for (const key of lazyKeysToCheck) {
+      if (
+        scrollContainer.querySelector(
+          `[data-lazy-turn-key="${CSS.escape(key)}"][data-lazy-visible="false"]`,
+        ) !== null
+      ) {
+        turnsNeedMaterialize = true;
+        break;
+      }
+    }
 
     const existingDivider = scrollContainer.querySelector<HTMLElement>(
       '[data-new-messages-divider]',
     );
     let targetElement: HTMLElement | null =
       scrollContainer.clientHeight > 0 &&
-      !followingTurnNeedsMaterialize &&
+      !turnsNeedMaterialize &&
       isVisibleInScrollContainer(scrollContainer, existingDivider)
         ? existingDivider
         : null;
