@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.499.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.15...v2.499.0) (2026-12-25)
+
+
+### 🚀 Features
+
+* integrate Windows window controls and the Intent menu into the tab bar ([#6216](https://github.com/intent-hq/cloudlands-fe/issues/6216)) ([adee17f](https://github.com/intent-hq/cloudlands-fe/commit/adee17f19f0abcec67e3e03d2c770833b57b623c))
+
 ## [2.498.15](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.14...v2.498.15) (2026-12-25)
 
 
