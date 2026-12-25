@@ -508,6 +508,7 @@
   import {
     createLazyTurnCacheScope,
     createLazyTurnHeightCache,
+    getOrCreateLazyTurnHeightCache,
     type LazyTurnHeightCache,
   } from './lazy-turn-height-cache';
   import {
@@ -544,7 +545,10 @@
     clearCurrentlyViewedAgent,
     startDividerSession,
   } from '$store/renderer/slices/unread-tracking/unread-tracking-slice';
-  import { selectDividerSession } from '$store/renderer/slices/unread-tracking/unread-tracking-selectors';
+  import {
+    selectDividerSession,
+    selectWatchedStreamingTail,
+  } from '$store/renderer/slices/unread-tracking/unread-tracking-selectors';
   import AuroraBackground from './AuroraBackground.svelte';
   import {
     CHAT_SCROLL_END_MARKER_CLASS,
@@ -1242,8 +1246,27 @@
   // consumed by the entry-scroll paths below instead of scrolling to bottom.
   const cachedScrollRestoreTop =
     cachedScroll && !cachedScroll.shouldFollowBottom ? cachedScroll.scrollTop : null;
-  const initialReturnLanding = untrack(() =>
-    createChatReturnLandingState({
+  function isDividerSuppressedOnReturn(
+    currentAgentId: string,
+    currentSeenMarkerId: string | undefined,
+  ): boolean {
+    if (!currentAgentId) return false;
+    const storeSeenMarkerId = selectAgentSession.select(appStore.state, currentAgentId)?.metadata
+      ?.lastSeenMessageId;
+    const resolvedSeenMarkerId =
+      typeof storeSeenMarkerId === 'string' ? storeSeenMarkerId : currentSeenMarkerId;
+    if (!resolvedSeenMarkerId) return false;
+    return (
+      selectWatchedStreamingTail.select(appStore.state, currentAgentId) === resolvedSeenMarkerId
+    );
+  }
+
+  const initialReturnLanding = untrack(() => {
+    const initialSeenMarkerId =
+      typeof $agentSession$?.metadata?.lastSeenMessageId === 'string'
+        ? $agentSession$.metadata.lastSeenMessageId
+        : undefined;
+    return createChatReturnLandingState({
       isActive,
       agentId,
       transcriptHydratedOnce: $transcriptHydratedOnce$,
@@ -1252,8 +1275,9 @@
       snapshotPresent: $transcriptSnapshotMeta$ !== undefined,
       dividerSessionInStore: $dividerSession$,
       cachedScroll,
-    }),
-  );
+      suppressDividerOnReturn: isDividerSuppressedOnReturn(agentId, initialSeenMarkerId),
+    });
+  });
   let returnLanding = $state.raw<ChatReturnLandingState>(initialReturnLanding.state);
   let shouldFollowBottom = $state(initialReturnLanding.shouldFollowBottom);
   let showScrollToBottom = $state(false);
@@ -1341,8 +1365,21 @@
     cancelActiveFrames();
   });
 
-  let lazyTurnHeightCache = $state.raw<LazyTurnHeightCache>(createLazyTurnHeightCache('unbound'));
-  let lazyTurnCacheScope = 'unbound';
+  const initialLazyTurnCacheScope = untrack(() =>
+    workspace?.id && agentId
+      ? createLazyTurnCacheScope({
+          workspaceId: String(workspace.id),
+          agentId,
+          sessionId: $agentSession$?.backendSessionId ?? $agentSession$?.acpSessionId ?? null,
+        })
+      : 'unbound',
+  );
+  let lazyTurnHeightCache = $state.raw<LazyTurnHeightCache>(
+    initialLazyTurnCacheScope === 'unbound'
+      ? createLazyTurnHeightCache('unbound')
+      : getOrCreateLazyTurnHeightCache(initialLazyTurnCacheScope),
+  );
+  let lazyTurnCacheScope = initialLazyTurnCacheScope;
   let hydratedMessageIds = $state.raw<Set<string>>(new Set());
 
   function syncHydratedMessageIds() {
@@ -1369,9 +1406,8 @@
       sessionId: $agentSession$?.backendSessionId ?? $agentSession$?.acpSessionId ?? null,
     });
     if (scope === lazyTurnCacheScope) return;
-    lazyTurnHeightCache.clear();
     lazyTurnCacheScope = scope;
-    lazyTurnHeightCache = createLazyTurnHeightCache(scope);
+    lazyTurnHeightCache = getOrCreateLazyTurnHeightCache(scope);
   });
 
   let pendingSendMessageIds = $state.raw<Set<string>>(new Set());
@@ -5105,6 +5141,7 @@
     untrack(() => {
       if (returnLanding.active === active) return;
       if (!active) {
+        localLatchedDivider = null;
         const result = deactivateChatReturnLanding(returnLanding, {
           agentId,
           hasTranscriptContent,
@@ -5127,6 +5164,7 @@
         dividerSessionInStore: agentId
           ? selectDividerSession.select(appStore.state, agentId)
           : null,
+        suppressDividerOnReturn: isDividerSuppressedOnReturn(agentId, seenMarkerId),
         transcriptDetached,
         now: performance.now(),
       });
@@ -5161,6 +5199,29 @@
       },
     );
   }
+  // Same-flush mirror of a divider session we just dispatched to Redux so
+  // rendering and return-landing reveal do not wait for the throttled store
+  // selector tick.
+  let localLatchedDivider = $state<{
+    agentId: string;
+    session: { anchorId: string | null };
+  } | null>(null);
+  $effect(() => {
+    if (
+      $dividerSession$ !== null ||
+      (localLatchedDivider && localLatchedDivider.agentId !== agentId)
+    ) {
+      localLatchedDivider = null;
+    }
+  });
+  const effectiveDividerSession = $derived(
+    $dividerSession$ ??
+      (localLatchedDivider &&
+      localLatchedDivider.agentId === agentId &&
+      returnLanding.latchedDividerSessionAgentId === agentId
+        ? localLatchedDivider.session
+        : null),
+  );
   $effect(() => {
     const active = isActive;
     const currentAgentId = agentId;
@@ -5197,6 +5258,10 @@
           ),
         ),
       );
+      const latched = selectDividerSession.select(appStore.state, currentAgentId);
+      if (latched) {
+        localLatchedDivider = { agentId: currentAgentId, session: latched };
+      }
     });
   });
   // Rendered position comes ONLY from the latched anchor — later
@@ -5206,7 +5271,7 @@
   const newMessagesDividerAnchorId = $derived(
     resolveLatchedDividerAnchor(
       $agentMessages$.map((message) => message.id),
-      $dividerSession$?.anchorId ?? null,
+      effectiveDividerSession?.anchorId ?? null,
     ),
   );
   // One-shot divider entry positioning once initial history completes.
@@ -5251,7 +5316,7 @@
       // A remount (cached scroll) keeps the previous instance's position or
       // follow; a divider session already latched without an anchor (first
       // write wins) will never render a divider to settle on.
-      const latched = $dividerSession$;
+      const latched = effectiveDividerSession;
       if (
         !marker ||
         returnLanding.dividerEntryScrollApplied ||
@@ -5271,7 +5336,7 @@
   // completion.
   $effect(() => {
     if (!unreadEntryHold) return;
-    if (!newMessagesDividerAnchorId && !$dividerSession$ && $initialHistoryPending$) return;
+    if (!newMessagesDividerAnchorId && !effectiveDividerSession && $initialHistoryPending$) return;
     void tick().then(settleUnreadEntryHold);
   });
   function releaseUnreadEntryHold() {
@@ -5310,7 +5375,7 @@
         : null);
     if (!target) {
       const anchor = newMessagesDividerAnchorId;
-      const latched = $dividerSession$;
+      const latched = effectiveDividerSession;
       if (anchor) {
         // Latched anchor whose turn is not rendered (virtualized): hand off
         // to the force-rendering entry scroll.
@@ -5499,7 +5564,7 @@
     const snapshotPresent = $transcriptSnapshotMeta$ !== undefined;
     const historyPending = $initialHistoryPending$;
     const hydration = $transcriptHydration$;
-    const dividerSessionInSelector = $dividerSession$;
+    const dividerSessionInSelector = effectiveDividerSession;
     const state = returnLanding;
     if (!state.landing || state.landing.phase === 'revealed') return;
     untrack(() => {
@@ -5618,7 +5683,7 @@
 
   function returnDividerPosition(container: HTMLElement): ReturnDividerPosition {
     const divider = container.querySelector<HTMLElement>('[data-new-messages-divider]');
-    if (!divider) return 'none';
+    if (!isVisibleInScrollContainer(container, divider)) return 'none';
     const box = container.getBoundingClientRect();
     const rect = divider.getBoundingClientRect();
     if (rect.bottom <= box.top) return 'above';
@@ -5686,7 +5751,8 @@
       });
     }
     if (unreadEntryHold) releaseUnreadEntryHold();
-    const dividerElement = container.querySelector<HTMLElement>('[data-new-messages-divider]');
+    const rawDivider = container.querySelector<HTMLElement>('[data-new-messages-divider]');
+    const dividerElement = isVisibleInScrollContainer(container, rawDivider) ? rawDivider : null;
     if (correction === 'divider' && dividerElement) {
       beginScrollNavigation();
       const box = container.getBoundingClientRect();
@@ -6464,6 +6530,12 @@
     // agent's hydration settles after this frame); either way an empty
     // container sits at 0, so this is a no-op safeguard, not the entry owner.
     const initialScrollFrame = requestAnimationFrame(() => {
+      const cachedUnreadAnchorId = isHoldingRetainedWorkspaceReturn(returnLanding)
+        ? resolveNewMessagesDividerAnchor(
+            $agentMessages$.map((message) => message.id),
+            seenMarkerId,
+          )
+        : null;
       const action = decideInitialScroll(returnLanding, {
         isActive,
         hasContainer: Boolean(scrollContainer),
@@ -6471,18 +6543,61 @@
         transcriptSettledEmpty,
         hasCachedScrollRestore: cachedScrollRestoreTop !== null,
         hasUnreadEntryHold: unreadEntryHold !== null,
-        hasCachedUnreadAnchor:
-          isHoldingRetainedWorkspaceReturn(returnLanding) &&
-          resolveNewMessagesDividerAnchor(
-            $agentMessages$.map((message) => message.id),
-            seenMarkerId,
-          ) !== null,
+        hasCachedUnreadAnchor: cachedUnreadAnchorId !== null,
         transcriptDetached,
         newMessagesDividerAnchorId,
       });
       if (action === 'none' || !scrollContainer) return;
       if (action === 'restore-cached') {
         applyCachedScrollRestore();
+      } else if (action === 'peek-unread-anchor' && cachedUnreadAnchorId) {
+        const messageEl = scrollContainer.querySelector<HTMLElement>(
+          `[data-message-id="${CSS.escape(cachedUnreadAnchorId)}"]`,
+        );
+        const anchorLazyEl = scrollContainer.querySelector<HTMLElement>(
+          `[data-lazy-turn-key="${CSS.escape(cachedUnreadAnchorId)}"]`,
+        );
+        const turnKey = messageIdToTurnKey.get(cachedUnreadAnchorId) ?? cachedUnreadAnchorId;
+        const turnEl =
+          turnKey !== cachedUnreadAnchorId
+            ? scrollContainer.querySelector<HTMLElement>(
+                `[data-lazy-turn-key="${CSS.escape(turnKey)}"]`,
+              )
+            : null;
+        const peekTarget = isVisibleInScrollContainer(scrollContainer, messageEl)
+          ? messageEl
+          : isVisibleInScrollContainer(scrollContainer, anchorLazyEl)
+            ? anchorLazyEl
+            : isVisibleInScrollContainer(scrollContainer, turnEl)
+              ? turnEl
+              : null;
+        if (peekTarget) {
+          const containerRect = scrollContainer.getBoundingClientRect();
+          const peekRect = peekTarget.getBoundingClientRect();
+          const targetEdge =
+            peekTarget === messageEl || peekTarget === anchorLazyEl
+              ? peekRect.bottom
+              : peekRect.top;
+          const targetOffsetTop = scrollContainer.scrollTop + (targetEdge - containerRect.top);
+          if (
+            dividerVisibleWhenScrolledToBottom(
+              targetOffsetTop,
+              scrollContainer.scrollHeight,
+              scrollContainer.clientHeight,
+            )
+          ) {
+            scrollContainer.scrollTop = Math.max(
+              0,
+              scrollContainer.scrollHeight - scrollContainer.clientHeight,
+            );
+          } else {
+            scrollContainer.scrollTop = dividerEntryScrollTop(
+              targetOffsetTop,
+              scrollContainer.clientHeight,
+              scrollContainer.scrollHeight,
+            );
+          }
+        }
       } else if (action === 'peek-read-bottom') {
         scrollContainer.scrollTop = Math.max(
           0,
@@ -7037,10 +7152,23 @@
     untrack(() => clearDeepOpenHighlight?.());
   });
 
+  function isVisibleInScrollContainer(
+    container: HTMLElement | null | undefined,
+    el: HTMLElement | null,
+  ): el is HTMLElement {
+    if (!container || !el || !el.isConnected) return false;
+    if (el.closest('[hidden]')) return false;
+    if (typeof getComputedStyle === 'function' && getComputedStyle(el).display === 'none') {
+      return false;
+    }
+    if (container.clientHeight > 0 && el.getClientRects().length === 0) return false;
+    return true;
+  }
+
   // Force-render a message's turn through the LazyTurn virtualization (reuses
   // the deep-open force-visible key) and resolve its DOM element once rendered.
   // Drops follow so the placeholder expanding doesn't yank the viewport back
-  // down. Retries across a few frames; resolves null if it never appears.
+  // down. Checks immediately after tick() before falling back to frame retries.
   async function forceRenderAndFindMessage(
     messageId: string,
     getContainer: () => HTMLElement | null,
@@ -7061,13 +7189,27 @@
     }
     shouldFollowBottom = false;
     await tick();
-    if (!getContainer()) return null;
+    if (!getContainer() || !scrollContainer) return null;
     const selector = `[data-message-id="${CSS.escape(messageId)}"]`;
+    const immediate = scrollContainer.querySelector<HTMLElement>(selector);
+    if (
+      scrollContainer.clientHeight > 0 &&
+      isVisibleInScrollContainer(scrollContainer, immediate)
+    ) {
+      return immediate;
+    }
+    if (
+      ($condensed$ && !isMessageRenderedInCurrentWindow(messageId)) ||
+      immediate?.closest('[hidden]')
+    ) {
+      scheduleDeepOpenRelease();
+      return null;
+    }
     for (let attempt = 0; attempt < 5; attempt++) {
       await new Promise(requestAnimationFrame);
-      if (!getContainer()) return null;
-      const targetElement = scrollContainer?.querySelector(selector) as HTMLElement | null;
-      if (targetElement) return targetElement;
+      if (!getContainer() || !scrollContainer) return null;
+      const targetElement = scrollContainer.querySelector<HTMLElement>(selector);
+      if (isVisibleInScrollContainer(scrollContainer, targetElement)) return targetElement;
     }
     logger.warn('[ChatPanel] Message turn not rendered after force-visible', { messageId });
     scheduleDeepOpenRelease();
@@ -7306,14 +7448,56 @@
   // renders.
   async function scrollToNewMessagesDivider(anchorMessageId: string, { instant = false } = {}) {
     const getContainer = beginScrollNavigation();
-    const anchorElement = await forceRenderAndFindMessage(anchorMessageId, getContainer, {
-      includeFollowingTurn: true,
-    });
     if (!getContainer() || !scrollContainer) return;
-    const dividerElement = scrollContainer.querySelector(
+
+    const anchorTurnKey = messageIdToTurnKey.get(anchorMessageId) ?? anchorMessageId;
+    const anchorTurnIndex = globalTurnIndexMap.get(anchorTurnKey);
+    const anchorItem =
+      anchorTurnIndex !== undefined ? conversationRenderItems[anchorTurnIndex] : undefined;
+    const nextItem =
+      anchorTurnIndex !== undefined ? conversationRenderItems[anchorTurnIndex + 1] : undefined;
+    const lazyKeysToCheck = new Set<string>([anchorMessageId, anchorTurnKey]);
+    if (nextItem) lazyKeysToCheck.add(nextItem.key);
+    for (const item of [anchorItem, nextItem]) {
+      if (!item) continue;
+      if (item.turn.userMessage) lazyKeysToCheck.add(item.turn.userMessage.id);
+      for (const msg of item.turn.bodyMessages) lazyKeysToCheck.add(msg.id);
+    }
+    let turnsNeedMaterialize = false;
+    for (const key of lazyKeysToCheck) {
+      if (
+        scrollContainer.querySelector(
+          `[data-lazy-turn-key="${CSS.escape(key)}"][data-lazy-visible="false"]`,
+        ) !== null
+      ) {
+        turnsNeedMaterialize = true;
+        break;
+      }
+    }
+
+    const existingDivider = scrollContainer.querySelector<HTMLElement>(
       '[data-new-messages-divider]',
-    ) as HTMLElement | null;
-    const targetElement = dividerElement ?? anchorElement;
+    );
+    let targetElement: HTMLElement | null =
+      scrollContainer.clientHeight > 0 &&
+      !turnsNeedMaterialize &&
+      isVisibleInScrollContainer(scrollContainer, existingDivider)
+        ? existingDivider
+        : null;
+
+    if (!targetElement) {
+      const anchorElement = await forceRenderAndFindMessage(anchorMessageId, getContainer, {
+        includeFollowingTurn: true,
+      });
+      if (!getContainer() || !scrollContainer) return;
+      const dividerElement = scrollContainer.querySelector<HTMLElement>(
+        '[data-new-messages-divider]',
+      );
+      targetElement = isVisibleInScrollContainer(scrollContainer, dividerElement)
+        ? dividerElement
+        : anchorElement;
+    }
+
     if (!targetElement) {
       shouldFollowBottom = true;
       followToBottom(scrollContainer);
@@ -7335,6 +7519,7 @@
       scheduleDeepOpenRelease();
       return;
     }
+    shouldFollowBottom = false;
     // Land the divider's top edge at DIVIDER_ENTRY_VIEWPORT_FRACTION of the
     // viewport height from the top so most of the viewport shows unseen
     // content.
@@ -8099,7 +8284,6 @@
     }
     if (deepOpenReleaseTimer !== null) clearTimeout(deepOpenReleaseTimer);
     messageHydrationPolicy.dispose();
-    lazyTurnHeightCache.clear();
     // Note: followBottom action cleanup is handled automatically by Svelte
     // Don't clear chat data - just cleanup listeners
     // The service will persist data for when the panel is reopened

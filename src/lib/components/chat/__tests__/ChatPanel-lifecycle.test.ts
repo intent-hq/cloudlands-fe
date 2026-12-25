@@ -5514,8 +5514,9 @@ describe('ChatPanel mounted lifecycle', () => {
     expect(view.container.querySelector('[data-conversation-turn]')).not.toBeNull();
     expect(mocks.followBottomOptions?.follow).toBe(false);
 
-    // Fresh snapshot lands while chat-read hydration is still loading: follow
-    // stays off until hydration settles so the unread divider latches first.
+    // Fresh snapshot lands while progressive initial history is still streaming:
+    // follow stays off until initial history finishes so the unread divider latches first.
+    mocks.initialHistoryPending.set(true);
     mocks.transcriptHydration.set('loading');
     mocks.transcriptSnapshotMeta.set({ seq: 1, truncated: false, totalMessages: 1 });
     mocks.awaitingSwitchBackSnapshot.set(false);
@@ -5524,7 +5525,9 @@ describe('ChatPanel mounted lifecycle', () => {
     await tick();
     expect(mocks.followBottomOptions?.follow).toBe(false);
 
-    mocks.transcriptHydration.set('settled');
+    // Once initial history finishes, a retained remount reveals immediately even
+    // while chat-read's parallel agents.get hydration is still 'loading'.
+    mocks.initialHistoryPending.set(false);
     await tick();
     await Promise.resolve();
     await tick();
