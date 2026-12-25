@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.498.13](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.12...v2.498.13) (2026-12-25)
+
+
+### 🐛 Bug Fixes
+
+* **terminal:** retain script and terminal scroll position across workspace switches ([#6210](https://github.com/intent-hq/cloudlands-fe/issues/6210)) ([638b3c3](https://github.com/intent-hq/cloudlands-fe/commit/638b3c37985703edd425a024f038059fd7658773))
+
 ## [2.498.12](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.11...v2.498.12) (2026-12-24)
 
 
