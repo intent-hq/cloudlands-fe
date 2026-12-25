@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.499.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.499.0...v2.499.1) (2026-12-25)
+
+
+### 🐛 Bug Fixes
+
+* **chat:** eliminate delay-then-jump on workspace chat return ([#6220](https://github.com/intent-hq/cloudlands-fe/issues/6220)) ([b8155fa](https://github.com/intent-hq/cloudlands-fe/commit/b8155fa3f1e37a0f47f25a85e942b647a1cb5861))
+
 ## [2.499.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.498.15...v2.499.0) (2026-12-25)
 
 
