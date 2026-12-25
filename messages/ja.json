@@ -8535,6 +8535,7 @@
   "settings_agentFeatures_desktopControl_label": "デスクトップ操作",
   "ui_viewSettings_askBeforeTools_label": "ツール使用前に確認する",
   "ui_viewSettings_autoApproveProposedWorkspaces_label": "ワークスペースを自動承認",
+  "ui_viewSettings_autoApproveAgentMessages_label": "エージェントへのメッセージを自動承認",
   "settings_section_toolApprovals": "ツールの使用",
   "settings_toolApprovals_description": "各エージェントの次のターンから適用されます。チャットごとに表示設定で変更できます。",
   "settings_toolApprovals_default_label": "承認を求める",

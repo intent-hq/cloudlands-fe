@@ -46,6 +46,7 @@
  *           "response": "I need an API key to continue." }
  *       `report: true` on a call also streams it and its result as a tool call, as real
  *       providers do. An Assistant approval card (`ws.rpc.call`) shows only then.
+ *       `whenPrompt: "text"` makes a call only in turns whose prompt contains that text.
  *     - steering: { holdOn, before?, afterDelayMs? } — agent steer (intentd PROTOCOL
  *       methods/agents.md "Steering a running turn"). `initialize` advertises
  *       `_meta.steering.supported: true`. A prompt whose text contains `holdOn` streams
@@ -235,6 +236,7 @@ async function handleSessionPrompt(id, params) {
     await createMockChild(mcpServers, behavior.delegate);
   }
   for (const call of Array.isArray(behavior.workspaceApi) ? behavior.workspaceApi : []) {
+    if (call.whenPrompt && !promptText.includes(call.whenPrompt)) continue;
     const result = await callWorkspaceApi(mcpServers, call);
     if (call.report) reportToolCall(call, result);
   }

@@ -117,6 +117,7 @@ import { tabWindowSaga } from './slices/tab-window/sagas/tab-window-saga';
 import { recentAgentsSaga } from './slices/recent-agents/sagas/recent-agents-saga';
 import { intentAppsSaga } from './slices/intent-apps/sagas/intent-apps-saga';
 import { cloudAccountSaga } from './slices/cloud-account/sagas/cloud-account-saga';
+import { agentMessageApprovalSaga } from './slices/agent-message-approval/sagas/agent-message-approval-saga';
 import { proposalLifecycleSaga } from './slices/proposal-lifecycle/sagas/proposal-lifecycle-saga';
 import { remoteWorkspaceCardsSaga } from './slices/remote-workspace-cards/sagas/remote-workspace-cards-saga';
 import { questionUiPersistenceSaga } from './slices/question-ui/sagas/question-ui-persistence-saga';
@@ -280,6 +281,7 @@ export const sagas = [
   workspaceCatalogSaga,
   agentSkillsSaga,
   proposalLifecycleSaga,
+  agentMessageApprovalSaga,
   remoteWorkspaceCardsSaga,
   questionUiPersistenceSaga,
   secretRequestsSaga,

@@ -8535,6 +8535,7 @@
   "settings_agentFeatures_desktopControl_label": "Control del escritorio",
   "ui_viewSettings_askBeforeTools_label": "Preguntar antes de usar herramientas",
   "ui_viewSettings_autoApproveProposedWorkspaces_label": "Aprobar espacios automáticamente",
+  "ui_viewSettings_autoApproveAgentMessages_label": "Aprobar mensajes a agentes automáticamente",
   "settings_section_toolApprovals": "Uso de herramientas",
   "settings_toolApprovals_description": "Se aplica en el siguiente turno de cada agente. Un chat puede cambiarlo desde su configuración de vista.",
   "settings_toolApprovals_default_label": "Pedir aprobación",

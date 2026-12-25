@@ -115,6 +115,7 @@ describe('renderer app saga registry', () => {
       'workspaceCatalogSaga',
       'agentSkillsSaga',
       'proposalLifecycleSaga',
+      'agentMessageApprovalSaga',
       'remoteWorkspaceCardsSaga',
       'questionUiPersistenceSaga',
       'secretRequestsSaga',

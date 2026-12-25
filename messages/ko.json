@@ -8535,6 +8535,7 @@
   "settings_agentFeatures_desktopControl_label": "데스크톱 제어",
   "ui_viewSettings_askBeforeTools_label": "도구 사용 전에 묻기",
   "ui_viewSettings_autoApproveProposedWorkspaces_label": "워크스페이스 자동 승인",
+  "ui_viewSettings_autoApproveAgentMessages_label": "에이전트 메시지 자동 승인",
   "settings_section_toolApprovals": "도구 사용",
   "settings_toolApprovals_description": "각 에이전트의 다음 턴부터 적용됩니다. 채팅별로 보기 설정에서 변경할 수 있습니다.",
   "settings_toolApprovals_default_label": "승인 요청",

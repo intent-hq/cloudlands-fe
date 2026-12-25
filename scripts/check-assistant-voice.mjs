@@ -372,12 +372,13 @@ try {
       workspaceApi: [
         {
           report: true,
+          // The notice after an approval also starts a turn, which must not ask again.
+          whenPrompt: 'Message the open remote agent',
           summary: 'Message the open remote agent',
           code: `return await ws.rpc.call('agent.sendMessage', ${JSON.stringify({
             workspaceId: there.workspaceId,
             agentId: there.agentId,
             content: 'Hello from the local Assistant',
-            text: 'Hello from the local Assistant',
           })}, { backend: ${JSON.stringify(backendId)} });`,
         },
       ],
@@ -411,6 +412,36 @@ try {
     ),
   );
   pass('the local Assistant messages the open remote agent, after the user approves');
+
+  const received = () =>
+    userMessages(remote, there.workspaceId, there.agentId).filter((message) =>
+      message.includes('Hello from the local Assistant'),
+    ).length;
+  assert.equal(received(), 1);
+  await page.getByRole('button', { name: 'View settings' }).click();
+  const autoApprove = page.getByRole('menuitemcheckbox', { name: 'Auto-approve agent messages' });
+  assert.equal(await autoApprove.getAttribute('aria-checked'), 'false');
+  await shot('auto-approve-off');
+  await autoApprove.click();
+  await until(
+    'the switch to turn on',
+    async () => (await autoApprove.getAttribute('aria-checked')) === 'true',
+  );
+  await shot('auto-approve-on');
+  await page.keyboard.press('Escape');
+  const again = await remotePage.evaluate(() => {
+    const { store, localAssistantMessageRequested } =
+      globalThis.benchSdk['$features/desktop-views/sdk/state'];
+    const action = localAssistantMessageRequested({ text: 'Message the open remote agent again.' });
+    store.dispatch(action);
+    return action.promise;
+  });
+  assert.deepEqual(again, { ok: true });
+  await until('the remote agent to receive it without a click', () => received() === 2, 45_000);
+  await sleep(3_000);
+  assert.equal(received(), 2);
+  await shot('auto-approved');
+  pass('with the switch on, the remote agent gets one message and the user approves nothing');
   fs.writeFileSync(path.join(evidence, 'result.json'), JSON.stringify(results, null, 2));
 } catch (error) {
   for (const [index, page] of (app?.context().pages() ?? []).entries())

@@ -8536,6 +8536,7 @@
   "settings_agentFeatures_desktopControl_label": "Desktop control",
   "ui_viewSettings_askBeforeTools_label": "Ask before using tools",
   "ui_viewSettings_autoApproveProposedWorkspaces_label": "Auto-approve workspaces",
+  "ui_viewSettings_autoApproveAgentMessages_label": "Auto-approve agent messages",
   "settings_section_toolApprovals": "Tool Use",
   "settings_toolApprovals_description": "Applies from each agent's next turn, and a chat can override it in its view settings.",
   "settings_toolApprovals_default_label": "Ask for approval",

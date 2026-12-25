@@ -8535,6 +8535,7 @@
   "settings_agentFeatures_desktopControl_label": "Desktop-Steuerung",
   "ui_viewSettings_askBeforeTools_label": "Vor Tool-Nutzung fragen",
   "ui_viewSettings_autoApproveProposedWorkspaces_label": "Arbeitsbereiche automatisch genehmigen",
+  "ui_viewSettings_autoApproveAgentMessages_label": "Agent-Nachrichten automatisch genehmigen",
   "settings_section_toolApprovals": "Tool-Nutzung",
   "settings_toolApprovals_description": "Gilt ab dem nächsten Zug jedes Agenten. Ein Chat kann dies in seinen Ansichtseinstellungen überschreiben.",
   "settings_toolApprovals_default_label": "Um Freigabe bitten",

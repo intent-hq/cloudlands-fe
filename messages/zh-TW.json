@@ -8535,6 +8535,7 @@
   "settings_agentFeatures_desktopControl_label": "桌面控制",
   "ui_viewSettings_askBeforeTools_label": "使用工具前詢問",
   "ui_viewSettings_autoApproveProposedWorkspaces_label": "自動核准工作區",
+  "ui_viewSettings_autoApproveAgentMessages_label": "自動核准傳送給代理程式的訊息",
   "settings_section_toolApprovals": "工具使用",
   "settings_toolApprovals_description": "從每個智慧體的下一輪開始生效。個別聊天可在其檢視設定中覆寫。",
   "settings_toolApprovals_default_label": "要求核准",
