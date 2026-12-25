@@ -53,6 +53,7 @@ interface ChatReturnLandingBase {
   readonly restoreTop: number | null;
   readonly awayMs: number | null;
   readonly userScrolled: boolean;
+  readonly suppressDividerOnReturn: boolean;
   readonly breadcrumbs: number;
 }
 
@@ -107,6 +108,8 @@ export interface CreateChatReturnLandingInput {
   snapshotPresent: boolean;
   dividerSessionInStore: unknown;
   cachedScroll: ChatReturnScrollSnapshot | undefined;
+  /** True when a watched streaming tail matches the seen marker and will suppress the divider. */
+  suppressDividerOnReturn?: boolean;
 }
 
 function buildLanding(params: {
@@ -116,6 +119,7 @@ function buildLanding(params: {
   retained: boolean;
   restoreTop: number | null;
   awayMs: number | null;
+  suppressDividerOnReturn?: boolean;
 }): ChatReturnLanding {
   const base: ChatReturnLandingBase = {
     id: params.id,
@@ -124,6 +128,7 @@ function buildLanding(params: {
     restoreTop: params.restoreTop,
     awayMs: params.awayMs,
     userScrolled: false,
+    suppressDividerOnReturn: Boolean(params.suppressDividerOnReturn),
     breadcrumbs: 0,
   };
   return params.retained
@@ -173,8 +178,10 @@ export function createChatReturnLandingState(input: CreateChatReturnLandingInput
       retainedTranscriptAgentId === input.agentId &&
       !input.snapshotPresent &&
       input.dividerSessionInStore === null;
+    const suppressDividerOnReturn =
+      kind === 'workspace' && retained && input.suppressDividerOnReturn === true;
     if (kind === 'workspace' && retained) {
-      shouldFollowBottom = false;
+      shouldFollowBottom = suppressDividerOnReturn;
     }
     landing = buildLanding({
       id: nextLandingId,
@@ -183,6 +190,7 @@ export function createChatReturnLandingState(input: CreateChatReturnLandingInput
       retained,
       restoreTop: null,
       awayMs: null,
+      suppressDividerOnReturn,
     });
     nextLandingId += 1;
   }
@@ -218,6 +226,7 @@ export function isHoldingRetainedWorkspaceReturn(state: ChatReturnLandingState):
     state.landing &&
     state.landing.retained &&
     state.landing.kind === 'workspace' &&
+    !state.landing.suppressDividerOnReturn &&
     state.landing.phase !== 'revealed',
   );
 }
@@ -274,6 +283,8 @@ export interface ActivateChatReturnLandingInput {
   hasMountCachedScroll: boolean;
   dividerSessionInStore: unknown;
   transcriptDetached: boolean;
+  /** True when a watched streaming tail matches the seen marker and will suppress the divider. */
+  suppressDividerOnReturn?: boolean;
   now: number;
 }
 
@@ -338,11 +349,14 @@ export function activateChatReturnLanding(
   let shouldFollowBottom: boolean | undefined;
   let restoreTop: number | null = null;
 
+  const suppressDividerOnReturn =
+    kind === 'workspace' && retained && input.suppressDividerOnReturn === true;
+
   if (kind === 'workspace') {
     latchedDividerSessionAgentId = null;
     dividerEntryScrollApplied = false;
     remountFollowsBottom = false;
-    shouldFollowBottom = !retained && !input.transcriptDetached;
+    shouldFollowBottom = (!retained || suppressDividerOnReturn) && !input.transcriptDetached;
   } else if (!isFirstActivation && state.deactivatedScroll) {
     const shouldRestoreFollow =
       !input.transcriptDetached && state.deactivatedScroll.shouldFollowBottom;
@@ -357,6 +371,7 @@ export function activateChatReturnLanding(
     retained,
     restoreTop,
     awayMs: state.deactivatedAt === null ? null : Math.round(input.now - state.deactivatedAt),
+    suppressDividerOnReturn,
   });
 
   return {
@@ -400,11 +415,18 @@ export function evaluateDividerSessionLatch(
   }
   const waitingForRetainedSnapshot =
     state.landing?.phase === 'awaiting-gate' && !input.snapshotPresent;
+  const retainedFreshSnapshot =
+    Boolean(state.landing?.retained) &&
+    input.snapshotPresent &&
+    !input.awaitingSwitchBack &&
+    !input.historyPending;
   const earlyLatch = input.historyPending && input.unreadEntryPhase === 'marker-loaded';
   if (
     waitingForRetainedSnapshot ||
     input.awaitingSwitchBack ||
-    (!earlyLatch && (input.hydration !== 'settled' || input.historyPending))
+    (!earlyLatch &&
+      !retainedFreshSnapshot &&
+      (input.hydration !== 'settled' || input.historyPending))
   ) {
     return { state, shouldLatch: false };
   }
@@ -510,7 +532,7 @@ export function stepReturnLandingReveal(
     return { state, revealed: false };
   }
 
-  if (input.snapshotPresent && (input.historyPending || input.hydration === 'loading')) {
+  if (input.snapshotPresent && input.historyPending) {
     const nextState =
       landing.phase === 'awaiting-settle'
         ? state
@@ -519,10 +541,12 @@ export function stepReturnLandingReveal(
   }
 
   if (landing.kind === 'workspace') {
+    const readyToLatch =
+      input.hydration === 'settled' || (landing.retained && input.snapshotPresent);
     if (
       input.agentId &&
       !input.awaitingSwitchBack &&
-      input.hydration === 'settled' &&
+      readyToLatch &&
       !input.historyPending &&
       state.latchedDividerSessionAgentId !== input.agentId
     ) {
@@ -532,11 +556,9 @@ export function stepReturnLandingReveal(
           : withLanding(state, { ...landing, phase: 'awaiting-divider-latch' });
       return { state: nextState, revealed: false };
     }
-    if (
-      input.agentId &&
-      input.dividerSessionInSelector === null &&
-      input.dividerSessionInStore !== null
-    ) {
+    const storeAnchorId = (input.dividerSessionInStore as { anchorId?: string | null } | null)
+      ?.anchorId;
+    if (input.agentId && input.dividerSessionInSelector === null && storeAnchorId != null) {
       const nextState =
         landing.phase === 'awaiting-divider-propagation'
           ? state
@@ -675,7 +697,12 @@ export interface InitialScrollInput {
 }
 
 export type InitialScrollAction =
-  'none' | 'restore-cached' | 'peek-read-bottom' | 'follow-bottom' | 'empty-top';
+  | 'none'
+  | 'restore-cached'
+  | 'peek-read-bottom'
+  | 'peek-unread-anchor'
+  | 'follow-bottom'
+  | 'empty-top';
 
 export function decideInitialScroll(
   state: ChatReturnLandingState,
@@ -689,9 +716,9 @@ export function decideInitialScroll(
   if (input.hasUnreadEntryHold) return 'none';
   if (state.landing?.retained && state.landing.kind === 'workspace') {
     if (state.landing.phase !== 'revealed') {
-      return !input.hasCachedUnreadAnchor && !input.transcriptDetached
-        ? 'peek-read-bottom'
-        : 'none';
+      if (input.transcriptDetached) return 'none';
+      if (state.landing.suppressDividerOnReturn) return 'follow-bottom';
+      return input.hasCachedUnreadAnchor ? 'peek-unread-anchor' : 'peek-read-bottom';
     }
     return 'none';
   }

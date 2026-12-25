@@ -11,7 +11,9 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+  clearLazyTurnHeightCachesForTests,
   createLazyTurnHeightCache,
+  getOrCreateLazyTurnHeightCache,
   WIDTH_TOLERANCE_PX,
   type LazyTurnHeightCache,
 } from '../lazy-turn-height-cache';
@@ -83,5 +85,26 @@ describe('LazyTurn width-validated height cache', () => {
     cache.set('turn-4', 400, 800);
     expect(cache.inspect()).toMatchObject({ size: 3, limit: 3 });
     expect(cache.inspect().keys).toEqual(['turn-3', 'turn-1', 'turn-4']);
+  });
+
+  it('retains measured heights across panel remounts in a bounded scope LRU', () => {
+    clearLazyTurnHeightCachesForTests();
+    const first = getOrCreateLazyTurnHeightCache('ws-1:agent-1');
+    first.set('turn-a', 420, 720);
+
+    const remounted = getOrCreateLazyTurnHeightCache('ws-1:agent-1');
+    expect(remounted).toBe(first);
+    expect(remounted.get('turn-a', 720)).toBe(420);
+    expect(remounted.get('turn-a', 500)).toBeUndefined();
+
+    // Evicts least recently used scopes once the registry cap is exceeded.
+    for (let i = 0; i < 40; i += 1) {
+      const scoped = getOrCreateLazyTurnHeightCache(`ws-1:agent-evict-${i}`);
+      scoped.set(`t-${i}`, 150, 720);
+    }
+    const recreated = getOrCreateLazyTurnHeightCache('ws-1:agent-1');
+    expect(recreated).not.toBe(first);
+    expect(recreated.get('turn-a', 720)).toBeUndefined();
+    clearLazyTurnHeightCachesForTests();
   });
 });

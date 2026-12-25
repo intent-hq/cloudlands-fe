@@ -157,6 +157,7 @@ import {
 } from '$store/renderer/slices/chat-state/chat-state-slice';
 import {
   selectAwaitingSwitchBackSnapshot,
+  selectTranscriptHydratedOnce,
   selectTranscriptHydration,
   selectInitialChatHistoryPending,
 } from '$store/renderer/slices/chat-state/chat-state-selectors';
@@ -1122,9 +1123,10 @@ function maxSettledCondensedEndSeq(
 
 function* resolveCondensedResumeSeq(agentId: string): SagaGenerator<number | undefined> {
   const hydration = yield* selectTranscriptHydration.effect(agentId);
-  if (hydration !== 'settled') return undefined;
+  const hydratedOnce = yield* selectTranscriptHydratedOnce.effect(agentId);
+  if (hydration !== 'settled' && !(hydration === 'loading' && hydratedOnce)) return undefined;
   const condensed = yield* selectCondensedTimelineAgentState.effect(agentId);
-  if (!condensed.active || condensed.prevToken !== null || condensed.turnInFlight) {
+  if (!condensed.active || condensed.prevToken !== null) {
     return undefined;
   }
   const captured = condensedResumeSeqs.get(agentId);
@@ -1331,12 +1333,7 @@ function* closeSubscription(
       resumeAnchors.set(agentId, incomplete ? '' : (newestPersistedMessageId(messages) ?? ''));
       const condensed = yield* selectCondensedTimelineAgentState.effect(agentId);
       const settledSeq = maxSettledCondensedEndSeq(getItems(condensed.items));
-      if (
-        condensed.active &&
-        condensed.prevToken === null &&
-        !condensed.turnInFlight &&
-        settledSeq !== undefined
-      ) {
+      if (condensed.active && condensed.prevToken === null && settledSeq !== undefined) {
         condensedResumeSeqs.set(agentId, settledSeq);
       } else {
         condensedResumeSeqs.set(agentId, -1);

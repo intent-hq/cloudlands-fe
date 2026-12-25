@@ -27,6 +27,13 @@ export const selectDividerSession = store.createSelector<[agentId: string], Divi
     return state.unreadTracking.dividerSessionByAgentId[agentId] ?? null;
   },
 );
+
+/** Seen-marker id recorded when leaving a live-streaming tail; suppresses the divider on return when matched. */
+export const selectWatchedStreamingTail = store.createSelector<[agentId: string], string | null>(
+  (state, agentId) => {
+    return state?.unreadTracking?.watchedStreamingTailByAgentId?.[agentId] ?? null;
+  },
+);
 /** Agent currently viewed by the chat area, or null when no chat is active. */
 export const selectCurrentlyViewedAgentId = store.createSelector(
   (state): string | null => state.unreadTracking.currentlyViewedAgentId,
