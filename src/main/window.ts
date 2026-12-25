@@ -1,5 +1,6 @@
 import { routeForView, viewFromRoute } from '../shared/desktop-views';
 import { registerChatWindow } from './chat-window-identity';
+import { windowsTitleBarOverlay } from '../shared/window-titlebar';
 import { isDevConsoleRoute } from '../shared/dev-console-route';
 import { isDesktopOverlayRoute } from '../shared/desktop-overlay';
 import { isCaptureRegionRoute } from '../shared/capture-region';
@@ -59,6 +60,10 @@ const logger = new Logger('Main');
 // hud-window.ts and other small modules can read stamps without this
 // module's graph); re-exported here for the existing import sites.
 import { getAppWindows } from './offscreen-window';
+import {
+  markBackgroundBrowserHostWindow,
+  runWhileCreatingBackgroundBrowserHost,
+} from './background-browser-host';
 import {
   addMachineToFrame,
   getMachineRailSession,
@@ -204,6 +209,7 @@ function buildWindowOptions(opts: {
   show?: boolean;
   /** The window's own page privileges (default: the app renderer's). */
   webPreferences?: Electron.WebPreferences;
+  workspaceTabs?: boolean;
 }): Electron.BrowserWindowConstructorOptions {
   const isDarkMode = nativeTheme.shouldUseDarkColors;
   return {
@@ -216,6 +222,12 @@ function buildWindowOptions(opts: {
     ...(opts.show === false && { show: false }),
     webPreferences: opts.webPreferences ?? buildRendererWebPreferences(),
     ...getWindowTitleBarOptions(),
+    ...(opts.workspaceTabs && process.platform === 'win32'
+      ? {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: windowsTitleBarOverlay(isDarkMode),
+        }
+      : {}),
     title: opts.title,
     ...getWindowAppearanceOptions(isDarkMode),
     ...(opts.iconPath && { icon: opts.iconPath }),
@@ -810,6 +822,7 @@ async function createFrameWindow(opts: {
     iconPath,
     show: opts.show,
     webPreferences: buildFramePageWebPreferences(),
+    workspaceTabs: !opts.tabWindow,
   });
   markFrameWindow(window);
   if (typeof window.webContents.setZoomMode === 'function') {
@@ -909,6 +922,38 @@ async function createMachineFrame(opts: {
     setAsMain: false,
     show: opts.show,
   });
+}
+
+/**
+ * Create a hidden renderer window bound to `backendId` so background agent
+ * browser ops keep working when no visible window/frame holds that backend
+ * (e.g. macOS with all windows closed, intent-hq/intent#11974). Boots on Home
+ * (`/`) so it mounts the workspace shell and OffscreenWebviewHost without
+ * navigating into or claiming visibility on any workspace.
+ */
+export async function createBackgroundBrowserHostWindow(
+  backendId: string,
+): Promise<BrowserWindowType> {
+  await whenRendererWindowsAllowed();
+  const window = runWhileCreatingBackgroundBrowserHost(
+    () =>
+      new BrowserWindow({
+        width: 1280,
+        height: 800,
+        show: false,
+        skipTaskbar: true,
+        focusable: false,
+        hiddenInMissionControl: true,
+        webPreferences: buildRendererWebPreferences(),
+      }),
+  );
+  markBackgroundBrowserHostWindow(window, backendId);
+  stampWindowWithBackend(window, backendId);
+  forwardRendererConsoleToMainLog(window);
+  window.loadURL(buildLoadUrl('/')).catch((error: unknown) => {
+    logger.error('Failed to load background browser host window', error as Error);
+  });
+  return window;
 }
 
 /**

@@ -15,9 +15,13 @@ test.setTimeout(60_000);
 test.use({ viewport: { width: 900, height: 1000 } });
 
 type Harness = {
-  leave(path: ReturnPath, unread?: number): void;
-  reactivate(): void;
-  deliverSnapshot(): void;
+  leave(
+    path: ReturnPath,
+    unread?: number,
+    options?: { watchedStreaming?: boolean; appendSeenUserPrompt?: boolean },
+  ): void;
+  reactivate(options?: { startHydrationLoading?: boolean }): void;
+  deliverSnapshot(options?: { deferSettle?: boolean }): void;
   awaitingSkeleton(): boolean;
 };
 
@@ -428,4 +432,90 @@ test('deactivating before spacer reconcile finishes compensating does not strand
     () => (window as unknown as { returnFrames: string[][] }).returnFrames,
   );
   expect(frames.filter((rows) => rows.includes('m-1003'))).toEqual([]);
+});
+
+test('returning to a workspace after watching a streaming turn keeps bottom-follow active without jumping', async ({
+  mount,
+  page,
+}) => {
+  const { component, viewport } = await openChat(page, mount(ChatReturnHost));
+  await page.evaluate(() =>
+    (window as unknown as { chatReturn: Harness }).chatReturn.leave('workspace-quick', 4, {
+      watchedStreaming: true,
+    }),
+  );
+  await page.evaluate(() =>
+    (window as unknown as { chatReturn: Harness }).chatReturn.reactivate({
+      startHydrationLoading: true,
+    }),
+  );
+  // Before the snapshot even settles, returning to a watched streaming tail
+  // stays at the bottom instead of sitting stalled at the old scroll position.
+  await expect.poll(() => distanceFromBottom(viewport), { timeout: 1500 }).toBeLessThan(3);
+  await page.evaluate(() =>
+    (window as unknown as { chatReturn: Harness }).chatReturn.deliverSnapshot({
+      deferSettle: true,
+    }),
+  );
+  await expect.poll(() => distanceFromBottom(viewport), { timeout: 1500 }).toBeLessThan(3);
+  await expect(component.locator('[data-message-id="m-1003"]').first()).toBeInViewport();
+  await expect(component.locator('[data-new-messages-divider]')).toHaveCount(0);
+});
+
+test('remounted workspace return with unread rows lands on the divider without stalling at scrollTop 0 or waiting for agents.get', async ({
+  mount,
+  page,
+}) => {
+  const breadcrumbs: string[] = [];
+  page.on('console', (message) => {
+    if (message.text().includes('chat-return-landing-correction')) breadcrumbs.push(message.text());
+  });
+  const { component, viewport } = await openChat(page, mount(ChatReturnHost));
+  await page.evaluate(() =>
+    (window as unknown as { chatReturn: Harness }).chatReturn.leave('workspace-rebuilt', 4),
+  );
+  await page.evaluate(() =>
+    (window as unknown as { chatReturn: Harness }).chatReturn.reactivate({
+      startHydrationLoading: true,
+    }),
+  );
+  // Even before the snapshot arrives, the remounted viewport peeks at the cached
+  // unread anchor instead of parking at scrollTop = 0 (top of the transcript).
+  await expect
+    .poll(() => viewport.evaluate((node) => node.scrollTop), { timeout: 1500 })
+    .toBeGreaterThan(200);
+  // Deliver the snapshot while hydration is still 'loading' (agents.get in flight).
+  await page.evaluate(() =>
+    (window as unknown as { chatReturn: Harness }).chatReturn.deliverSnapshot({
+      deferSettle: true,
+    }),
+  );
+  const divider = component.locator('[data-new-messages-divider]');
+  await expect(divider).toHaveCount(1, { timeout: 1500 });
+  await expect(divider).toBeInViewport({ timeout: 1500 });
+  expect(breadcrumbs).toEqual([]);
+});
+
+test('remounted workspace return with a single tall unread assistant reply in the same turn lands at the divider without following to bottom', async ({
+  mount,
+  page,
+}) => {
+  const breadcrumbs: string[] = [];
+  page.on('console', (message) => {
+    if (message.text().includes('chat-return-landing-correction')) breadcrumbs.push(message.text());
+  });
+  const { component, viewport } = await openChat(page, mount(ChatReturnHost));
+  await page.evaluate(() =>
+    (window as unknown as { chatReturn: Harness }).chatReturn.leave('workspace-rebuilt', 1, {
+      appendSeenUserPrompt: true,
+    }),
+  );
+  await reactivateAndDeliver(page, viewport);
+  const divider = component.locator('[data-new-messages-divider]');
+  await expect(divider).toHaveCount(1, { timeout: 1500 });
+  await expect(divider).toBeInViewport({ timeout: 1500 });
+  // The tall unread reply exceeds the viewport, so landing must stay at the
+  // divider rather than measuring a 200px placeholder and following to bottom.
+  expect(await distanceFromBottom(viewport)).toBeGreaterThan(200);
+  expect(breadcrumbs).toEqual([]);
 });

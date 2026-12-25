@@ -72,7 +72,7 @@ test('cold shortcut context preserves native identity and first-use guest owners
             if (id === '\0fixture-logger')
               return 'export class Logger { info() {} debug() {} warn() {} error() {} }';
             if (id === '\0fixture-workspace')
-              return `export function sendToWorkspaceWindows(){throw new Error('No agent-list warmup allowed');} export function getWindowIdsForWorkspace(id, backend){return id==='fixture-workspace'&&backend==='fixture-backend'?[globalThis.shortcutWindow.id]:[];}`;
+              return `export function sendToWorkspaceWindows(){throw new Error('No agent-list warmup allowed');} export function getWindowIdsForWorkspace(id, backend){return id==='fixture-workspace'&&backend==='fixture-backend'?[globalThis.shortcutWindow.id]:[];} export function getRendererWebContentsForWorkspace(){return [];}`;
           },
         },
       ],

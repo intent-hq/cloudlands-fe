@@ -85,6 +85,7 @@
     type ScriptStatusKind,
   } from '$features/scripts/utils/script-status';
   import {
+    effectiveScriptSortPriority,
     machineRunStatus,
     machineRunStatusTextClass,
     scriptMachineRuns,
@@ -506,11 +507,11 @@
   }
 
   function sortScripts(scripts: ScriptListEntry[]): ScriptListEntry[] {
+    const remoteSupported = $remoteScriptsSupported$;
     return [...scripts].sort((a, b) => {
-      // Priority: live (starting/running/restarting) > exited > idle
-      const statusPriority = { starting: 0, running: 0, restarting: 0, exited: 1, idle: 2 };
-      const aPriority = statusPriority[a.runtime.status] ?? 3;
-      const bPriority = statusPriority[b.runtime.status] ?? 3;
+      // Priority: live (backend or remote machine run) > exited > idle
+      const aPriority = effectiveScriptSortPriority(a, remoteSupported);
+      const bPriority = effectiveScriptSortPriority(b, remoteSupported);
 
       if (aPriority !== bPriority) return aPriority - bPriority;
 
@@ -844,6 +845,16 @@
     $scriptEntries$.filter(
       (s) => isLiveScriptStatus(s.runtime.status) || s.runtime.previouslyRunning === true,
     ),
+  );
+  // Live remote agents' machine runs shown as tabs in the bottom bar (`remoteScripts: 1`).
+  const runningMachineRuns = $derived(
+    $remoteScriptsSupported$
+      ? $scriptEntries$.flatMap((script) =>
+          scriptMachineRuns(script)
+            .filter((run) => isLiveScriptStatus(run.runtime.status))
+            .map((run) => ({ script, run })),
+        )
+      : [],
   );
 
   async function dismissPreviouslyRunningTab(scriptId: string, event: MouseEvent) {
@@ -1729,7 +1740,8 @@
 
           <!-- Running Script Tabs -->
           {#each runningScripts as script (script.id)}
-            {@const isScriptActive = selectedScriptId === script.id && $isOpen}
+            {@const isScriptActive =
+              selectedScriptId === script.id && !selectedMachineRun && $isOpen}
             {@const scriptStatusInfo = getStatusInfo(script)}
             {@const isPreviouslyRunningOnly =
               script.runtime.previouslyRunning === true &&
@@ -1824,6 +1836,61 @@
                   <Fa icon={faXmark} size="xs" />
                 </Button>
               {/if}
+            </div>
+          {/each}
+
+          <!-- Running Remote Machine Script Tabs -->
+          {#each runningMachineRuns as { script, run } (`${script.id}:${run.remoteAgentId}`)}
+            {@const isRunActive =
+              selectedScriptId === script.id &&
+              selectedMachineRun?.remoteAgentId === run.remoteAgentId &&
+              $isOpen}
+            {@const runStatus = machineRunStatus(run.runtime)}
+            {@const runDotClass = runStatus.kind === 'restarting' ? 'bg-warning' : 'bg-green-500'}
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div
+              class={cn(
+                'flex items-center gap-1.5 h-full px-2.5 text-sm font-medium text-muted-foreground cursor-pointer transition-all duration-spring-moderate ease-spring-moderate motion-reduce:transition-none min-w-0 max-w-90 whitespace-nowrap group/tab',
+                'hover:text-foreground hover:bg-muted/80',
+                isRunActive && 'text-foreground bg-sidebar shadow-sm',
+              )}
+              data-running-machine-run-tab="{script.id}:{run.remoteAgentId}"
+              onclick={() => {
+                if (isRunActive) {
+                  handleClose();
+                  setSelectedScript(null);
+                } else {
+                  selectMachineRun(script.id, run.remoteAgentId);
+                  if (!$isOpen && workspaceId) {
+                    appStore.dispatch(openTerminalOverlay(workspaceId));
+                  }
+                }
+              }}
+              onkeydown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                if (isRunActive) {
+                  handleClose();
+                  setSelectedScript(null);
+                } else {
+                  selectMachineRun(script.id, run.remoteAgentId);
+                  if (!$isOpen && workspaceId) {
+                    appStore.dispatch(openTerminalOverlay(workspaceId));
+                  }
+                }
+              }}
+              role="tab"
+              tabindex="0"
+              aria-selected={isRunActive}
+            >
+              <div
+                class={cn('w-2 h-2 rounded-full shrink-0', runDotClass)}
+                role="img"
+                aria-label={runStatus.label}
+                title={runStatus.label}
+              ></div>
+              <ScriptMachineLabel {run} variant="icon" />
+              <span class="overflow-hidden text-ellipsis whitespace-nowrap">{script.name}</span>
             </div>
           {/each}
         </div>

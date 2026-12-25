@@ -673,6 +673,10 @@ export const WindowSetTranslucencySchema = z.object({
   enabled: z.boolean(),
 });
 
+export const WindowShowApplicationMenuSchema = z.object({
+  offsetFromRight: z.number().int().nonnegative(),
+});
+
 export const WindowSetMenuBarAutoHideSchema = z.object({
   enabled: z.boolean(),
 });

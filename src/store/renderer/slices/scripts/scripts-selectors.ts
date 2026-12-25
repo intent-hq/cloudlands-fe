@@ -4,7 +4,7 @@
 
 import { store } from '../../store';
 import { createDefaultRuntimeState } from '$features/scripts/types';
-import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
+import { isScriptLive } from '$features/scripts/utils/script-location';
 import type { ScriptOperationState, ScriptListEntry } from './scripts-types';
 import { emptyOutputBuffer, emptyWorkspaceState } from './scripts-slice';
 import type { StoreState } from '$store/renderer/types';
@@ -83,12 +83,15 @@ export const selectScriptEntries = store.createSelector(
   },
 );
 
-/** Live scripts — running or restarting (active workspace). */
+/** Live scripts — running or restarting on backend or a remote machine (active workspace). */
 export const selectRunningScripts = store.createSelector(
   (state, wsId: string | null): ScriptListEntry[] => {
+    const remoteSupported = selectRemoteScriptsSupported.select(state);
     return selectScriptEntries
       .select(state, wsId)
-      .filter((s) => isLiveScriptStatus((s.runtime ?? createDefaultRuntimeState()).status));
+      .filter((s) =>
+        isScriptLive({ ...s, runtime: s.runtime ?? createDefaultRuntimeState() }, remoteSupported),
+      );
   },
 );
 

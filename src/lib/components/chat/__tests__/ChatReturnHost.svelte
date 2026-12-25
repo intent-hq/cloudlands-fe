@@ -33,8 +33,12 @@
     chatLiveStreamPhaseChanged,
     chatTranscriptSnapshotApplied,
     transcriptHydrationSettled,
+    transcriptHydrationStarted,
   } from '$store/renderer/slices/chat-state/chat-state-slice';
-  import { endDividerSession } from '$store/renderer/slices/unread-tracking/unread-tracking-slice';
+  import {
+    endDividerSession,
+    recordWatchedStreamingTail,
+  } from '$store/renderer/slices/unread-tracking/unread-tracking-slice';
   // eslint-disable-next-line themis/forbidden-component-import -- CT runs the real paging owner against the scripted wire.
   import { chatScrollbackSaga } from '$store/renderer/slices/chat-state/sagas/chat-scrollback-saga';
   import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
@@ -180,13 +184,43 @@
   let leftPath: ReturnPath | null = null;
 
   /** Leave the chat: hide its wrapper, release the subscription, run the boundary. */
-  function leave(path: ReturnPath, unread = 0) {
+  function leave(
+    path: ReturnPath,
+    unread = 0,
+    options?: { watchedStreaming?: boolean; appendSeenUserPrompt?: boolean },
+  ) {
     leftPath = path;
     active = false;
     visible = false;
+    if (options?.appendSeenUserPrompt) {
+      // Simulate sending a user prompt (even index => user role) and marking it
+      // seen right before switching away, so a single unread assistant reply
+      // lands in the SAME turn as the seen anchor.
+      newest++;
+      const prompt = message(newest, false);
+      store.dispatch(addMessage(agentId, prompt));
+      const session = store.state.agentSessions.byAgentId[agentId];
+      if (session) {
+        store.dispatch(
+          bulkUpsertSessions([
+            {
+              ...session,
+              metadata: { ...session.metadata, lastSeenMessageId: prompt.id },
+            } as AgentSession,
+          ]),
+        );
+      }
+    }
     if (path.startsWith('workspace-')) {
       // Workspace stop-looking boundary (unread-tracking saga finishBoundary).
       clearCachedChatScroll([agentId]);
+      if (options?.watchedStreaming) {
+        const lastSeenId =
+          store.state.agentSessions.byAgentId[agentId]?.metadata?.lastSeenMessageId;
+        if (typeof lastSeenId === 'string') {
+          store.dispatch(recordWatchedStreamingTail(agentId, lastSeenId));
+        }
+      }
       store.dispatch(endDividerSession(agentId));
     }
     store.dispatch(chatLiveStreamPhaseChanged(agentId, null));
@@ -200,11 +234,14 @@
   }
 
   /** Return: reveal the panel; the panel's activation arms the switch-back gate. */
-  function reactivate() {
+  function reactivate(options?: { startHydrationLoading?: boolean }) {
     if (leftPath === 'workspace-dropped') {
       // A dropped surface re-hydrates the newest window only.
       const tail = store.state.agentSessions.byAgentId[agentId]!.messages.slice(-initialCount);
       store.dispatch(replaceMessages(agentId, tail));
+    }
+    if (options?.startHydrationLoading) {
+      store.dispatch(transcriptHydrationStarted(agentId));
     }
     mounted = true;
     visible = true;
@@ -212,10 +249,12 @@
   }
 
   /** The fresh subscription's seq-0 snapshot lands and clears the skeleton. */
-  function deliverSnapshot() {
+  function deliverSnapshot(options?: { deferSettle?: boolean }) {
     store.dispatch(chatLiveStreamPhaseChanged(agentId, 'live'));
     applySnapshot();
-    store.dispatch(transcriptHydrationSettled(agentId));
+    if (!options?.deferSettle) {
+      store.dispatch(transcriptHydrationSettled(agentId));
+    }
   }
 
   (window as unknown as { chatReturn: unknown }).chatReturn = {

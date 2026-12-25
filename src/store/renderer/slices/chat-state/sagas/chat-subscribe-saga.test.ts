@@ -19,7 +19,12 @@ vi.mock('$lib/client', () => {
     agentId: string;
     handler: (transcript: ChatTranscript) => void;
     onPhase?: (phase: string) => void;
-    options?: { sinceMessageId?: string };
+    options?: {
+      sinceMessageId?: string;
+      sinceSeq?: number;
+      timeline?: 'raw' | 'condensed';
+      workspaceId?: string;
+    };
     unsubscribe: ReturnType<typeof vi.fn>;
   }> = [];
   return {
@@ -36,7 +41,12 @@ vi.mock('$lib/client', () => {
             agentId: string,
             handler: (transcript: ChatTranscript) => void,
             onPhase?: (phase: string) => void,
-            options?: { sinceMessageId?: string },
+            options?: {
+              sinceMessageId?: string;
+              sinceSeq?: number;
+              timeline?: 'raw' | 'condensed';
+              workspaceId?: string;
+            },
           ) => {
             const unsubscribe = vi.fn();
             subscriptions.push({ agentId, handler, onPhase, options, unsubscribe });
@@ -152,6 +162,7 @@ import {
 } from '$store/renderer/slices/pending-submissions/pending-submissions-slice';
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { createAdmittedLegacyPrincipal } from '../../../../../test/fixtures/admitted-legacy-principal';
+import { principalReceived } from '$store/renderer/slices/principal/principal-slice';
 import { setWorkspaceEntity } from '$store/renderer/slices/workspace/workspace-slice';
 import { selectWorkspaceParticipationContext } from '$store/renderer/slices/workspace/workspace-selectors';
 import { selectPendingSubmissionEntry } from '$store/renderer/slices/pending-submissions/pending-submissions-selectors';
@@ -161,7 +172,12 @@ type FakeSubscription = {
   agentId: string;
   handler: (transcript: ChatTranscript) => void;
   onPhase?: (phase: ChatLiveStreamPhase) => void;
-  options?: { sinceMessageId?: string };
+  options?: {
+    sinceMessageId?: string;
+    sinceSeq?: number;
+    timeline?: 'raw' | 'condensed';
+    workspaceId?: string;
+  };
   unsubscribe: ReturnType<typeof vi.fn>;
 };
 
@@ -5549,6 +5565,194 @@ describe('chatSubscribeSaga (fake seam, real store)', () => {
         });
       } finally {
         stopObserver();
+      }
+    });
+
+    it('does not resurrect a streaming row dropped by removedIds via storeOnly on a steer split', () => {
+      const agentId = 'agent_steer_drop_1';
+      seedSession(agentId, { messages: [] });
+      const sub = openChat(agentId);
+      const reconciler = new ChatTranscriptReconciler(agentId);
+
+      // 1. Seed snapshot with a user prompt.
+      reconciler.applySnapshot(0, {
+        agentId,
+        deltaEncoding: 'incremental',
+        messages: [
+          {
+            id: 'msg_user_1',
+            role: 'user',
+            seq: 1,
+            timestamp: '2026-01-01T00:00:00.000Z',
+            contentBlocks: [{ type: 'text', id: 'msg_user_1:0', text: 'Work' }],
+          },
+        ],
+        truncated: false,
+        totalMessages: 1,
+        nextToken: null,
+      });
+      sub.handler({ ...reconciler.transcript(), fromSnapshot: true });
+
+      // 2. Open text block streams on the pre-steer assistant row.
+      reconciler.applyDelta(1, {
+        added: [
+          {
+            agentId,
+            messageId: 'msg_asst_before',
+            role: 'assistant',
+            block: { type: 'text', id: 'msg_asst_before:0', textDelta: '1. **PR #404 (`LUL' },
+          },
+        ],
+        updated: [],
+        removedIds: [],
+      });
+      sub.handler(reconciler.transcript());
+      expect(selectAgentMessages.select(appStore.state, agentId).map((m) => m.id)).toEqual([
+        'msg_user_1',
+        'msg_asst_before',
+      ]);
+
+      // 3. Steer moves the open block to `msg_asst_after` and removes `msg_asst_before:0`.
+      // Redux must NOT preserve `msg_asst_before` in `storeOnly`.
+      reconciler.applyDelta(2, {
+        added: [
+          {
+            agentId,
+            messageId: 'msg_asst_after',
+            role: 'assistant',
+            block: { type: 'text', id: 'msg_asst_after:0', textDelta: '1. **PR #404 (`LUL' },
+          },
+        ],
+        updated: [],
+        removedIds: ['msg_asst_before:0'],
+      });
+      sub.handler(reconciler.transcript());
+      expect(selectAgentMessages.select(appStore.state, agentId).map((m) => m.id)).toEqual([
+        'msg_user_1',
+        'msg_asst_after',
+      ]);
+
+      // 4. Steered user row + remaining text + terminal settle.
+      reconciler.applyDelta(3, {
+        added: [
+          {
+            agentId,
+            messageId: 'msg_steer_1',
+            role: 'user',
+            messageSeq: 2,
+            timestamp: '2026-01-01T00:00:02.000Z',
+            streamingComplete: true,
+            metadata: { delivery: 'steer' },
+            block: { type: 'text', id: 'msg_steer_1:0', text: 'already done' },
+          },
+        ],
+        updated: [],
+        removedIds: [],
+      });
+      sub.handler(reconciler.transcript());
+
+      reconciler.applyDelta(4, {
+        added: [],
+        updated: [
+          {
+            agentId,
+            messageId: 'msg_asst_after',
+            role: 'assistant',
+            messageSeq: 3,
+            timestamp: '2026-01-01T00:00:05.000Z',
+            streamingComplete: true,
+            block: {
+              type: 'text',
+              id: 'msg_asst_after:0',
+              text: '1. **PR #404 (`LUL-111`):** done',
+            },
+          },
+        ],
+        removedIds: [],
+      });
+      sub.handler(reconciler.transcript());
+
+      const finalRows = selectAgentMessages.select(appStore.state, agentId);
+      expect(finalRows.map((m) => m.id)).toEqual(['msg_user_1', 'msg_steer_1', 'msg_asst_after']);
+      expect(finalRows.some((m) => m.isStreaming === true)).toBe(false);
+    });
+
+    it('resumes condensed subscriptions via sinceSeq anchored on the last settled item even while turnInFlight is true or remount hydration is loading', () => {
+      const agentA = 'condensed-inflight-resume-a';
+      const agentB = 'condensed-inflight-resume-b';
+      const currentPrincipal = appStore.state.principal;
+      appStore.dispatch(
+        principalReceived(
+          { context: currentPrincipal.context!, invalidation: 0, presentationVersion: 0 },
+          {
+            ...currentPrincipal.snapshot!,
+            capabilities: {
+              ...currentPrincipal.snapshot!.capabilities,
+              condensedTimeline: 1,
+            },
+          },
+        ),
+      );
+      appStore.dispatch(setCondensedConversation(true));
+      try {
+        seedSession(agentA);
+        seedSession(agentB);
+        appStore.dispatch(transcriptHydrationStarted(agentA));
+        appStore.dispatch(transcriptHydrationSettled(agentA));
+        const sub = openChat(agentA);
+        const promptMsg = makeMessage('m-user-11', 'Do the work', { role: 'user', seq: 11 });
+        const streamingReply = makeMessage('m-asst-live', 'Working...', {
+          role: 'assistant',
+          isStreaming: true,
+        });
+        sub.handler({
+          messages: [promptMsg, streamingReply],
+          truncated: false,
+          totalMessages: 12,
+          isStreaming: true,
+          fromSnapshot: true,
+          condensedTimeline: {
+            kind: 'snapshot',
+            classifierVersion: 1,
+            items: [
+              {
+                kind: 'request',
+                id: 'req-11',
+                startSeq: 11,
+                endSeq: 11,
+                message: promptMsg,
+              },
+              {
+                kind: 'reply',
+                id: 'reply-11',
+                startSeq: 11,
+                endSeq: 12,
+                inputMessageId: promptMsg.id,
+                messages: [streamingReply],
+                isStreaming: true,
+              },
+            ],
+            hasOlder: true,
+            nextToken: 'before-11',
+            totalMessages: 12,
+            turnInFlight: true,
+          },
+        });
+
+        // Switch away while the agent is still streaming (turnInFlight === true).
+        appStore.dispatch(markAgentAsViewed(agentB));
+        // Simulate a remount starting chat-read hydration ('loading', transcriptHydratedOnce still true).
+        appStore.dispatch(transcriptHydrationStarted(agentA));
+        appStore.dispatch(markAgentAsViewed(agentA));
+
+        const reopened = [...fakeSubscriptions].reverse().find((s) => s.agentId === agentA);
+        expect(reopened?.options).toEqual({
+          workspaceId: WS,
+          timeline: 'condensed',
+          sinceSeq: 11,
+        });
+      } finally {
+        appStore.dispatch(setCondensedConversation(false));
       }
     });
   });

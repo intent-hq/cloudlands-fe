@@ -14,6 +14,9 @@ const mocks = vi.hoisted(() => ({
   ),
   hasWorkspaceShellFor: vi.fn((_backendId: string) => true),
   startRailMachineRenderer: vi.fn(async (_backendId: string, _deadline: number) => false),
+  startBackgroundBrowserHost: vi.fn(async (_backendId: string) => false),
+  getBackgroundBrowserHostBackendIds: vi.fn(() => [] as string[]),
+  destroyBackgroundBrowserHost: vi.fn(),
   connection: {},
   backendClient: {
     getConfig: vi.fn(() => ({ transport: 'uds' as const, socketPath: '/tmp/intentd.sock' })),
@@ -34,6 +37,12 @@ vi.mock('../../../system/main/system.ipc', () => ({
 
 vi.mock('../../../../main/machine-rail-state', () => ({
   startRailMachineRenderer: mocks.startRailMachineRenderer,
+}));
+
+vi.mock('../../../../main/background-browser-host', () => ({
+  startBackgroundBrowserHost: mocks.startBackgroundBrowserHost,
+  getBackgroundBrowserHostBackendIds: mocks.getBackgroundBrowserHostBackendIds,
+  destroyBackgroundBrowserHost: mocks.destroyBackgroundBrowserHost,
 }));
 
 vi.mock('../../../backend/main/backend.ipc', () => ({
@@ -125,6 +134,9 @@ describe('browser:exec IPC workspace routing', () => {
       .mockReturnValue({ windowId: 1, adopted: false });
     mocks.hasWorkspaceShellFor.mockReset().mockReturnValue(true);
     mocks.startRailMachineRenderer.mockReset().mockResolvedValue(false);
+    mocks.startBackgroundBrowserHost.mockReset().mockResolvedValue(false);
+    mocks.getBackgroundBrowserHostBackendIds.mockReset().mockReturnValue([]);
+    mocks.destroyBackgroundBrowserHost.mockReset();
     vi.mocked(embeddedBrowserCdp.noteWorkspaceAdopted).mockReset();
     vi.spyOn(Date, 'now').mockReturnValue(123);
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
@@ -320,7 +332,78 @@ describe('browser:exec IPC workspace routing', () => {
       await handler({}, { actions: [{ action: 'listTunnels' }], workspaceId: 'ws-b' });
 
       expect(mocks.startRailMachineRenderer).not.toHaveBeenCalled();
+      expect(mocks.startBackgroundBrowserHost).not.toHaveBeenCalled();
     });
+
+    // Regression (intent-hq/intent#11974): when no window or machine rail
+    // holds the backend (e.g. macOS with all windows closed), spin up a
+    // hidden background browser host and wait for its workspace shell.
+    it('starts a hidden background browser host when no rail holds the backend', async () => {
+      let shell = false;
+      mocks.hasWorkspaceShellFor.mockImplementation(() => shell);
+      mocks.startRailMachineRenderer.mockResolvedValue(false);
+      mocks.startBackgroundBrowserHost.mockResolvedValue(true);
+      const handler = registerAndGetExecHandler();
+
+      const done = handler({}, { ...openTab, workspaceId: 'ws-headless' });
+      await vi.waitFor(() =>
+        expect(mocks.startBackgroundBrowserHost).toHaveBeenCalledWith('local'),
+      );
+      await Promise.resolve();
+      expect(mocks.adoptWorkspaceForBackgroundHosting).not.toHaveBeenCalled();
+
+      shell = true;
+      mainEvents.emit('window-workspace-state-changed');
+      await done;
+      expect(mocks.adoptWorkspaceForBackgroundHosting).toHaveBeenCalledExactlyOnceWith(
+        'ws-headless',
+        'local',
+      );
+      expect(mainEvents.listenerCount('window-workspace-state-changed')).toBe(0);
+    });
+
+    it('does not spawn a standalone hidden host when a frame rail already claimed the backend', async () => {
+      vi.useFakeTimers();
+      try {
+        mocks.hasWorkspaceShellFor.mockReturnValue(false);
+        mocks.startRailMachineRenderer.mockResolvedValue(true);
+        const handler = registerAndGetExecHandler();
+
+        const done = handler({}, { ...openTab, workspaceId: 'ws-slow-rail' });
+
+        await vi.advanceTimersByTimeAsync(25_000);
+        await done;
+
+        expect(mocks.startRailMachineRenderer).toHaveBeenCalledTimes(1);
+        expect(mocks.startBackgroundBrowserHost).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('destroys hidden hosts for removed and retiring pooled clients on disconnect', async () => {
+    const { getBackendClientForConnection } = await import('../../../backend/main/backend.ipc');
+    const retiringClient = { request: vi.fn(), getConfig: vi.fn() };
+    vi.mocked(getBackendClientForConnection).mockImplementation((id: string) => {
+      if (id === 'remote-gone') return undefined;
+      if (id === 'remote-retiring') return retiringClient as never;
+      return mocks.backendClient as never;
+    });
+    mocks.getBackgroundBrowserHostBackendIds.mockReturnValue([
+      'local',
+      'remote-gone',
+      'remote-retiring',
+    ]);
+    registerBrowserHandlers();
+
+    mainEvents.emit('backend-client-disconnected', retiringClient as never);
+
+    expect(mocks.destroyBackgroundBrowserHost).toHaveBeenCalledTimes(2);
+    expect(mocks.destroyBackgroundBrowserHost).toHaveBeenCalledWith('remote-gone');
+    expect(mocks.destroyBackgroundBrowserHost).toHaveBeenCalledWith('remote-retiring');
+    expect(mocks.destroyBackgroundBrowserHost).not.toHaveBeenCalledWith('local');
+    vi.mocked(getBackendClientForConnection).mockImplementation(() => mocks.backendClient as never);
   });
 
   it('keeps the not-open error when no window on the backend can host the workspace', async () => {

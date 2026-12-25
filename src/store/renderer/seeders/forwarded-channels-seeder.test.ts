@@ -159,6 +159,7 @@ describe('channels marked forwarded in the IPC registry', () => {
         WINDOW.SWITCH_DOCK_BACKEND,
         WINDOW.SET_TRANSLUCENCY,
         WINDOW.SET_MENU_BAR_AUTO_HIDE,
+        WINDOW.SHOW_APPLICATION_MENU,
         WINDOW.CYCLE_FOCUS,
         WINDOW.CLOSE,
         IPC_CHANNELS.APP.GET_VERSION,

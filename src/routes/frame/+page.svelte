@@ -13,6 +13,7 @@
    */
   import { onMount } from 'svelte';
   import MachineRailStrip from '$features/machine-rail/MachineRailStrip.svelte';
+  import RailApplicationMenu from '$features/machine-rail/RailApplicationMenu.svelte';
   import FrameBenchSidebar from '$features/desktop-views/InstalledSidebar.svelte';
   import { WINDOW_TITLEBAR_HEIGHT_PX } from '$lib/components/layout/titlebar-geometry';
   import { applyLanguagePreference, getActiveLocale } from '$lib/i18n/locale';
@@ -30,6 +31,7 @@
 
   let backdrop = $state<MachineRailBackdrop | null>(null);
   let rail = $state<FrameRailSnapshot | null>(null);
+  const windows = typeof navigator !== 'undefined' && navigator.userAgent.includes('Windows NT');
   let bench = $state<FrameBenchSnapshot | null>(null);
   let activeLocale = $state(getActiveLocale());
   let strip: { resetPointerState(): void } | undefined = $state();
@@ -254,8 +256,12 @@
       <div
         class="app-drag-region shrink-0"
         style="height: {WINDOW_TITLEBAR_HEIGHT_PX}px; -webkit-app-region: drag;"
-        aria-hidden="true"
-      ></div>
+        inert={hasScrim}
+      >
+        {#if windows}
+          <RailApplicationMenu open={() => void getBridge()?.openApplicationMenu()} />
+        {/if}
+      </div>
       <div class="flex min-h-0 flex-1 bg-transparent pb-2 pl-2" inert={hasScrim}>
         {#key activeLocale}
           <MachineRailStrip

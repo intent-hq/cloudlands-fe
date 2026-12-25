@@ -32,6 +32,34 @@ export interface LazyTurnCacheScopeParts {
  */
 export const WIDTH_TOLERANCE_PX = 1;
 const LAZY_TURN_HEIGHT_CACHE_LIMIT = 256;
+const MAX_CACHED_LAZY_TURN_SCOPES = 32;
+
+const cachesByScope = new Map<string, LazyTurnHeightCache>();
+
+export function getOrCreateLazyTurnHeightCache(
+  scope: string,
+  limit = LAZY_TURN_HEIGHT_CACHE_LIMIT,
+): LazyTurnHeightCache {
+  const existing = cachesByScope.get(scope);
+  if (existing) {
+    cachesByScope.delete(scope);
+    cachesByScope.set(scope, existing);
+    return existing;
+  }
+  const created = createLazyTurnHeightCache(scope, limit);
+  cachesByScope.set(scope, created);
+  while (cachesByScope.size > MAX_CACHED_LAZY_TURN_SCOPES) {
+    const oldest = cachesByScope.keys().next().value;
+    if (oldest === undefined) break;
+    cachesByScope.delete(oldest);
+  }
+  return created;
+}
+
+/** @internal */
+export function clearLazyTurnHeightCachesForTests(): void {
+  cachesByScope.clear();
+}
 
 export function createLazyTurnCacheScope(parts: LazyTurnCacheScopeParts): string {
   return JSON.stringify([parts.workspaceId, parts.agentId, parts.sessionId ?? null]);

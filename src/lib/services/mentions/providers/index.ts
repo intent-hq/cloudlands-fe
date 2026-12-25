@@ -17,7 +17,7 @@ import { formatRelativeTimeCompact } from '$lib/utils/date';
 import type { Workspace } from '$shared/types';
 import { store as appStore } from '$store/renderer/store';
 import { m } from '$shared/paraglide/messages.js';
-import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
+import { isScriptLive } from '$features/scripts/utils/script-location';
 
 // Folder Provider — daemon-backed via search.fileNames (PROTOCOL §5.15);
 // folders are derived from the workspace-relative file paths the daemon returns.
@@ -566,7 +566,7 @@ class ScriptProvider implements Provider {
 
   async search(query: string, context: SearchContext): Promise<MentionCandidate[]> {
     try {
-      const { selectScriptEntries } =
+      const { selectRemoteScriptsSupported, selectScriptEntries } =
         await import('$store/renderer/slices/scripts/scripts-selectors');
 
       if (!context.workspaceId) {
@@ -577,6 +577,7 @@ class ScriptProvider implements Provider {
       if (scripts.length === 0) {
         return [];
       }
+      const remoteSupported = selectRemoteScriptsSupported.select(appStore.state);
 
       const triggerWords = ['script', 'scripts'];
       const isTypingTrigger = query
@@ -595,8 +596,9 @@ class ScriptProvider implements Provider {
 
       return filtered.slice(0, 10).map((script) => {
         const status = script.runtime.status;
-        // Live statuses (running/restarting) reuse the running treatment.
-        const statusLabel = isLiveScriptStatus(status)
+        const live = isScriptLive(script, remoteSupported);
+        // Live statuses (running/restarting, backend or remote machine) reuse the running treatment.
+        const statusLabel = live
           ? m.chat_mentions_scriptRunning_label()
           : status === 'exited'
             ? m.chat_mentions_scriptExited_label()
@@ -612,11 +614,7 @@ class ScriptProvider implements Provider {
           meta: {
             workspaceId: context.workspaceId,
             command: script.command,
-            status: isLiveScriptStatus(status)
-              ? ('ok' as const)
-              : status === 'exited'
-                ? ('warning' as const)
-                : undefined,
+            status: live ? ('ok' as const) : status === 'exited' ? ('warning' as const) : undefined,
           },
         };
       });

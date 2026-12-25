@@ -9,8 +9,10 @@
   import Fa from 'svelte-fa';
   import SidebarGroupHeader from './sidebar/SidebarGroupHeader.svelte';
   import ScriptDetectionControls from '$features/scripts/components/ScriptDetectionControls.svelte';
+  import SidebarMachineRunRow from '$features/scripts/components/SidebarMachineRunRow.svelte';
   import { getPanelLayoutManager } from '$features/layout/panel-layout-adapter';
   import { confirmScriptDeletion } from '$features/scripts/confirm-script-deletion';
+  import { isScriptLive, scriptMachineRuns } from '$features/scripts/utils/script-location';
   import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
   import { Button } from '$lib/components/ui/button';
   import * as Menu from '$lib/components/ui/menu';
@@ -28,6 +30,7 @@
     faTrash,
   } from '$lib/icons/phosphor-icons';
   import {
+    selectRemoteScriptsSupported,
     selectScriptDetectionOperation,
     selectScriptListPageState,
     selectWorkspaceScriptEntries,
@@ -47,6 +50,7 @@
     selectTerminalsForWorkspace,
     selectWorkspaceTerminalState,
   } from '$store/renderer/slices/terminals/terminals-selectors';
+  import { setScriptTabRun } from '$store/renderer/slices/panel-layout/panel-layout-slice';
   import {
     closeTerminalOverlay,
     openTerminalOverlay,
@@ -71,6 +75,7 @@
   const terminals$ = selectTerminalsForWorkspace(workspaceIdStore);
   const activeTerminalId$ = selectActiveTerminalIdForWorkspace(workspaceIdStore);
   const scripts$ = selectWorkspaceScriptEntries(workspaceIdStore);
+  const remoteScriptsSupported$ = selectRemoteScriptsSupported();
   const operations$ = selectWorkspaceScriptOperations(workspaceIdStore);
   const scriptPage$ = selectScriptListPageState(workspaceIdStore);
   const scriptsInitialized$ = selectWorkspaceScriptsInitialized(workspaceIdStore);
@@ -84,8 +89,8 @@
       $scripts$.toSorted(
         (left, right) =>
           Number(right.autoStart === true) - Number(left.autoStart === true) ||
-          Number(isLiveScriptStatus(right.runtime.status)) -
-            Number(isLiveScriptStatus(left.runtime.status)) ||
+          Number(isScriptLive(right, $remoteScriptsSupported$)) -
+            Number(isScriptLive(left, $remoteScriptsSupported$)) ||
           left.name.localeCompare(right.name),
       ),
       (script) => script.id,
@@ -128,13 +133,20 @@
     appStore.dispatch(openTerminalOverlay(workspaceId, terminalId));
   }
 
-  function showScriptInOverlay(scriptId: string) {
+  function showScriptInOverlay(scriptId: string, remoteAgentId?: string) {
     if ($isCollaborator$) return;
-    appStore.dispatch(selectScript(workspaceId, scriptId));
+    appStore.dispatch(
+      remoteAgentId
+        ? selectScript(workspaceId, scriptId, remoteAgentId)
+        : selectScript(workspaceId, scriptId),
+    );
     appStore.dispatch(openTerminalOverlay(workspaceId));
   }
 
-  function openShellTab(title: string, target: { terminalId: string } | { scriptId: string }) {
+  function openShellTab(
+    title: string,
+    target: { terminalId: string } | { scriptId: string; remoteAgentId?: string },
+  ) {
     const manager = getPanelLayoutManager(workspaceId);
     const tab = { type: 'terminal' as const, title, ...target, workspaceId, closable: true };
     const source = readView().adjacentTools ? conversationPanelId(workspaceId) : undefined;
@@ -151,8 +163,11 @@
     }
   }
 
-  function openScriptInPanel(scriptId: string, title: string) {
-    openShellTab(title, { scriptId });
+  function openScriptInPanel(scriptId: string, title: string, remoteAgentId?: string) {
+    openShellTab(title, remoteAgentId ? { scriptId, remoteAgentId } : { scriptId });
+    if (remoteAgentId !== undefined || $remoteScriptsSupported$) {
+      appStore.dispatch(setScriptTabRun(workspaceId, scriptId, remoteAgentId ?? null));
+    }
     appStore.dispatch(setTerminalPlacement(workspaceId, scriptId, 'panel'));
     const state = selectWorkspaceTerminalState.select(appStore.state, workspaceId);
     if (state.isOpen && state.selectedScriptId === scriptId) {
@@ -509,6 +524,18 @@
               {/if}
             </div>
           </div>
+          {#if $remoteScriptsSupported$}
+            {#each scriptMachineRuns(script) as run (run.remoteAgentId)}
+              <SidebarMachineRunRow
+                {workspaceId}
+                scriptId={script.id}
+                {run}
+                isCollaborator={$isCollaborator$}
+                onOpenInPanel={() => openScriptInPanel(script.id, script.name, run.remoteAgentId)}
+                onShowInBottomBar={() => showScriptInOverlay(script.id, run.remoteAgentId)}
+              />
+            {/each}
+          {/if}
         {:else}
           <!-- Only a successful, empty read may claim there are no scripts (intent-hq/intent#7206). -->
           {#if $scriptPage$.error}

@@ -104,7 +104,8 @@ describe('chat return-landing state machine', () => {
           newMessagesDividerAnchorId: null,
         }),
       ).toBe('peek-read-bottom');
-      // When cached unread rows already exist, initialScrollFrame does not peek bottom.
+      // When cached unread rows already exist, initialScrollFrame peeks the cached unread anchor
+      // instead of sitting at scrollTop = 0 or flashing the newest unread row.
       expect(
         decideInitialScroll(state, {
           isActive: true,
@@ -117,7 +118,7 @@ describe('chat return-landing state machine', () => {
           transcriptDetached: false,
           newMessagesDividerAnchorId: null,
         }),
-      ).toBe('none');
+      ).toBe('peek-unread-anchor');
 
       // Switch-back gate arms: moves from awaiting-gate -> awaiting-snapshot without showing skeleton.
       const gated = stepReturnLandingReveal(state, {
@@ -138,7 +139,7 @@ describe('chat return-landing state machine', () => {
       expect(state.landing?.phase).toBe('awaiting-snapshot');
       expect(shouldDeferTranscriptRevealForPanel(state, AGENT_A, true)).toBe(false);
 
-      // Snapshot lands while chat-read hydration is still loading -> awaiting-settle.
+      // Snapshot lands while progressive initial history is still streaming -> awaiting-settle.
       const loading = stepReturnLandingReveal(state, {
         isActive: true,
         agentId: AGENT_A,
@@ -147,7 +148,7 @@ describe('chat return-landing state machine', () => {
         switchBackRevealPending: false,
         awaitingSwitchBack: false,
         snapshotPresent: true,
-        historyPending: false,
+        historyPending: true,
         hydration: 'loading',
         dividerSessionInSelector: null,
         dividerSessionInStore: null,
@@ -954,6 +955,127 @@ describe('chat return-landing state machine', () => {
         dividerSessionInStore: { anchorId: 'm1' },
       });
       expect(revealed.revealed).toBe(true);
+    });
+
+    it('latches and reveals a retained remount immediately once a complete snapshot lands even while agents.get hydration is still loading', () => {
+      let { state } = mountRetainedWorkspaceRemount();
+
+      state = stepReturnLandingReveal(state, {
+        isActive: true,
+        agentId: AGENT_A,
+        hasContainer: true,
+        hasTranscriptContent: true,
+        switchBackRevealPending: true,
+        awaitingSwitchBack: true,
+        snapshotPresent: false,
+        historyPending: false,
+        hydration: 'loading',
+        dividerSessionInSelector: null,
+        dividerSessionInStore: null,
+      }).state;
+      expect(state.landing?.phase).toBe('awaiting-snapshot');
+
+      // Fresh complete snapshot lands before chat-read's parallel agents.get RPC settles.
+      const latch = evaluateDividerSessionLatch(state, {
+        isActive: true,
+        agentId: AGENT_A,
+        snapshotPresent: true,
+        awaitingSwitchBack: false,
+        hydration: 'loading',
+        historyPending: false,
+        unreadEntryPhase: 'none',
+      });
+      expect(latch.shouldLatch).toBe(true);
+      state = latch.state;
+
+      // No-divider session in store does not wait an extra frame for throttled selector propagation.
+      const revealed = stepReturnLandingReveal(state, {
+        isActive: true,
+        agentId: AGENT_A,
+        hasContainer: true,
+        hasTranscriptContent: true,
+        switchBackRevealPending: false,
+        awaitingSwitchBack: false,
+        snapshotPresent: true,
+        historyPending: false,
+        hydration: 'loading',
+        dividerSessionInSelector: null,
+        dividerSessionInStore: { anchorId: null },
+      });
+      expect(revealed.revealed).toBe(true);
+      expect(revealed.state.landing?.phase).toBe('revealed');
+    });
+
+    it('keeps follow-bottom engaged immediately on workspace return when a watched streaming tail suppresses the divider', () => {
+      // Remount return while watching a streaming turn.
+      const remount = mountRetainedWorkspaceRemount({ suppressDividerOnReturn: true });
+      expect(remount.shouldFollowBottom).toBe(true);
+      expect(isHoldingRetainedWorkspaceReturn(remount.state)).toBe(false);
+      expect(
+        decideInitialScroll(remount.state, {
+          isActive: true,
+          hasContainer: true,
+          hasTranscriptContent: true,
+          transcriptSettledEmpty: false,
+          hasCachedScrollRestore: false,
+          hasUnreadEntryHold: false,
+          hasCachedUnreadAnchor: true,
+          transcriptDetached: false,
+          newMessagesDividerAnchorId: null,
+        }),
+      ).toBe('follow-bottom');
+      expect(
+        decideNewMessagesScroll(remount.state, {
+          isFirstMessage: false,
+          shouldFollowBottom: true,
+          initialHistoryPending: false,
+          hasPendingCachedScrollRestore: false,
+          hasUnreadEntryHold: false,
+          newMessagesDividerAnchorId: null,
+        }),
+      ).toMatchObject({ action: 'follow-bottom' });
+
+      // Same-instance return while watching a streaming turn.
+      const settled = createChatReturnLandingState({
+        isActive: true,
+        agentId: AGENT_A,
+        transcriptHydratedOnce: true,
+        hasTranscriptContent: true,
+        awaitingSwitchBackSnapshot: false,
+        snapshotPresent: true,
+        dividerSessionInStore: { anchorId: null },
+        cachedScroll: undefined,
+      }).state;
+      const latched = evaluateDividerSessionLatch(settled, {
+        isActive: true,
+        agentId: AGENT_A,
+        snapshotPresent: true,
+        awaitingSwitchBack: false,
+        hydration: 'settled',
+        historyPending: false,
+        unreadEntryPhase: 'none',
+      }).state;
+      const deactivated = deactivateChatReturnLanding(latched, {
+        agentId: AGENT_A,
+        hasTranscriptContent: true,
+        deferTranscriptReveal: false,
+        now: 1000,
+        cachedScroll: undefined,
+      }).state;
+      const reactivated = activateChatReturnLanding(deactivated, {
+        agentId: AGENT_A,
+        hasTranscriptContent: true,
+        transcriptHydratedOnce: true,
+        awaitingSwitchBackSnapshot: false,
+        snapshotPresent: false,
+        hasMountCachedScroll: false,
+        dividerSessionInStore: null,
+        transcriptDetached: false,
+        suppressDividerOnReturn: true,
+        now: 2000,
+      });
+      expect(reactivated.shouldFollowBottom).toBe(true);
+      expect(isHoldingRetainedWorkspaceReturn(reactivated.state)).toBe(false);
     });
   });
 

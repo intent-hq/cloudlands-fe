@@ -43,6 +43,7 @@ describe('frame page preload', () => {
       'onBench',
       'onRail',
       'openAddMenu',
+      'openApplicationMenu',
       'openItemMenu',
       'reorderMachines',
       'selectMachine',

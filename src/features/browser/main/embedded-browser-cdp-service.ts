@@ -24,7 +24,11 @@ import {
 // Browser commands reach windows with ANY_HOST: this service has no host for
 // a tab's workspace yet (tabs are keyed by workspace id alone). Threading the
 // owning backend id through would let these sends target one host.
-import { getWindowIdsForWorkspace, sendToWorkspaceWindows } from '../../system/main/system.ipc';
+import {
+  getRendererWebContentsForWorkspace,
+  getWindowIdsForWorkspace,
+  sendToWorkspaceWindows,
+} from '../../system/main/system.ipc';
 import { ANY_HOST } from '../../system/main/window-workspace-tracking';
 import { type InputAction } from './browser-input';
 import { runWebviewIsolatedInput } from './browser-webview-input';
@@ -355,6 +359,7 @@ class EmbeddedBrowserCdpService {
     string,
     {
       agentId: string;
+      workspaceId?: string;
       inFlight: number;
       timer: ReturnType<typeof setTimeout> | undefined;
       guest?: {
@@ -362,6 +367,10 @@ class EmbeddedBrowserCdpService {
         host: Electron.WebContents | undefined;
         release: () => void;
         detach: () => void;
+      };
+      pendingHosts?: {
+        hosts: Electron.WebContents[];
+        release: () => void;
       };
     }
   >();
@@ -2487,6 +2496,56 @@ class EmbeddedBrowserCdpService {
    * restored when the last overlapping capture releases, so an idle window
    * keeps its normal throttling. Returns the release function; never throws.
    */
+  private holdWebContentsDrawing(
+    targets: Array<{ wc: Electron.WebContents; isHost: boolean }>,
+  ): () => void {
+    const held: Array<{ wc: Electron.WebContents; isHost: boolean }> = [];
+    const seen = new Set<number>();
+    for (const { wc, isHost } of targets) {
+      if (!wc || wc.isDestroyed() || seen.has(wc.id)) continue;
+      seen.add(wc.id);
+      try {
+        const hold = this.captureDrawingHolds.get(wc.id);
+        if (hold) {
+          hold.count++;
+        } else {
+          // Tell the app window first, so its presence ignores the
+          // visibility the lifted throttling causes; the message and the
+          // visibility change reach the renderer in this order.
+          if (isHost) wc.send(IPC_CHANNELS.BROWSER.CAPTURE_DRAWING, { active: true });
+          this.captureDrawingHolds.set(wc.id, { wc, previous: wc.backgroundThrottling, count: 1 });
+          wc.backgroundThrottling = false;
+        }
+        held.push({ wc, isHost });
+      } catch (error) {
+        logger.debug('Could not keep webContents drawing for capture', {
+          webContentsId: wc.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      for (const { wc, isHost } of held) {
+        const hold = this.captureDrawingHolds.get(wc.id);
+        if (!hold || --hold.count > 0) continue;
+        this.captureDrawingHolds.delete(wc.id);
+        try {
+          if (!hold.wc.isDestroyed()) {
+            hold.wc.backgroundThrottling = hold.previous;
+            if (isHost) {
+              hold.wc.send(IPC_CHANNELS.BROWSER.CAPTURE_DRAWING, { active: false });
+            }
+          }
+        } catch {
+          // A webContents torn down mid-capture has nothing left to restore.
+        }
+      }
+    };
+  }
+
   private holdCaptureDrawing(webContentsId: number): () => void {
     const guest = webContents.fromId(webContentsId);
     if (!guest || guest.isDestroyed()) return () => {};
@@ -2497,31 +2556,11 @@ class EmbeddedBrowserCdpService {
     // cost is that a hidden app UI reports itself visible for the duration
     // of the capture (presence is told to ignore it); a visible window is
     // unaffected.
-    const targets = [guest, this.hostOf(guest)].filter(
-      (wc): wc is Electron.WebContents => !!wc && !wc.isDestroyed(),
-    );
-    const held: Electron.WebContents[] = [];
-    for (const wc of targets) {
-      try {
-        const hold = this.captureDrawingHolds.get(wc.id);
-        if (hold) {
-          hold.count++;
-        } else {
-          // Tell the app window first, so its presence ignores the
-          // visibility the lifted throttling causes; the message and the
-          // visibility change reach the renderer in this order.
-          if (wc !== guest) wc.send(IPC_CHANNELS.BROWSER.CAPTURE_DRAWING, { active: true });
-          this.captureDrawingHolds.set(wc.id, { wc, previous: wc.backgroundThrottling, count: 1 });
-          wc.backgroundThrottling = false;
-        }
-        held.push(wc);
-      } catch (error) {
-        logger.debug('Could not keep webContents drawing for capture', {
-          webContentsId: wc.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
+    const host = this.hostOf(guest);
+    const releaseThrottling = this.holdWebContentsDrawing([
+      { wc: guest, isHost: false },
+      ...(host ? [{ wc: host, isHost: true }] : []),
+    ]);
     // A main-owned view that is not on screen does not paint at all: park
     // it in a hidden window for the hold (BrowserViewService).
     // Taken after the throttling holds above and released after them.
@@ -2538,21 +2577,7 @@ class EmbeddedBrowserCdpService {
     return () => {
       if (released) return;
       released = true;
-      for (const wc of held) {
-        const hold = this.captureDrawingHolds.get(wc.id);
-        if (!hold || --hold.count > 0) continue;
-        this.captureDrawingHolds.delete(wc.id);
-        try {
-          if (!hold.wc.isDestroyed()) {
-            hold.wc.backgroundThrottling = hold.previous;
-            if (hold.wc !== guest) {
-              hold.wc.send(IPC_CHANNELS.BROWSER.CAPTURE_DRAWING, { active: false });
-            }
-          }
-        } catch {
-          // A webContents torn down mid-capture has nothing left to restore.
-        }
-      }
+      releaseThrottling();
       releaseParking?.();
     };
   }
@@ -2581,7 +2606,7 @@ class EmbeddedBrowserCdpService {
    * Only a tab `agentId` owns is held; user tabs and other agents' tabs are
    * never touched. Never throws.
    */
-  beginAgentDrawing(tabId: string, agentId: string): () => void {
+  beginAgentDrawing(tabId: string, agentId: string, workspaceId?: string): () => void {
     if (this.tabOwnership.get(tabId)?.ownerAgentId !== agentId) return () => {};
     let entry = this.agentDrawing.get(tabId);
     if (entry && entry.agentId !== agentId) {
@@ -2589,8 +2614,10 @@ class EmbeddedBrowserCdpService {
       entry = undefined;
     }
     if (!entry) {
-      entry = { agentId, inFlight: 0, timer: undefined };
+      entry = { agentId, workspaceId, inFlight: 0, timer: undefined };
       this.agentDrawing.set(tabId, entry);
+    } else if (workspaceId) {
+      entry.workspaceId = workspaceId;
     }
     entry.inFlight++;
     if (entry.timer) {
@@ -2610,16 +2637,43 @@ class EmbeddedBrowserCdpService {
     };
   }
 
-  /** Whether a tab's current guest is held drawing for an agent (diagnostics/tests). */
+  /** Whether a tab's guest or pre-mount host is held drawing for an agent (diagnostics/tests). */
   hasAgentDrawingHold(tabId: string): boolean {
-    return this.agentDrawing.get(tabId)?.guest !== undefined;
+    const entry = this.agentDrawing.get(tabId);
+    return entry?.guest !== undefined || entry?.pendingHosts !== undefined;
+  }
+
+  /**
+   * Release any pre-mount host hold (either handed off to a live guest hold,
+   * or ended when the tab closed/idled out before mounting). `keepActiveHost`
+   * is the guest's host that already owns the active AGENT_DRAWING state.
+   */
+  private releasePendingHosts(tabId: string, keepActiveHost?: Electron.WebContents): void {
+    const entry = this.agentDrawing.get(tabId);
+    const pending = entry?.pendingHosts;
+    if (!entry || !pending) return;
+    entry.pendingHosts = undefined;
+    pending.release();
+    for (const host of pending.hosts) {
+      if (host === keepActiveHost) continue;
+      try {
+        if (!host.isDestroyed()) {
+          host.send(IPC_CHANNELS.BROWSER.AGENT_DRAWING, { tabId, active: false });
+        }
+      } catch {
+        // A window torn down mid-hold has no box left to shrink.
+      }
+    }
   }
 
   /**
    * Hold the tab's current guest for its agent drawing entry, moving the
    * hold when the tab was handed to a new guest (offscreen <-> panel), and
    * (re)announce the box to the host window, which is idempotent there and
-   * restores a box whose renderer state was lost. Never throws.
+   * restores a box whose renderer state was lost. While the tab has not yet
+   * registered, hold the workspace's hosting renderer(s) unthrottled so an
+   * offscreen guest in an occluded or hidden window can attach and load.
+   * Never throws.
    */
   private attachAgentDrawing(tabId: string): void {
     const entry = this.agentDrawing.get(tabId);
@@ -2639,7 +2693,35 @@ class EmbeddedBrowserCdpService {
         this.detachAgentDrawing(tabId);
       }
     }
-    if (webContentsId === undefined) return;
+    if (webContentsId === undefined) {
+      if (entry.inFlight > 0 && entry.workspaceId) {
+        try {
+          if (!entry.pendingHosts && typeof getRendererWebContentsForWorkspace === 'function') {
+            const hosts = getRendererWebContentsForWorkspace(entry.workspaceId, ANY_HOST).filter(
+              (wc) => !!wc && !wc.isDestroyed(),
+            );
+            if (hosts.length > 0) {
+              entry.pendingHosts = {
+                hosts,
+                release: this.holdWebContentsDrawing(hosts.map((wc) => ({ wc, isHost: true }))),
+              };
+            }
+          }
+          for (const host of entry.pendingHosts?.hosts ?? []) {
+            if (!host.isDestroyed()) {
+              host.send(IPC_CHANNELS.BROWSER.AGENT_DRAWING, { tabId, active: true });
+            }
+          }
+        } catch (error) {
+          logger.debug('Could not keep pending browser host drawing', {
+            tabId,
+            workspaceId: entry.workspaceId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      return;
+    }
     try {
       if (!entry.guest) {
         const guest = webContents.fromId(webContentsId);
@@ -2658,6 +2740,7 @@ class EmbeddedBrowserCdpService {
         };
       }
       entry.guest.host?.send(IPC_CHANNELS.BROWSER.AGENT_DRAWING, { tabId, active: true });
+      this.releasePendingHosts(tabId, entry.guest.host);
     } catch (error) {
       logger.debug('Could not keep agent tab drawing', {
         tabId,
@@ -2673,8 +2756,10 @@ class EmbeddedBrowserCdpService {
    */
   private detachAgentDrawing(tabId: string): void {
     const entry = this.agentDrawing.get(tabId);
-    const held = entry?.guest;
-    if (!entry || !held) return;
+    if (!entry) return;
+    this.releasePendingHosts(tabId);
+    const held = entry.guest;
+    if (!held) return;
     entry.guest = undefined;
     held.release();
     try {

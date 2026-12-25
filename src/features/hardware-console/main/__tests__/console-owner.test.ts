@@ -20,6 +20,11 @@ import {
   type ConsoleOwnerWindow,
 } from '../console-owner';
 import { mainEvents } from '../../../../main/main-events';
+import {
+  __resetBackgroundBrowserHostForTesting,
+  markBackgroundBrowserHostWindow,
+  runWhileCreatingBackgroundBrowserHost,
+} from '../../../../main/background-browser-host';
 
 interface MockWindow extends ConsoleOwnerWindow {
   webContents: ConsoleOwnerWindow['webContents'] & {
@@ -406,5 +411,31 @@ describe('setupConsoleOwnerTracking', () => {
     focused({}, b);
     expect(getOwnerStatus({ sender: { id: a.webContents.id } })).toEqual({ isOwner: false });
     expect(getOwnerStatus({ sender: { id: b.webContents.id } })).toEqual({ isOwner: true });
+  });
+
+  it('ignores hidden background browser host windows during creation and focus (#11974)', () => {
+    const { created, focused, getOwnerStatus } = setup();
+    const hiddenHost = Object.assign(makeWindow(), { once: vi.fn() });
+    const visible = makeWindow();
+
+    // Electron fires browser-window-created synchronously before markBackgroundBrowserHostWindow.
+    runWhileCreatingBackgroundBrowserHost(() => {
+      created({}, hiddenHost);
+    });
+    markBackgroundBrowserHostWindow(hiddenHost as never, 'local');
+
+    expect(getOwnerStatus({ sender: { id: hiddenHost.webContents.id } })).toEqual({
+      isOwner: false,
+    });
+
+    created({}, visible);
+    expect(getOwnerStatus({ sender: { id: visible.webContents.id } })).toEqual({ isOwner: true });
+
+    focused({}, hiddenHost);
+    expect(getOwnerStatus({ sender: { id: visible.webContents.id } })).toEqual({ isOwner: true });
+    expect(getOwnerStatus({ sender: { id: hiddenHost.webContents.id } })).toEqual({
+      isOwner: false,
+    });
+    __resetBackgroundBrowserHostForTesting();
   });
 });

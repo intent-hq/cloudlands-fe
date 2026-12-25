@@ -1376,6 +1376,13 @@ export interface ChatTranscript {
    */
   fromSnapshot?: boolean;
   /**
+   * Message ids whose blocks were all removed by `removedIds` on a live delta
+   * (for example an unpersisted pre-steer assistant row whose sole open block
+   * moved to the continued row), so subscribers drop them instead of retaining
+   * them as store-only rows. Cleared on snapshot rebuild or timeline delta.
+   */
+  removedMessageIds?: readonly string[];
+  /**
    * Present when the subscription is running in daemon-side condensed mode
    * (`timeline: "condensed"`, echoed by the daemon when `condensedTimeline: 1`).
    */

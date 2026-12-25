@@ -4,10 +4,11 @@ import { selectWorkspaceActionContext } from '$store/renderer/slices/workspace/w
 import { store } from '$store/renderer/store';
 import {
   selectCanDeleteScript,
+  selectRemoteScriptsSupported,
   selectScriptById,
 } from '$store/renderer/slices/scripts/scripts-selectors';
 import { deleteScriptRequested } from '$store/renderer/slices/scripts/scripts-slice';
-import { isLiveScriptStatus } from '$features/scripts/utils/script-status';
+import { isScriptLive } from '$features/scripts/utils/script-location';
 import { m } from '$shared/paraglide/messages.js';
 
 /**
@@ -22,7 +23,8 @@ export async function confirmScriptDeletion(
   const script = selectScriptById.select(store.state, workspaceId, scriptId);
   if (!script || !isCurrent() || !selectCanDeleteScript.select(store.state, workspaceId, scriptId))
     return;
-  const live = isLiveScriptStatus(script.runtime?.status);
+  const remoteSupported = selectRemoteScriptsSupported.select(store.state);
+  const live = isScriptLive(script, remoteSupported);
   const authority = selectWorkspaceActionContext.select(store.state, workspaceId);
   if (!authority) {
     notify.error(m.workspace_client_accessChanged_error());
@@ -47,7 +49,7 @@ export async function confirmScriptDeletion(
     !current ||
     current.createdAt !== script.createdAt ||
     current.name !== script.name ||
-    (!live && isLiveScriptStatus(current.runtime?.status)) ||
+    (!live && isScriptLive(current, selectRemoteScriptsSupported.select(store.state))) ||
     !selectCanDeleteScript.select(store.state, workspaceId, scriptId)
   ) {
     notify.error(m.scripts_delete_changed_error());

@@ -25,6 +25,7 @@ import { remoteMachineFailureMessage } from '$features/remote-machines/remote-ma
 import type { ScriptMachineRun, ScriptRuntimeState, ScriptStatus } from '../types';
 import {
   getScriptStatusKind,
+  isLiveScriptStatus,
   SCRIPT_STATUS_TEXT_CLASS,
   type ScriptStatusKind,
 } from './script-status';
@@ -55,6 +56,51 @@ function isMachineRun(value: unknown): value is ScriptMachineRun {
 /** The script's well-formed machine runs; empty for a backend-only script. */
 export function scriptMachineRuns(script: { machineRuns?: unknown }): ScriptMachineRun[] {
   return Array.isArray(script.machineRuns) ? script.machineRuns.filter(isMachineRun) : [];
+}
+
+/** True when any well-formed machine run on the script is currently live. */
+function hasLiveMachineRun(script: { machineRuns?: unknown }): boolean {
+  return scriptMachineRuns(script).some((run) => isLiveScriptStatus(run.runtime.status));
+}
+
+/**
+ * True when the script is live on the workspace backend or, on `remoteScripts: 1`
+ * backends, on any remote machine.
+ */
+export function isScriptLive(
+  script: { runtime?: Pick<ScriptRuntimeState, 'status'>; machineRuns?: unknown },
+  remoteScriptsSupported: boolean,
+): boolean {
+  return (
+    isLiveScriptStatus(script.runtime?.status) ||
+    (remoteScriptsSupported && hasLiveMachineRun(script))
+  );
+}
+
+const SCRIPT_SORT_PRIORITY: Record<ScriptStatus, number> = {
+  starting: 0,
+  running: 0,
+  restarting: 0,
+  exited: 1,
+  idle: 2,
+};
+
+/**
+ * Sort priority across the script's backend run and, when supported, its
+ * remote machine runs: live (0) < exited (1) < idle (2).
+ */
+export function effectiveScriptSortPriority(
+  script: { runtime: Pick<ScriptRuntimeState, 'status'>; machineRuns?: unknown },
+  remoteScriptsSupported: boolean,
+): number {
+  let priority = SCRIPT_SORT_PRIORITY[script.runtime.status] ?? 3;
+  if (!remoteScriptsSupported || priority === 0) return priority;
+  for (const run of scriptMachineRuns(script)) {
+    const runPriority = SCRIPT_SORT_PRIORITY[run.runtime.status] ?? 3;
+    if (runPriority < priority) priority = runPriority;
+    if (priority === 0) break;
+  }
+  return priority;
 }
 
 /**

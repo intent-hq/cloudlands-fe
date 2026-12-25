@@ -44,6 +44,11 @@ import {
 } from '../../backend/main/backend.ipc';
 import { mainEvents } from '../../../main/main-events';
 import { getFocusedWindowBackendId } from '../../../main/window';
+import {
+  destroyBackgroundBrowserHost,
+  getBackgroundBrowserHostBackendIds,
+  startBackgroundBrowserHost,
+} from '../../../main/background-browser-host';
 import { startRailMachineRenderer } from '../../../main/machine-rail-state';
 import { DirectRelay } from '../../backend/main/direct-relay';
 import { supportsGuestServicePreview, TunnelManager } from '../../backend/main/tunnel-manager';
@@ -622,20 +627,7 @@ export async function executeBrowserActions(
 /** Longest a browser op waits for a rail machine's renderer to start. */
 const RAIL_RENDERER_START_MS = 20_000;
 
-/**
- * A machine in a window's machine rail that was never opened has no renderer
- * to host its workspaces: start one, hidden, and wait until it reports its
- * workspace shell. Half the request budget at most, so the actions keep the
- * rest.
- */
-async function startRailMachineShell(backendId: string, deadline?: number): Promise<void> {
-  const budget =
-    deadline === undefined
-      ? RAIL_RENDERER_START_MS
-      : Math.min(RAIL_RENDERER_START_MS, (deadline - Date.now()) / 2);
-  if (budget <= 0) return;
-  const startBy = Date.now() + budget;
-  if (!(await startRailMachineRenderer(backendId, startBy))) return;
+async function waitForWorkspaceShell(backendId: string, startBy: number): Promise<void> {
   if (hasWorkspaceShellFor(backendId)) return;
   await new Promise<void>((resolve) => {
     const finish = (): void => {
@@ -649,6 +641,40 @@ async function startRailMachineShell(backendId: string, deadline?: number): Prom
     const timer = setTimeout(finish, Math.max(0, startBy - Date.now()));
     const off = mainEvents.on('window-workspace-state-changed', check);
   });
+}
+
+function shellStartBudgetMs(deadline?: number): number {
+  return deadline === undefined
+    ? RAIL_RENDERER_START_MS
+    : Math.min(RAIL_RENDERER_START_MS, (deadline - Date.now()) / 2);
+}
+
+/**
+ * A machine in a window's machine rail that was never opened has no renderer
+ * to host its workspaces: start one, hidden, and wait until it reports its
+ * workspace shell. Half the request budget at most, so the actions keep the
+ * rest.
+ */
+async function startRailMachineShell(backendId: string, deadline?: number): Promise<boolean> {
+  const budget = shellStartBudgetMs(deadline);
+  if (budget <= 0) return false;
+  const startBy = Date.now() + budget;
+  if (!(await startRailMachineRenderer(backendId, startBy))) return false;
+  await waitForWorkspaceShell(backendId, startBy);
+  return true;
+}
+
+/**
+ * When no visible window or machine rail holds `backendId` (e.g. macOS with
+ * all windows closed), spin up a hidden background browser host window for
+ * that backend and wait until its workspace shell registers.
+ */
+async function startHiddenBrowserHostShell(backendId: string, deadline?: number): Promise<void> {
+  const budget = shellStartBudgetMs(deadline);
+  if (budget <= 0) return;
+  const startBy = Date.now() + budget;
+  if (!(await startBackgroundBrowserHost(backendId))) return;
+  await waitForWorkspaceShell(backendId, startBy);
 }
 
 /**
@@ -694,7 +720,12 @@ async function ensureBrowserWorkspaceHost(
     return typeof name === 'string' && !TAB_FREE_ACTIONS.has(name);
   });
   if (!touchesTabs) return;
-  if (!hasWorkspaceShellFor(backendId)) await startRailMachineShell(backendId, deadline);
+  if (!hasWorkspaceShellFor(backendId)) {
+    const startedRail = await startRailMachineShell(backendId, deadline);
+    if (!startedRail && !hasWorkspaceShellFor(backendId)) {
+      await startHiddenBrowserHostShell(backendId, deadline);
+    }
+  }
   const { windowId, adopted } = adoptWorkspaceForBackgroundHosting(payload.workspaceId, backendId);
   if (adopted) embeddedBrowserCdp.noteWorkspaceAdopted(payload.workspaceId);
   // Log the hosting state per workspace only when it changes: agents retry
@@ -750,7 +781,13 @@ export function registerBrowserHandlers(): void {
   registerBrowserViewHandlers();
   logger.info('Registering browser IPC handlers');
 
-  mainEvents.on('backend-client-disconnected', disposeTunnelManagerForClient);
+  mainEvents.on('backend-client-disconnected', (client) => {
+    disposeTunnelManagerForClient(client);
+    for (const id of getBackgroundBrowserHostBackendIds()) {
+      const live = getBackendClientForConnection(id);
+      if (!live || live === client) destroyBackgroundBrowserHost(id);
+    }
+  });
 
   // A backend switch invalidates every tunnel forward (they target the old
   // daemon's loopback); dispose both backends so the next use rebuilds them

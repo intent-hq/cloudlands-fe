@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { AgentSession } from '$shared/types';
 import type { RemoteMachine } from '$shared/types/remote-machines';
 import {
+  effectiveScriptSortPriority,
   isAgentEndingRefusal,
   isLostRun,
+  isScriptLive,
   machineRunFailure,
   machineRunFailureMessage,
   machineRunStatus,
@@ -62,6 +64,28 @@ describe('scriptMachineRuns', () => {
         ],
       }),
     ).toEqual([run]);
+  });
+});
+
+describe('isScriptLive and effectiveScriptSortPriority', () => {
+  const idleBackend = { runtime: { status: 'idle' as const } };
+  const exitedRun = {
+    ...run,
+    runtime: { status: 'exited' as const, exitCode: 0, restartCount: 0 },
+  };
+
+  it('treats a live machine run as live only when remoteScripts is supported', () => {
+    const remoteRunning = { ...idleBackend, machineRuns: [run] };
+    expect(isScriptLive(remoteRunning, true)).toBe(true);
+    expect(isScriptLive(remoteRunning, false)).toBe(false);
+    expect(isScriptLive({ ...idleBackend, machineRuns: [exitedRun] }, true)).toBe(false);
+  });
+
+  it('promotes live and exited remote machine runs above idle backend runs', () => {
+    expect(effectiveScriptSortPriority({ ...idleBackend, machineRuns: [run] }, true)).toBe(0);
+    expect(effectiveScriptSortPriority({ ...idleBackend, machineRuns: [run] }, false)).toBe(2);
+    expect(effectiveScriptSortPriority({ ...idleBackend, machineRuns: [exitedRun] }, true)).toBe(1);
+    expect(effectiveScriptSortPriority(idleBackend, true)).toBe(2);
   });
 });
 
