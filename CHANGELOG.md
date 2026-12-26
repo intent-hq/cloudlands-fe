@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.500.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.500.1...v2.500.2) (2026-12-26)
+
+
+### 🐛 Bug Fixes
+
+* **media:** stream workspace videos without stalling the app ([#6232](https://github.com/intent-hq/cloudlands-fe/issues/6232)) ([af60194](https://github.com/intent-hq/cloudlands-fe/commit/af60194109d3db20a1f255238240b9811affd861))
+
 ## [2.500.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.500.0...v2.500.1) (2026-12-26)
 
 
