@@ -97,12 +97,18 @@
     };
 
     if (!dataUrl) {
-      const saved = videoUrl.startsWith('workspace-asset://');
+      const supportsHeadSize =
+        videoUrl.startsWith('workspace-asset://') ||
+        videoUrl.startsWith('workspace-file://') ||
+        videoUrl.startsWith('/intentd/media/');
       // eslint-disable-next-line intent/no-component-async-data-fetch -- reads media size for its info row
-      void fetch(videoUrl, { signal: controller.signal, method: saved ? 'HEAD' : 'GET' })
+      void fetch(videoUrl, {
+        signal: controller.signal,
+        method: supportsHeadSize ? 'HEAD' : 'GET',
+      })
         .then(async (response) => {
           if (!response.ok) return;
-          const size = saved
+          const size = supportsHeadSize
             ? Number(response.headers.get('content-length') ?? NaN)
             : (await response.blob()).size;
           if (

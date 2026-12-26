@@ -9,11 +9,13 @@ import {
   updateHostConnection,
   type BrowserAccessHost,
 } from './browser-access-host';
+import { resolveWorkspaceMediaUrl } from '$lib/utils/workspace-file-image';
 
 const DESKTOP_HOST: BrowserAccessHost = {
   backendId: 'remote-1',
   connectionsUrl: '/__browser-access/connections',
   eventsUrl: null,
+  mediaBaseUrl: null,
   canManageConnections: false,
   tailcatAvailable: false,
 };
@@ -21,6 +23,7 @@ const WEB_HOST: BrowserAccessHost = {
   backendId: null,
   connectionsUrl: '/__intent-web/connections',
   eventsUrl: '/__intent-web/events',
+  mediaBaseUrl: null,
   canManageConnections: true,
   tailcatAvailable: true,
 };
@@ -82,6 +85,26 @@ describe('getBrowserAccessHost', () => {
   ])('rejects unsafe values %j', (config) => {
     setConfig(config);
     expect(getBrowserAccessHost()).toBeNull();
+  });
+
+  it('rewrites workspace media URLs to same-origin intent-web media paths', () => {
+    setConfig({
+      backendId: 'remote-1',
+      connectionsUrl: '/__intent-web/connections',
+      mediaBaseUrl: '/intentd/media/remote-1',
+    });
+    expect(resolveWorkspaceMediaUrl('workspace-file://ws-1/videos/demo%201.mp4', false)).toBe(
+      '/intentd/media/remote-1/file/ws-1/videos/demo%201.mp4',
+    );
+    expect(
+      resolveWorkspaceMediaUrl('workspace-asset://ws-1/clip.webm?backend=remote-1', false),
+    ).toBe('/intentd/media/remote-1/asset/ws-1/clip.webm');
+    expect(resolveWorkspaceMediaUrl('workspace-file://ws-1/../secret.mp4', false)).toBe(
+      'workspace-file://ws-1/../secret.mp4',
+    );
+    expect(resolveWorkspaceMediaUrl('workspace-file://ws-1/videos/demo%201.mp4', true)).toBe(
+      'workspace-file://ws-1/videos/demo%201.mp4',
+    );
   });
 });
 

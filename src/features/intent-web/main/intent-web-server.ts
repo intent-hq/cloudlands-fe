@@ -5,6 +5,14 @@ import {
   type TestConnectionResult,
 } from '../../../shared/types/connections';
 import { JsonRpcClient } from '../../backend/main/json-rpc-client';
+import { JsonRpcError } from '../../backend/main/json-rpc-errors';
+import {
+  clearMediaTicketCache,
+  openMediaHttpStream,
+  pickMediaResponseHeaders,
+  type MintedMediaTicket,
+} from '../../backend/main/media-stream-client';
+import type { BackendConnectionConfig } from '../../backend/main/backend-connection';
 import { getConnectionTunnel, setConnectionTunnel } from '../../backend/main/connection-tunnel';
 import type http from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -172,6 +180,153 @@ export async function createIntentWebServer(options: WebServerOptions) {
     ).config;
     return { ...built, tailcatBinary: options.tailcatBinary ?? null };
   };
+  const backendConfigFor = async (id: string): Promise<BackendConnectionConfig> => {
+    if (id === 'local') {
+      if (!options.localSocket) throw new ApiError(404);
+      return { transport: 'uds', socketPath: options.localSocket };
+    }
+    return config(id);
+  };
+  const mediaRpcClients = new Map<
+    string,
+    { client: JsonRpcClient; idleTimer: ReturnType<typeof setTimeout> }
+  >();
+  const MEDIA_RPC_IDLE_MS = 60_000;
+  const disposeMediaClient = (id?: string) => {
+    clearMediaTicketCache(id);
+    if (id) {
+      const entry = mediaRpcClients.get(id);
+      if (entry) {
+        clearTimeout(entry.idleTimer);
+        entry.client.dispose();
+        mediaRpcClients.delete(id);
+      }
+      return;
+    }
+    for (const entry of mediaRpcClients.values()) {
+      clearTimeout(entry.idleTimer);
+      entry.client.dispose();
+    }
+    mediaRpcClients.clear();
+  };
+  const getMediaRpcClient = (id: string, backendConfig: BackendConnectionConfig): JsonRpcClient => {
+    const existing = mediaRpcClients.get(id);
+    if (existing) {
+      clearTimeout(existing.idleTimer);
+      existing.idleTimer = setTimeout(() => disposeMediaClient(id), MEDIA_RPC_IDLE_MS);
+      existing.idleTimer.unref?.();
+      return existing.client;
+    }
+    const client = new JsonRpcClient({
+      config: backendConfig,
+      heartbeatIntervalMs: 0,
+      requestTimeoutMs: 15_000,
+    });
+    client.start();
+    const idleTimer = setTimeout(() => disposeMediaClient(id), MEDIA_RPC_IDLE_MS);
+    idleTimer.unref?.();
+    mediaRpcClients.set(id, { client, idleTimer });
+    return client;
+  };
+  const proxyMedia = async (
+    id: string,
+    kind: 'file' | 'asset',
+    workspaceId: string,
+    target: string,
+    request: http.IncomingMessage,
+    response: http.ServerResponse,
+  ): Promise<void> => {
+    const controller = new AbortController();
+    const onClose = () => controller.abort();
+    request.once('close', onClose);
+    response.once('close', onClose);
+    try {
+      const backendConfig = await backendConfigFor(id);
+      const source =
+        kind === 'asset'
+          ? ({ kind: 'asset', assetId: target } as const)
+          : ({ kind: 'file', path: target } as const);
+      const client = options.rpc ? null : getMediaRpcClient(id, backendConfig);
+      const opened = await openMediaHttpStream(
+        {
+          backendId: id,
+          config: backendConfig,
+          connectedHost: client?.getConnectedHost() ?? null,
+          connectedVia: client?.getConnectedVia() ?? null,
+          mintTicket: async (wsId, src) => {
+            if (options.rpc) {
+              return (await options.rpc(id, 'media.mintTicket', {
+                workspaceId: wsId,
+                source: src,
+              })) as MintedMediaTicket;
+            }
+            if (!client) throw new ApiError(500);
+            return client.request<MintedMediaTicket>('media.mintTicket', {
+              workspaceId: wsId,
+              source: src,
+            });
+          },
+        },
+        workspaceId,
+        source,
+        {
+          method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+          range: typeof request.headers.range === 'string' ? request.headers.range : null,
+          ifRange:
+            typeof request.headers['if-range'] === 'string' ? request.headers['if-range'] : null,
+          ifNoneMatch:
+            typeof request.headers['if-none-match'] === 'string'
+              ? request.headers['if-none-match']
+              : null,
+          signal: controller.signal,
+        },
+      );
+      const headers = pickMediaResponseHeaders(opened.headers);
+      response.writeHead(opened.statusCode, headers);
+      if (request.method === 'HEAD' || opened.statusCode === 204 || opened.statusCode === 304) {
+        opened.cleanup();
+        response.end();
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          opened.cleanup();
+          resolve();
+        };
+        opened.stream.once('end', done);
+        opened.stream.once('error', () => {
+          if (!response.destroyed) response.destroy();
+          done();
+        });
+        response.once('close', done);
+        opened.stream.pipe(response);
+      });
+    } catch (error) {
+      if (response.headersSent) {
+        if (!response.destroyed) response.destroy();
+        return;
+      }
+      if (error instanceof ApiError) {
+        response.statusCode = error.status;
+      } else if (error instanceof JsonRpcError) {
+        const dataCode =
+          typeof error.data === 'object' && error.data !== null
+            ? (error.data as { code?: unknown }).code
+            : undefined;
+        if (error.rpcCode === -32601) response.statusCode = 501;
+        else if (error.rpcCode === -32602 && dataCode === 'unsupported-media-type')
+          response.statusCode = 415;
+        else response.statusCode = 404;
+      } else {
+        response.statusCode = 502;
+      }
+      response.setHeader('Cache-Control', 'no-store');
+      response.end();
+    } finally {
+      request.off('close', onClose);
+      response.off('close', onClose);
+    }
+  };
   const validate = async (
     id: string,
     host: string,
@@ -301,6 +456,7 @@ export async function createIntentWebServer(options: WebServerOptions) {
     getAccessKey: options.getAccessKey,
     listConnections,
     openUpstream,
+    proxyMedia,
     loginText: () => ({
       lang: 'en', // i18n-ignore (language tag)
       title: m.browserAccess_login_title(),
@@ -317,7 +473,7 @@ const ids=${JSON.stringify((await records()).map((r) => r.id))};
 let backend=new URLSearchParams(location.search).get('backend');
 try { if(ids.includes(backend)) sessionStorage.setItem('intent.browserAccess.backend',backend); else backend=sessionStorage.getItem('intent.browserAccess.backend'); } catch {}
 if(!ids.includes(backend)) backend=${JSON.stringify(await defaultBackend())};
-globalThis.__INTENT_RUNTIME_CONFIG__=Object.freeze({backendId:backend,intentdWsUrl:backend?'/intentd/ws/'+encodeURIComponent(backend):null,connectionsUrl:${JSON.stringify(PREFIX)},eventsUrl:'/__intent-web/events',hostCapabilities:['connections.manage'],tailcatAvailable:${options.tailcatAvailable},localAvailable:${!!options.localSocket}});
+globalThis.__INTENT_RUNTIME_CONFIG__=Object.freeze({backendId:backend,intentdWsUrl:backend?'/intentd/ws/'+encodeURIComponent(backend):null,mediaBaseUrl:backend?'/intentd/media/'+encodeURIComponent(backend):null,connectionsUrl:${JSON.stringify(PREFIX)},eventsUrl:'/__intent-web/events',hostCapabilities:['connections.manage'],tailcatAvailable:${options.tailcatAvailable},localAvailable:${!!options.localSocket}});
 })();`,
     handleAuthenticatedRequest: async (req, res) => {
       const url = new URL(req.url ?? '/', 'http://localhost');
@@ -473,10 +629,16 @@ globalThis.__INTENT_RUNTIME_CONFIG__=Object.freeze({backendId:backend,intentdWsU
   return {
     ...server,
     disconnectAll: () => {
+      disposeMediaClient();
       server.disconnectAll();
       for (const res of subscribers) res.destroy();
     },
+    disconnectBackend: (id: string) => {
+      disposeMediaClient(id);
+      server.disconnectBackend?.(id);
+    },
     close: async () => {
+      disposeMediaClient();
       unsubscribe();
       for (const res of subscribers) res.destroy();
       await server.close();

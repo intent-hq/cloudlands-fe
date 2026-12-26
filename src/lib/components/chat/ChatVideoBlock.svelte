@@ -10,11 +10,14 @@
   import MediaUnavailable from '$lib/components/ui/MediaUnavailable.svelte';
   import { Button } from '$lib/components/ui/button';
   import { parseWorkspaceFileImageUrl } from '$lib/utils/image-actions';
-  import { videoPreload } from '$lib/utils/workspace-file-image';
+  import {
+    resolveWorkspaceMediaUrl,
+    videoPreload,
+    workspaceAssetImageSource,
+  } from '$lib/utils/workspace-file-image';
   import { isInCondensedTranscript } from '$lib/utils/condensed-transcript';
   import { isElectronPlatform } from '$lib/utils/platform-capabilities';
   import { getResponseActivityContext } from './response-activity-context';
-  import { workspaceAssetImageSource } from '$lib/utils/workspace-file-image';
 
   interface Props {
     source: VideoSource;
@@ -47,15 +50,16 @@
   let root = $state<HTMLDivElement>();
   const condensed = $derived(root ? isInCondensedTranscript(root) : false);
 
-  const videoUrl = $derived(
+  const rawVideoUrl = $derived(
     source.kind === 'inline' ? `data:${source.mimeType};base64,${source.data}` : source.url,
   );
+  const videoUrl = $derived(resolveWorkspaceMediaUrl(rawVideoUrl, isElectronPlatform()));
   function canUseMedia(url: string) {
     return canLoadMediaUrl(url, allowFileMedia && canOpenFile?.() !== false);
   }
-  const blocked = $derived(!canUseMedia(videoUrl));
-  // Condensed view: a web renderer has no handler for workspace video schemes, so it
-  // shows the unavailable row at once instead of a load that can only fail.
+  const blocked = $derived(!canUseMedia(rawVideoUrl));
+  // Condensed view: a web renderer without a media bridge has no handler for
+  // workspace video schemes, so it shows the unavailable row immediately.
   const responseActivity = getResponseActivityContext();
   const webUnloadable = $derived(
     !!responseActivity?.enabled &&
@@ -63,18 +67,19 @@
       /^workspace-(?:file|asset):/i.test(videoUrl),
   );
   const unavailable = $derived(frameUnavailable || webUnloadable);
-  const workspaceFile = $derived(parseWorkspaceFileImageUrl(videoUrl));
+  const workspaceFile = $derived(parseWorkspaceFileImageUrl(rawVideoUrl));
   const safePoster = $derived.by(() => {
     if (!poster || !canUseMedia(poster)) return undefined;
     if (/^data:image\/(?:gif|jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(poster)) return poster;
     if (poster.startsWith('workspace-asset://')) {
-      return workspaceAssetImageSource(poster, workspaceId) ?? undefined;
+      const asset = workspaceAssetImageSource(poster, workspaceId);
+      return asset ? resolveWorkspaceMediaUrl(asset, isElectronPlatform()) : undefined;
     }
     if (poster.startsWith('workspace-file://')) {
       const target = parseWorkspaceFileImageUrl(poster);
       if (!target) return undefined;
       if (workspaceId && target.workspaceId !== workspaceId) return undefined;
-      return poster;
+      return resolveWorkspaceMediaUrl(poster, isElectronPlatform());
     }
     try {
       const url = new URL(poster);
@@ -101,6 +106,7 @@
   <VideoActionsMenu
     {videoUrl}
     videoName={name}
+    workspacePath={workspaceFile?.path}
     sourceKind={source.kind}
     mimeType={source.mimeType}
     {inlineTrigger}
@@ -153,7 +159,7 @@
         aria-label={m.chat_videoBlock_play_ariaLabel({ name })}
         data-testid="chat-video-snapshot"
         onclick={() => {
-          if (canUseMedia(videoUrl)) lightboxOpen = true;
+          if (canUseMedia(rawVideoUrl)) lightboxOpen = true;
         }}
         oncontextmenu={handleContextMenu}
       >
@@ -189,6 +195,7 @@
         <VideoActionsMenu
           {videoUrl}
           videoName={name}
+          workspacePath={workspaceFile?.path}
           sourceKind={source.kind}
           mimeType={source.mimeType}
           bind:open={videoActionsOpen}
