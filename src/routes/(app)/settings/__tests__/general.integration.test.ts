@@ -190,6 +190,30 @@ describe('Settings migration', () => {
     expect(screen.queryByRole('switch', { name: 'Collapse intermediate output' })).toBeNull();
   });
 
+  it.each([
+    ['linux', true],
+    ['win32', false],
+    ['darwin', false],
+  ] as const)(
+    'shows the Auto-hide menu bar switch on %s only when applicable (%s)',
+    (platform, expected) => {
+      const api = window.electronAPI as unknown as { platform?: string };
+      const hadPlatform = Object.prototype.hasOwnProperty.call(api, 'platform');
+      const previousPlatform = api.platform;
+      api.platform = platform;
+      try {
+        renderAppearance();
+        const menuBarSwitch = screen.queryByRole('switch', {
+          name: m.settings_appearance_menuBarAutoHide_label(),
+        });
+        expect(menuBarSwitch !== null).toBe(expected);
+      } finally {
+        if (hadPlatform) api.platform = previousPlatform;
+        else delete api.platform;
+      }
+    },
+  );
+
   it('dispatches the exact Redux update-channel action without a direct backend request', async () => {
     const recorder = installDispatchRecorder();
     renderAppBehavior();

@@ -69,7 +69,7 @@
 
   import SettingsSidebarBack from '$lib/components/settings/SettingsSidebarBack.svelte';
   import { isElectronPlatform } from '$lib/utils/platform-capabilities';
-  import { isMacPlatform } from '$lib/utils/shortcuts';
+  import { isMenuBarAutoHideAvailable } from '$lib/utils/menu-bar-auto-hide-availability';
   import DockLabSettings from '$lib/components/settings/DockLabSettings.svelte';
   import { isDockLabAvailable } from '$lib/utils/dock-lab-availability';
   import { viewInstallRepository } from '$shared/view-install-link';
@@ -431,7 +431,7 @@
     if (section && hiddenTabs.includes(section.tab)) return false;
     switch (id) {
       case 'menu-bar-auto-hide':
-        return isElectronPlatform() && !isMacPlatform();
+        return isMenuBarAutoHideAvailable();
       case 'dock-lab':
         return isDockLabAvailable();
       case 'intent-apps':

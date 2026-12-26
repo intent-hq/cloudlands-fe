@@ -31,6 +31,14 @@ describe('applyMenuBarAutoHide', () => {
     applyMenuBarAutoHide(window, false, 'darwin');
     expect(window.setAutoHideMenuBar).not.toHaveBeenCalled();
   });
+
+  it('leaves Windows windows alone', () => {
+    vi.stubEnv('INTENT_HIDE_MENU_BAR', '1');
+    const window = fakeWindow();
+    applyMenuBarAutoHide(window, true, 'win32');
+    expect(window.setAutoHideMenuBar).not.toHaveBeenCalled();
+    expect(window.setMenuBarVisibility).not.toHaveBeenCalled();
+  });
 });
 
 describe('menu bar auto-hide default on Intent OS', () => {
@@ -55,5 +63,12 @@ describe('menu bar auto-hide default on Intent OS', () => {
   it('opens with the menu bar outside Intent OS', async () => {
     const appearance = await freshAppearance();
     expect(appearance.getWindowTitleBarOptions('linux').autoHideMenuBar).toBeUndefined();
+  });
+
+  it('never sets autoHideMenuBar on Windows even when the preference or env override is enabled', async () => {
+    vi.stubEnv('INTENT_HIDE_MENU_BAR', '1');
+    const appearance = await freshAppearance();
+    appearance.setMenuBarAutoHideEnabled(true);
+    expect(appearance.getWindowTitleBarOptions('win32').autoHideMenuBar).toBeUndefined();
   });
 });

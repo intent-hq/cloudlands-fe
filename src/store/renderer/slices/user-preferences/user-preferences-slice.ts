@@ -76,7 +76,7 @@ export type UserPreferencesState = {
   /** ⌘Enter (`chat.force-send`) steers a busy steerable agent instead of interrupting it. */
   forceSendSteers: boolean;
   shellTransparencyEnabled: boolean;
-  /** Linux/Windows: hide the native menu bar until Alt is pressed. */
+  /** Linux: hide the native menu bar until Alt is pressed. */
   menuBarAutoHide: boolean;
   /** Whether motion is reduced while the machine runs on battery. */
   reduceMotionOnBattery: boolean;
