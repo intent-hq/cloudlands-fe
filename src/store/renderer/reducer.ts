@@ -133,6 +133,7 @@ import { websocketApiReducer } from './slices/websocket-api/websocket-api-slice'
 import { uiHighlightReducer } from './slices/ui-highlight/ui-highlight-slice';
 import { settingsProposalHistoryReducer } from './slices/settings-proposal-history/settings-proposal-history-slice';
 import { specialistProposalHistoryReducer } from './slices/specialist-proposal-history/specialist-proposal-history-slice';
+import { agentMessageApprovalReducer } from './slices/agent-message-approval/agent-message-approval-slice';
 import { proposalLifecycleReducer } from './slices/proposal-lifecycle/proposal-lifecycle-slice';
 import { prBranchLookupReducer } from './slices/pr-branch-lookup/pr-branch-lookup-slice';
 import { remoteWorkspaceCardsReducer } from './slices/remote-workspace-cards/remote-workspace-cards-slice';
@@ -280,6 +281,7 @@ export const reducers = {
   settingsProposalHistory: settingsProposalHistoryReducer,
   specialistProposalHistory: specialistProposalHistoryReducer,
   proposalLifecycle: proposalLifecycleReducer,
+  agentMessageApproval: agentMessageApprovalReducer,
   prBranchLookup: prBranchLookupReducer,
   remoteWorkspaceCards: remoteWorkspaceCardsReducer,
   daemonHealth: daemonHealthReducer,

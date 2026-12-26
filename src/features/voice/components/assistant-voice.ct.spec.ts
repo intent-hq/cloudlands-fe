@@ -1,0 +1,138 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from '../../../test/ct-test';
+import AssistantVoiceHarness from './AssistantVoiceHarness.svelte';
+
+/** The real recorder, level meter and panel; only the microphone and the transcriber are fake. */
+test.setTimeout(90_000);
+
+type Harness = {
+  speech: { say: (text: string) => Promise<void>; heard: string[]; micOpen: () => boolean };
+  sent: string[];
+};
+type HarnessWindow = { assistantVoice: Harness };
+
+const say = (page: Page, text: string) =>
+  page.evaluate(
+    (value) => (window as unknown as HarnessWindow).assistantVoice.speech.say(value),
+    text,
+  );
+const read = (page: Page) =>
+  page.evaluate(() => {
+    const { speech, sent } = (window as unknown as HarnessWindow).assistantVoice;
+    return { sent, heard: speech.heard, micOpen: speech.micOpen() };
+  });
+const heard = (page: Page, count: number) =>
+  expect.poll(async () => (await read(page)).heard.length, { timeout: 15_000 }).toBe(count);
+
+async function open(page: Page) {
+  await page.getByRole('button', { name: 'Talk to Assistant' }).click();
+  const panel = page.getByRole('region', { name: 'Talk to Assistant' });
+  await expect(panel.getByText('Listening')).toBeVisible();
+  return { panel, field: panel.locator('textarea') };
+}
+
+test('a spoken request and "send it" submit once and release the microphone', async ({
+  mount,
+  page,
+}) => {
+  await mount(AssistantVoiceHarness);
+  const { panel, field } = await open(page);
+  await say(page, 'Fix the build.');
+  await expect(field).toHaveValue('Fix the build.', { timeout: 15_000 });
+  expect(await read(page)).toMatchObject({ sent: [], micOpen: true });
+  await say(page, 'Send it.');
+  await expect(panel).toHaveCount(0, { timeout: 15_000 });
+  expect(await read(page)).toMatchObject({ sent: ['Fix the build.'], micOpen: false });
+});
+
+test('speech during a slow transcription is kept in order', async ({ mount, page }) => {
+  await mount(AssistantVoiceHarness, { props: { transcribeMs: 3_000 } });
+  const { field } = await open(page);
+  await say(page, 'Fix the build.');
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 1_700)));
+  await say(page, 'Then run the tests.');
+  await expect(field).toHaveValue('Fix the build. Then run the tests.', { timeout: 20_000 });
+});
+
+test('a request that ends in the ordinary word "send" stays for review', async ({
+  mount,
+  page,
+}) => {
+  await mount(AssistantVoiceHarness);
+  const { panel, field } = await open(page);
+  await say(page, 'Tell him what to send.');
+  await expect(field).toHaveValue('Tell him what to send.', { timeout: 15_000 });
+  expect((await read(page)).sent).toEqual([]);
+  await panel.getByRole('button', { name: 'Send to Assistant' }).click();
+  await expect(panel).toHaveCount(0);
+  expect(await read(page)).toMatchObject({ sent: ['Tell him what to send.'], micOpen: false });
+});
+
+test('"send it" does not submit when the user keeps talking', async ({ mount, page }) => {
+  await mount(AssistantVoiceHarness, { props: { transcribeMs: 2_000 } });
+  const { field } = await open(page);
+  await say(page, 'Fix the build.');
+  await heard(page, 1);
+  await say(page, 'Send it.');
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 1_700)));
+  await say(page, 'Then run the tests.');
+  await expect(field).toHaveValue('Fix the build. Send it. Then run the tests.', {
+    timeout: 20_000,
+  });
+  expect((await read(page)).sent).toEqual([]);
+});
+
+test('"cancel" closes the panel without sending', async ({ mount, page }) => {
+  await mount(AssistantVoiceHarness);
+  const { panel } = await open(page);
+  await say(page, 'Fix the build.');
+  await heard(page, 1);
+  await say(page, 'Cancel.');
+  await expect(panel).toHaveCount(0, { timeout: 15_000 });
+  expect(await read(page)).toMatchObject({ sent: [], micOpen: false });
+});
+
+test('steady noise does not hide the pause or reach the transcriber on its own', async ({
+  mount,
+  page,
+}) => {
+  await mount(AssistantVoiceHarness, { props: { noise: 0.03 } });
+  const { panel, field } = await open(page);
+  await say(page, 'Fix the build.');
+  await expect(field).toHaveValue('Fix the build.', { timeout: 15_000 });
+  await say(page, 'Send it.');
+  await expect(panel).toHaveCount(0, { timeout: 15_000 });
+  expect(await read(page)).toMatchObject({
+    sent: ['Fix the build.'],
+    heard: ['Fix the build.', 'Send it.'],
+  });
+});
+
+test('silence closes the microphone and is not transcribed', async ({ mount, page }) => {
+  await mount(AssistantVoiceHarness);
+  const { panel } = await open(page);
+  await expect(panel.getByText('No speech detected. Type below.')).toBeVisible({
+    timeout: 40_000,
+  });
+  expect(await read(page)).toMatchObject({ heard: [], micOpen: false });
+});
+
+test('typing closes the microphone and keeps the spoken words', async ({ mount, page }) => {
+  await mount(AssistantVoiceHarness);
+  const { field } = await open(page);
+  await say(page, 'Fix the build.');
+  await field.pressSequentially('Now: ');
+  await expect.poll(async () => (await read(page)).micOpen).toBe(false);
+  await expect(field).toHaveValue('Now: Fix the build.');
+});
+
+test('a failed send keeps the text', async ({ mount, page }) => {
+  await mount(AssistantVoiceHarness, { props: { failSend: true } });
+  const { panel, field } = await open(page);
+  await say(page, 'Fix the build.');
+  await heard(page, 1);
+  await say(page, 'Send it.');
+  await expect(panel.getByRole('alert')).toBeVisible({ timeout: 15_000 });
+  await expect(field).toHaveValue('Fix the build.');
+  expect((await read(page)).micOpen).toBe(false);
+});

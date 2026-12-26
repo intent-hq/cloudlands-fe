@@ -1513,6 +1513,12 @@ export const IPC_CHANNELS = {
     BENCH_REPORT: forwarded('machine-rail:bench-report', ok),
     BENCH_ACTION: forwarded('machine-rail:bench-action', ok),
     BENCH_COMMAND: 'machine-rail:bench-command',
+    // Any machine view asks main to send text to the local machine's Assistant.
+    // Main shows the local view, pushes LOCAL_ASSISTANT_MESSAGE to it and
+    // answers the request with the LOCAL_ASSISTANT_RESULT that view returns.
+    SEND_LOCAL_ASSISTANT: forwarded('machine-rail:send-local-assistant', () => ({ ok: false })),
+    LOCAL_ASSISTANT_MESSAGE: 'machine-rail:local-assistant-message',
+    LOCAL_ASSISTANT_RESULT: forwarded('machine-rail:local-assistant-result', ok),
   },
 
   // Workspace presence (multiplayer w5). The daemon connection is pooled per
@@ -1646,6 +1652,7 @@ export const EVENT_CHANNELS = [
   'machine-rail:frame-bench-changed',
   'machine-rail:popup-command',
   'machine-rail:bench-command',
+  'machine-rail:local-assistant-message',
   'window:dock-backend-switch-failed',
   'workspace:created',
   'workspace:updated',

@@ -1029,6 +1029,14 @@ export const BenchActionSchema = z.discriminatedUnion('type', [
     .strict(),
 ]);
 
+export const SendLocalAssistantSchema = z
+  .object({ text: z.string().trim().min(1).max(100_000) })
+  .strict();
+
+export const LocalAssistantResultSchema = z
+  .object({ requestId: z.string().uuid(), ok: z.boolean() })
+  .strict();
+
 export const MachineRailOpenAddMenuSchema = z
   .object({ y: z.number().finite().min(-1000).max(20_000) })
   .strict();

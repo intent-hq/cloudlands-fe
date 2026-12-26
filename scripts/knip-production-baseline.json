@@ -381,9 +381,7 @@
       "resolveTargetAgentId"
     ],
     "src/features/hardware-console/voice/voice-recorder.ts": [
-      "PTT_MAX_RECORDING_MS",
-      "buildRecorderConstraints",
-      "pickRecorderMimeType"
+      "PTT_MAX_RECORDING_MS"
     ],
     "src/features/home/assistant-note-diagrams-fixtures.ts": [
       "ASSISTANT_MERMAID_SOURCE",

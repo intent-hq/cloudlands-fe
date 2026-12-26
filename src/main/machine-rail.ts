@@ -159,10 +159,13 @@ import type {
   BenchWorkspace,
   FrameBenchAction,
   FrameBenchSnapshot,
+  LocalAssistantMessage,
 } from '../shared/types/bench';
 import {
   BenchActionSchema,
   BenchReportSchema,
+  LocalAssistantResultSchema,
+  SendLocalAssistantSchema,
   EmptySchema,
   MachineRailBackdropSchema,
   MachineRailForwardToastSchema,
@@ -590,6 +593,69 @@ function broadcastState(window: BrowserWindowType): void {
 function connectionDisplayLabel(record: ConnectionRecord): string {
   if (record.isLocal) return 'Local';
   return record.label || record.hostname || record.host || record.id;
+}
+
+/** Select `id` with its Assistant as the expected view; `shown` settles once it is on screen. */
+function showAssistantMachine(
+  window: BrowserWindowType,
+  id: string,
+): { target: Electron.WebContents; shown: Promise<boolean> } {
+  const rail = readWindowRail(window);
+  const machineIds = addRailMachine(rail.machineIds, id);
+  if (!machineIds.includes(id)) throw new MachineRailFullError();
+  writeWindowRail(window, { machineIds, selectedId: rail.selectedId });
+  const target = ensureView(window, id).webContents;
+  benchOptimisticSelection.set(window, {
+    connectionId: id,
+    workspaceId: '',
+    view: 'assistant',
+    setAt: Date.now(),
+  });
+  selectMachine(window, id);
+  return { target, shown: transitions.get(window)?.pendingShown ?? Promise.resolve(true) };
+}
+
+/** How long the local view may take to show the Assistant and send. */
+const LOCAL_ASSISTANT_SEND_MS = 40_000;
+/** Longer than a view waits for its daemon to answer a send made at the deadline. */
+const LOCAL_ASSISTANT_REPLY_GRACE_MS = 15_000;
+const localAssistantReplies = new Map<
+  string,
+  { target: Electron.WebContents; settle: (ok: boolean) => void }
+>();
+
+async function sendLocalAssistantMessage(
+  window: BrowserWindowType,
+  text: string,
+): Promise<{ ok: boolean }> {
+  if (!hasWorkspaceSidebar(window)) return { ok: false };
+  const deadline = Date.now() + LOCAL_ASSISTANT_SEND_MS;
+  pendingAssistant.delete(window);
+  const { target, shown } = showAssistantMachine(window, LOCAL_CONNECTION_ID);
+  if (!(await shown)) return { ok: false };
+  await whenReady(target);
+  if (
+    window.isDestroyed() ||
+    target.isDestroyed() ||
+    !readyViews.has(target) ||
+    readWindowRail(window).selectedId !== LOCAL_CONNECTION_ID
+  )
+    return { ok: false };
+  const requestId = crypto.randomUUID();
+  return new Promise((resolve) => {
+    const settle = (ok: boolean): void => {
+      clearTimeout(timer);
+      localAssistantReplies.delete(requestId);
+      resolve({ ok });
+    };
+    const timer = setTimeout(
+      () => settle(false),
+      deadline - Date.now() + LOCAL_ASSISTANT_REPLY_GRACE_MS,
+    );
+    localAssistantReplies.set(requestId, { target, settle });
+    const message: LocalAssistantMessage = { requestId, text, deadline };
+    target.send(MACHINE_RAIL.LOCAL_ASSISTANT_MESSAGE, message);
+  });
 }
 
 function sendBenchCommand(
@@ -2392,26 +2458,12 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
             if (id !== LOCAL_CONNECTION_ID && !(await deps?.listMachineIds())?.includes(id))
               throw new Error('Unknown Assistant machine');
             if (window.isDestroyed() || !hasWorkspaceSidebar(window)) return { ok: false };
-            const rail = readWindowRail(window);
-            const machineIds = addRailMachine(rail.machineIds, id);
-            if (!machineIds.includes(id)) throw new MachineRailFullError();
-            writeWindowRail(window, { machineIds, selectedId: rail.selectedId });
-            const target = ensureView(window, id).webContents;
+            const { target, shown } = showAssistantMachine(window, id);
             pendingAssistant.set(window, target);
-            benchOptimisticSelection.set(window, {
-              connectionId: id,
-              workspaceId: '',
-              view: 'assistant',
-              setAt: Date.now(),
+            void shown.then((selected) => {
+              if (selected) deliverAssistant(window, target);
+              else if (pendingAssistant.get(window) === target) pendingAssistant.delete(window);
             });
-            selectMachine(window, id);
-            const pending = transitions.get(window)?.pendingShown;
-            if (pending)
-              void pending.then((selected) => {
-                if (selected) deliverAssistant(window, target);
-                else if (pendingAssistant.get(window) === target) pendingAssistant.delete(window);
-              });
-            else deliverAssistant(window, target);
             return { ok: true };
           }
           case 'setSidebarWidth': {
@@ -2535,6 +2587,26 @@ export function registerMachineRailHandlers(railDeps: MachineRailDeps): void {
         }
       },
       MACHINE_RAIL.BENCH_ACTION,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.SEND_LOCAL_ASSISTANT,
+    createValidatedHandler(
+      SendLocalAssistantSchema,
+      async (event, { text }) => sendLocalAssistantMessage(viewWindowOf(event.sender), text),
+      MACHINE_RAIL.SEND_LOCAL_ASSISTANT,
+    ),
+  );
+  ipcMain.handle(
+    MACHINE_RAIL.LOCAL_ASSISTANT_RESULT,
+    createValidatedHandler(
+      LocalAssistantResultSchema,
+      async (event, { requestId, ok }) => {
+        const reply = localAssistantReplies.get(requestId);
+        if (reply?.target === event.sender) reply.settle(ok);
+        return { ok: true };
+      },
+      MACHINE_RAIL.LOCAL_ASSISTANT_RESULT,
     ),
   );
   ipcMain.handle(
