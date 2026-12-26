@@ -493,8 +493,9 @@ describe('keychain-sync lifecycle triggers', () => {
       token: 't',
       updatedAt: 5,
     };
-    await storeSyncAdapter.applyRemote('h:1', record);
-    expect(vi.mocked(applyRemoteSyncRecord)).toHaveBeenCalledWith(record);
+    const originals = { accent: 'chartreuse', unreadFields: ['future'] };
+    await storeSyncAdapter.applyRemote('h:1', record, originals);
+    expect(vi.mocked(applyRemoteSyncRecord)).toHaveBeenCalledWith(record, originals);
   });
 });
 

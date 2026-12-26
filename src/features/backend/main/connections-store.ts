@@ -21,6 +21,11 @@
  * legacy compat reads: the `connections:add` rebuild-if-active check (and its
  * `switched` result field) and the browser-capture state-dir key.
  *
+ * A newer app may have written values this version does not know, and people
+ * can go back to this version. A record's unknown accent, icon or device kind
+ * shows as the default and unknown fields are ignored; both are written back
+ * unchanged. A row that cannot be read at all is hidden and kept.
+ *
  * Writes are serialized behind a promise chain (mirroring `local-prefs.ts`)
  * so a mid-write reader sees either the old or new file, never a torn one.
  */
@@ -44,7 +49,7 @@ import {
   type DetectedDeviceKind,
   type DeviceIconChoice,
 } from '../../../shared/types/connections';
-import type { KeychainSyncRecord } from './keychain-sync';
+import type { KeychainSyncRecord, LocalSyncRecord, RemoteOriginals } from './keychain-sync';
 import { TOMBSTONE_TTL_MS, accountKeyFor } from './connection-sync-identity';
 
 // Re-export the shared contract types so existing store importers keep a single
@@ -72,7 +77,12 @@ export interface EncryptedToken {
   value: string;
 }
 
-/** A remote connection as persisted on disk (token included). */
+/**
+ * A remote connection as persisted on disk (token included). `accent`,
+ * `detectedDeviceKind` and `deviceIcon` may hold values from a newer app: read
+ * them through {@link shownAccent} / `toRecord`, change them through
+ * {@link keepUnknown}.
+ */
 interface StoredConnection {
   id: string;
   label: string;
@@ -152,6 +162,8 @@ interface StoredConnection {
    * on records written before the flag existed — treated as `false` (synced).
    */
   syncExcluded?: boolean;
+  /** Names of synced fields this version could not read (see `RemoteOriginals`). */
+  unreadSyncFields?: string[];
 }
 
 /**
@@ -212,7 +224,15 @@ export interface NewConnection {
   syncExcluded?: boolean;
 }
 
+/** The file as last read, so a save keeps what this version cannot read. */
+interface OnDisk {
+  fields: Record<string, unknown>;
+  connections: unknown[];
+  tombstones: unknown[];
+}
+
 interface PersistedState {
+  onDisk: OnDisk;
   connections: StoredConnection[];
   activeId: string;
   tombstones: StoredTombstone[];
@@ -220,6 +240,33 @@ interface PersistedState {
   localDeviceIcon?: DeviceIconChoice;
   /** Last kind detected from the local daemon. */
   localDetectedDeviceKind?: DetectedDeviceKind | null;
+}
+
+function shownAccent(stored: unknown): ConnectionAccent {
+  return isConnectionAccent(stored) ? stored : DEFAULT_CONNECTION_ACCENT;
+}
+
+/**
+ * The value to save for `next`: a `stored` value this version does not know
+ * stays when `next` is only the default `shown` in its place.
+ */
+function keepUnknown<T>(
+  stored: T | undefined,
+  next: T,
+  isKnown: (value: unknown) => boolean,
+  shown: T,
+): T {
+  return stored != null && !isKnown(stored) && next === shown ? stored : next;
+}
+
+/** `current` in its saved order, plus the `saved` rows that cannot be read. */
+function withUnreadableRows<T>(
+  saved: unknown[],
+  current: T[],
+  isReadable: (row: unknown) => row is T,
+): unknown[] {
+  const kept = saved.filter((row) => !isReadable(row) || current.includes(row));
+  return [...kept, ...current.filter((row) => !saved.includes(row))];
 }
 
 export interface TokenCodec {
@@ -255,8 +302,10 @@ export function createConnectionsStore(options: {
       id: LOCAL_CONNECTION_ID,
       label: LOCAL_CONNECTION_LABEL,
       accent: null,
-      detectedDeviceKind: state?.localDetectedDeviceKind ?? null,
-      deviceIcon: state?.localDeviceIcon ?? 'auto',
+      detectedDeviceKind: isDetectedDeviceKind(state?.localDetectedDeviceKind)
+        ? state.localDetectedDeviceKind
+        : null,
+      deviceIcon: isDeviceIconChoice(state?.localDeviceIcon) ? state.localDeviceIcon : 'auto',
       host: null,
       hosts: null,
       port: null,
@@ -302,7 +351,7 @@ export function createConnectionsStore(options: {
     return {
       id: stored.id,
       label: stored.label,
-      accent: stored.accent === undefined ? DEFAULT_CONNECTION_ACCENT : stored.accent,
+      accent: shownAccent(stored.accent),
       detectedDeviceKind: isDetectedDeviceKind(stored.detectedDeviceKind)
         ? stored.detectedDeviceKind
         : null,
@@ -329,7 +378,6 @@ export function createConnectionsStore(options: {
     return (
       typeof c.id === 'string' &&
       typeof c.label === 'string' &&
-      (c.accent === undefined || isConnectionAccent(c.accent)) &&
       typeof c.host === 'string' &&
       typeof c.port === 'number' &&
       typeof c.fingerprint === 'string' &&
@@ -373,7 +421,6 @@ export function createConnectionsStore(options: {
     const t = value as Record<string, unknown>;
     return (
       typeof t.label === 'string' &&
-      (t.accent === undefined || isConnectionAccent(t.accent)) &&
       typeof t.host === 'string' &&
       typeof t.port === 'number' &&
       typeof t.fingerprint === 'string' &&
@@ -387,39 +434,65 @@ export function createConnectionsStore(options: {
     );
   }
 
-  async function readState(): Promise<PersistedState> {
+  /**
+   * Load the registry. A missing or unparseable file is the empty registry.
+   * Throws when the file cannot be read or has a shape this version does not
+   * know, so that {@link mutate} never overwrites it.
+   */
+  async function loadState(): Promise<PersistedState> {
+    let parsed: unknown = {};
     try {
-      const raw = await fs.readFile(filePath(), 'utf8');
-      const parsed = JSON.parse(raw) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const obj = parsed as Record<string, unknown>;
-        const connections = Array.isArray(obj.connections)
-          ? obj.connections.filter(isStoredConnection)
-          : [];
-        const activeId = typeof obj.activeId === 'string' ? obj.activeId : LOCAL_CONNECTION_ID;
-        const tombstones = Array.isArray(obj.tombstones)
-          ? obj.tombstones.filter(isStoredTombstone)
-          : [];
-        const localDeviceIcon = isDeviceIconChoice(obj.localDeviceIcon)
-          ? obj.localDeviceIcon
-          : 'auto';
-        const localDetectedDeviceKind = isDetectedDeviceKind(obj.localDetectedDeviceKind)
-          ? obj.localDetectedDeviceKind
-          : null;
-        return { connections, activeId, tombstones, localDeviceIcon, localDetectedDeviceKind };
-      }
+      parsed = JSON.parse(await fs.readFile(filePath(), 'utf8'));
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== 'ENOENT') {
-        logger.warn('Failed to read backend-connections', {
-          error: error instanceof Error ? error.message : String(error),
-        });
+      if (error instanceof SyntaxError) {
+        logger.warn('backend-connections is not valid JSON', { error: error.message });
+      } else if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
       }
     }
-    return { connections: [], activeId: LOCAL_CONNECTION_ID, tombstones: [] };
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('backend-connections has an unknown shape');
+    }
+    const fields = parsed as Record<string, unknown>;
+    const { connections = [], tombstones = [] } = fields;
+    if (!Array.isArray(connections) || !Array.isArray(tombstones)) {
+      throw new Error('backend-connections has an unknown shape');
+    }
+    return {
+      onDisk: { fields, connections, tombstones },
+      connections: connections.filter(isStoredConnection),
+      activeId: typeof fields.activeId === 'string' ? fields.activeId : LOCAL_CONNECTION_ID,
+      tombstones: tombstones.filter(isStoredTombstone),
+      localDeviceIcon: (fields.localDeviceIcon ?? 'auto') as DeviceIconChoice,
+      localDetectedDeviceKind: (fields.localDetectedDeviceKind ??
+        null) as DetectedDeviceKind | null,
+    };
   }
 
-  async function writeState(next: PersistedState): Promise<void> {
+  /** Read-only view: a registry that cannot be loaded reads as empty. */
+  async function readState(): Promise<PersistedState> {
+    try {
+      return await loadState();
+    } catch (error) {
+      logger.warn('Failed to read backend-connections', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return {
+        onDisk: { fields: {}, connections: [], tombstones: [] },
+        connections: [],
+        activeId: LOCAL_CONNECTION_ID,
+        tombstones: [],
+      };
+    }
+  }
+
+  async function writeState({ onDisk, ...state }: PersistedState): Promise<void> {
+    const next = {
+      ...onDisk.fields,
+      ...state,
+      connections: withUnreadableRows(onDisk.connections, state.connections, isStoredConnection),
+      tombstones: withUnreadableRows(onDisk.tombstones, state.tombstones, isStoredTombstone),
+    };
     const target = filePath();
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(target, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 });
@@ -429,7 +502,7 @@ export function createConnectionsStore(options: {
   /** Serialize a read-modify-write against the store behind the write chain. */
   function mutate<T>(fn: (state: PersistedState) => T | Promise<T>): Promise<T> {
     const run = writeChain.then(async () => {
-      const state = await readState();
+      const state = await loadState();
       return fn(state);
     });
     // Keep the chain alive (and swallow errors on the chain) but let callers
@@ -677,14 +750,28 @@ export function createConnectionsStore(options: {
         const fingerprintChanged =
           fingerprintKey(survivor.fingerprint) !== fingerprintKey(conn.fingerprint);
         survivor.label = conn.label;
-        survivor.accent = accent;
-        survivor.deviceIcon = conn.deviceIcon ?? survivor.deviceIcon ?? 'auto';
-        survivor.detectedDeviceKind =
-          conn.detectedDeviceKind !== undefined
-            ? conn.detectedDeviceKind
-            : fingerprintChanged
-              ? null
-              : survivor.detectedDeviceKind;
+        survivor.accent = keepUnknown(
+          survivor.accent,
+          accent,
+          isConnectionAccent,
+          DEFAULT_CONNECTION_ACCENT,
+        );
+        survivor.deviceIcon = keepUnknown(
+          survivor.deviceIcon,
+          conn.deviceIcon ?? survivor.deviceIcon ?? 'auto',
+          isDeviceIconChoice,
+          'auto',
+        );
+        survivor.detectedDeviceKind = fingerprintChanged
+          ? (conn.detectedDeviceKind ?? null)
+          : keepUnknown(
+              survivor.detectedDeviceKind,
+              conn.detectedDeviceKind === undefined
+                ? survivor.detectedDeviceKind
+                : conn.detectedDeviceKind,
+              isDetectedDeviceKind,
+              null,
+            );
         survivor.host = conn.host;
         survivor.port = conn.port;
         // Extras keyed to the old primary may be stale after a host change;
@@ -789,9 +876,17 @@ export function createConnectionsStore(options: {
         throw new Error('Only deviceIcon can be updated on the local connection');
       }
       return mutate(async (state) => {
-        if (metadata.deviceIcon !== undefined && state.localDeviceIcon !== metadata.deviceIcon) {
-          state.localDeviceIcon = metadata.deviceIcon;
-          await writeState(state);
+        if (metadata.deviceIcon !== undefined) {
+          const next = keepUnknown(
+            state.localDeviceIcon,
+            metadata.deviceIcon,
+            isDeviceIconChoice,
+            'auto',
+          );
+          if (state.localDeviceIcon !== next) {
+            state.localDeviceIcon = next;
+            await writeState(state);
+          }
         }
         return localRecord(state);
       });
@@ -831,13 +926,28 @@ export function createConnectionsStore(options: {
       const exclusionChanged = nextExcluded !== previouslyExcluded;
       const nextDetectHosts = metadata.detectHosts ?? conn.detectHosts !== false;
       const detectHostsChanged = nextDetectHosts !== (conn.detectHosts !== false);
-      const nextDeviceIcon = metadata.deviceIcon ?? conn.deviceIcon ?? 'auto';
-      const nextDetectedDeviceKind =
-        metadata.detectedDeviceKind === undefined
-          ? identityChanged
-            ? null
-            : (conn.detectedDeviceKind ?? null)
-          : metadata.detectedDeviceKind;
+      const nextAccent = keepUnknown(
+        conn.accent,
+        metadata.accent,
+        isConnectionAccent,
+        DEFAULT_CONNECTION_ACCENT,
+      );
+      const nextDeviceIcon = keepUnknown(
+        conn.deviceIcon,
+        metadata.deviceIcon ?? conn.deviceIcon ?? 'auto',
+        isDeviceIconChoice,
+        'auto',
+      );
+      const nextDetectedDeviceKind = identityChanged
+        ? (metadata.detectedDeviceKind ?? null)
+        : keepUnknown(
+            conn.detectedDeviceKind,
+            metadata.detectedDeviceKind === undefined
+              ? (conn.detectedDeviceKind ?? null)
+              : metadata.detectedDeviceKind,
+            isDetectedDeviceKind,
+            null,
+          );
       const deviceIconChanged = nextDeviceIcon !== (conn.deviceIcon ?? 'auto');
       const detectedDeviceKindChanged =
         nextDetectedDeviceKind !== (conn.detectedDeviceKind ?? null);
@@ -849,7 +959,7 @@ export function createConnectionsStore(options: {
         : state.tombstones.find((tombstone) => tombstoneMatches(tombstone, nextIdentity));
       if (
         conn.label === label &&
-        conn.accent === metadata.accent &&
+        conn.accent === nextAccent &&
         !addressChanged &&
         !fingerprintChanged &&
         !exclusionChanged &&
@@ -872,7 +982,7 @@ export function createConnectionsStore(options: {
         label === `${conn.host.trim()}:${conn.port}` ||
         (conn.hostname != null && label === conn.hostname.trim());
       conn.label = identityChanged && labelAutoCaptured ? `${nextHost}:${nextPort}` : label;
-      conn.accent = metadata.accent;
+      conn.accent = nextAccent;
       conn.deviceIcon = nextDeviceIcon;
       conn.detectedDeviceKind = nextDetectedDeviceKind;
       conn.host = nextHost;
@@ -1094,14 +1204,19 @@ export function createConnectionsStore(options: {
   ): Promise<boolean> {
     const changed = await mutate(async (state) => {
       if (id === LOCAL_CONNECTION_ID) {
-        if ((state.localDetectedDeviceKind ?? null) === kind) return false;
-        state.localDetectedDeviceKind = kind;
+        const stored = state.localDetectedDeviceKind ?? null;
+        const next = keepUnknown(stored, kind, isDetectedDeviceKind, null);
+        if (stored === next) return false;
+        state.localDetectedDeviceKind = next;
         await writeState(state);
         return true;
       }
       const conn = state.connections.find((candidate) => candidate.id === id);
-      if (!conn || (conn.detectedDeviceKind ?? null) === kind) return false;
-      conn.detectedDeviceKind = kind;
+      if (!conn) return false;
+      const stored = conn.detectedDeviceKind ?? null;
+      const next = keepUnknown(stored, kind, isDetectedDeviceKind, null);
+      if (stored === next) return false;
+      conn.detectedDeviceKind = next;
       conn.updatedAt = Math.max(Date.now(), (conn.updatedAt ?? 0) + 1);
       await writeState(state);
       return true;
@@ -1322,7 +1437,7 @@ export function createConnectionsStore(options: {
    * `excluded` tombstones (spec Phase 2, per-backend exclusion) are omitted
    * too — a local-only backend is invisible to sync in both directions.
    */
-  async function listSyncRecords(): Promise<KeychainSyncRecord[]> {
+  async function listSyncRecords(): Promise<LocalSyncRecord[]> {
     const now = Date.now();
     const state = await readState();
     if (state.tombstones.some((t) => t.deletedAt + TOMBSTONE_TTL_MS <= now)) {
@@ -1331,7 +1446,7 @@ export function createConnectionsStore(options: {
         return writeState(s);
       });
     }
-    const records: KeychainSyncRecord[] = [];
+    const records: LocalSyncRecord[] = [];
     for (const conn of state.connections) {
       if (conn.syncExcluded === true) continue;
       let token: string;
@@ -1358,6 +1473,7 @@ export function createConnectionsStore(options: {
         detectHosts: conn.detectHosts !== false,
         token,
         updatedAt: conn.updatedAt ?? 0,
+        ...(conn.unreadSyncFields ? { unreadSyncFields: conn.unreadSyncFields } : {}),
       });
     }
     for (const t of state.tombstones) {
@@ -1411,8 +1527,14 @@ export function createConnectionsStore(options: {
    * Deliberately does NOT fire {@link onConnectionsMutated} — pulls must not
    * loop back into pushes. Returns whether anything actually changed so the
    * lifecycle can refresh the renderer only when needed.
+   *
+   * `originals` carries the display values a newer app wrote that `record` only
+   * holds defaults for; they are what gets saved.
    */
-  async function applyRemoteSyncRecord(record: KeychainSyncRecord): Promise<boolean> {
+  async function applyRemoteSyncRecord(
+    record: KeychainSyncRecord,
+    originals?: RemoteOriginals,
+  ): Promise<boolean> {
     return mutate(async (state) => {
       if (record.deleted === true) {
         // Match by STRICT backend identity (fingerprint canonical, host:port
@@ -1469,12 +1591,21 @@ export function createConnectionsStore(options: {
       clearTombstone(state, record);
       const encToken = encryptToken(record.token);
       const extras = record.hosts.filter((h) => h.trim() !== record.host.trim());
+      const accent = (originals?.accent ??
+        (record.accent === undefined
+          ? DEFAULT_CONNECTION_ACCENT
+          : record.accent)) as ConnectionAccent;
+      const detectedDeviceKind = (originals?.detectedDeviceKind ??
+        record.detectedDeviceKind ??
+        null) as DetectedDeviceKind | null;
+      const deviceIcon = (originals?.deviceIcon ?? record.deviceIcon ?? 'auto') as DeviceIconChoice;
+      const unreadSyncFields = originals?.unreadFields.length ? originals.unreadFields : undefined;
       if (duplicates.length > 0) {
         const survivor = duplicates.find((c) => c.id === state.activeId) ?? duplicates[0];
         survivor.label = record.label;
-        survivor.accent = record.accent === undefined ? DEFAULT_CONNECTION_ACCENT : record.accent;
-        survivor.detectedDeviceKind = record.detectedDeviceKind ?? null;
-        survivor.deviceIcon = record.deviceIcon ?? 'auto';
+        survivor.accent = accent;
+        survivor.detectedDeviceKind = detectedDeviceKind;
+        survivor.deviceIcon = deviceIcon;
         survivor.host = record.host;
         survivor.port = record.port;
         survivor.fingerprint = record.fingerprint;
@@ -1484,6 +1615,7 @@ export function createConnectionsStore(options: {
         survivor.tcAddress = record.tcAddress;
         survivor.detectHosts = record.detectHosts;
         survivor.updatedAt = record.updatedAt;
+        survivor.unreadSyncFields = unreadSyncFields;
         state.connections = state.connections.filter(
           (c) => c === survivor || !duplicates.includes(c),
         );
@@ -1491,9 +1623,9 @@ export function createConnectionsStore(options: {
         state.connections.push({
           id: randomUUID(),
           label: record.label,
-          accent: record.accent === undefined ? DEFAULT_CONNECTION_ACCENT : record.accent,
-          detectedDeviceKind: record.detectedDeviceKind ?? null,
-          deviceIcon: record.deviceIcon ?? 'auto',
+          accent,
+          detectedDeviceKind,
+          deviceIcon,
           host: record.host,
           port: record.port,
           fingerprint: record.fingerprint,
@@ -1503,6 +1635,7 @@ export function createConnectionsStore(options: {
           detectHosts: record.detectHosts,
           encToken,
           updatedAt: record.updatedAt,
+          unreadSyncFields,
         });
       }
       await writeState(state);
