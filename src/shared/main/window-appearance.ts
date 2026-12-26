@@ -23,10 +23,10 @@ export function setWindowTranslucencyEnabled(enabled: boolean): void {
 }
 
 /**
- * Main-process mirror of the "Auto-hide menu bar" preference (Linux and
- * Windows). Seeded from local prefs before the first window opens and kept
- * current by `window:set-menu-bar-auto-hide`. Unsaved, it is on for Intent OS
- * (the renderer has the same default), so its first window opens without one.
+ * Main-process mirror of the "Auto-hide menu bar" preference (Linux). Seeded
+ * from local prefs before the first window opens and kept current by
+ * `window:set-menu-bar-auto-hide`. Unsaved, it is on for Intent OS (the
+ * renderer has the same default), so its first window opens without one.
  */
 let menuBarAutoHideEnabled = menuBarHiddenByEnvironment() || isIntentOs();
 
@@ -53,7 +53,7 @@ export function applyMenuBarAutoHide(
   enabled: boolean,
   platform: NodeJS.Platform = process.platform,
 ): void {
-  if (platform === 'darwin') return;
+  if (platform !== 'linux') return;
   const hide = enabled || menuBarHiddenByEnvironment();
   window.setAutoHideMenuBar(hide);
   window.setMenuBarVisibility(!hide);
@@ -120,7 +120,7 @@ export function getWindowTitleBarOptions(
     return {
       titleBarStyle: 'default',
       frame: true,
-      ...(menuBarAutoHideEnabled && { autoHideMenuBar: true }),
+      ...(platform === 'linux' && menuBarAutoHideEnabled && { autoHideMenuBar: true }),
     };
   }
 

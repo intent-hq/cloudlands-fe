@@ -32,7 +32,7 @@ function* syncWindowTranslucencyWorker(): SagaGenerator<void> {
   }
 }
 
-/** Mirrors the "Auto-hide menu bar" preference onto the native Linux/Windows windows. */
+/** Mirrors the "Auto-hide menu bar" preference onto the native Linux windows. */
 function* syncMenuBarAutoHideWorker(): SagaGenerator<void> {
   const enabled = yield* selectMenuBarAutoHide.effect();
   try {

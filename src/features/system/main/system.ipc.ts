@@ -1328,14 +1328,14 @@ export function setupSystemIPC() {
     ),
   );
 
-  // Mirror the "Auto-hide menu bar" preference onto every Linux/Windows app
+  // Mirror the "Auto-hide menu bar" preference onto every Linux app
   // window; Alt still reveals the bar and menu shortcuts keep working.
   ipcMain.handle(
     WINDOW_CHANNELS.SET_MENU_BAR_AUTO_HIDE,
     createValidatedHandler(
       WindowSetMenuBarAutoHideSchema,
       async (_event, validated) => {
-        if (process.platform === 'darwin') return { success: true };
+        if (process.platform !== 'linux') return { success: true };
         await saveMenuBarAutoHidePref(validated.enabled);
         for (const window of BrowserWindow.getAllWindows()) {
           if (

@@ -244,7 +244,7 @@ async function createConfiguredWindow(
   opts: Parameters<typeof buildWindowOptions>[0],
 ): Promise<BrowserWindowType> {
   await whenRendererWindowsAllowed();
-  await loadMenuBarAutoHidePref();
+  if (process.platform === 'linux') await loadMenuBarAutoHidePref();
   const window = new BrowserWindow(buildWindowOptions(opts));
   registerWindowTitleListener(window);
   return window;
