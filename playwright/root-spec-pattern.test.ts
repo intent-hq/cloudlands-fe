@@ -89,6 +89,7 @@ describe('root spec pattern', () => {
       'electron-cloud-tenants.spec.ts',
       'electron-intent-apps.spec.ts',
       'electron-passkeys.spec.ts',
+      'electron-video-torture.spec.ts',
     ]);
   });
 });

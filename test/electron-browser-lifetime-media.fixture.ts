@@ -63,6 +63,10 @@ test.describe('native Markdown media routes', () => {
             if (id === '\0media-transfer')
               return `export const requestRouted = (client, method, params) => client.request(method, params);
                 export const shouldUseTransferConnection = () => false;
+                export const openTransferStream = (client) => ({
+                  request: (method, params) => client.request(method, params),
+                  close() {},
+                });
                 export const withTransferConnection = (_config, fn) => fn({
                   backendId: 'local',
                   request: (method, params) => globalThis.mediaBackend.request(method, params),

@@ -11,7 +11,6 @@
  */
 import { EventEmitter } from 'node:events';
 import type { Duplex } from 'node:stream';
-import { StringDecoder } from 'node:string_decoder';
 import { parseProtocolVersion, type ProtocolVersion } from '$shared/protocol-version';
 import { pickNodeCapabilities, type NodeCapabilitySnapshot } from '$shared/node-capabilities';
 import {
@@ -28,6 +27,7 @@ import { assertScopedFileReadSupport } from '$shared/root-file-read-support';
 import { Logger } from '$shared/logger';
 import type { RpcTrafficMessage, RpcTrafficObserver } from './rpc-traffic';
 import { JsonRpcError, type JsonRpcErrorShape } from './json-rpc-errors';
+import { LineDecoder } from './line-decoder';
 import {
   AuthRejectedError,
   type BackendConnectionConfig,
@@ -304,11 +304,7 @@ export class JsonRpcClient extends EventEmitter {
   // (multi-host race only; null for a single-host dial and whenever no socket
   // is connected).
   private connectedVia: ConnectedVia | null = null;
-  // Decoded text awaiting a newline. Raw bytes are run through `decoder` first so
-  // a multi-byte UTF-8 character split across two `data` events reassembles
-  // correctly before we split on '\n'.
-  private buffer = '';
-  private decoder = new StringDecoder('utf8');
+  private lines = new LineDecoder();
   private requestId = 0;
   private reverseSequence = 0;
   private connectionGeneration = 0;
@@ -1483,12 +1479,7 @@ export class JsonRpcClient extends EventEmitter {
 
   private onData(chunk: Buffer | string, incarnation: object): void {
     if (this.socketIncarnation !== incarnation || this.disposed) return;
-    // Decode bytes through the StringDecoder so a multi-byte UTF-8 character
-    // straddling two chunks is held back until its bytes are complete.
-    this.buffer += typeof chunk === 'string' ? chunk : this.decoder.write(chunk);
-    const lines = this.buffer.split('\n');
-    this.buffer = lines.pop() ?? '';
-    for (const line of lines) {
+    for (const line of this.lines.push(chunk)) {
       if (this.socketIncarnation !== incarnation || this.disposed) return;
       const trimmed = line.trim();
       if (!trimmed) continue;
@@ -1770,9 +1761,8 @@ export class JsonRpcClient extends EventEmitter {
     const socket = this.socket;
     this.socket = null;
     this.connectedVia = null;
-    this.buffer = '';
-    // Drop any partially-decoded multi-byte sequence so a reconnect starts clean.
-    this.decoder = new StringDecoder('utf8');
+    // Drop any partial line so a reconnect starts clean.
+    this.lines = new LineDecoder();
     socket.removeAllListeners();
     const close = this.lifecycle?.closes.get(socket);
     if (close) {

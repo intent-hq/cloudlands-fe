@@ -126,6 +126,18 @@ vi.mock('../../features/backend/main/transfer-connections', async (importOrigina
       }
       return actual.withTransferConnection(config as never, fn as never, backendId);
     },
+    openTransferStream: (
+      client: { request: (method: string, params?: unknown) => Promise<unknown> },
+      backendId?: string,
+    ) => ({
+      request: (method: string, params?: unknown) => {
+        transfer.calls.push({ method, params, backendId });
+        return transfer.reply
+          ? Promise.resolve(transfer.reply(params))
+          : client.request(method, params);
+      },
+      close: () => {},
+    }),
     requestRouted: (
       client: {
         getConfig(): { transport: string };
@@ -1018,10 +1030,9 @@ describe('setupWorkspaceFileProtocolHandler', () => {
 
   it('converts only explicit previews from the owning backend and leaves downloads untouched', async () => {
     const original = Buffer.from('HEVC-original');
-    const remote = vi.fn().mockResolvedValue({
-      content: original.toString('base64'),
-      bytesRead: original.length,
-      size: original.length,
+    const remote = vi.fn(async (_method: string, params: { offset: number; length: number }) => {
+      const window = original.subarray(params.offset, params.offset + params.length);
+      return chunk(window, window.length, original.length);
     });
     pooledRequests.set('remote', remote);
     vi.mocked(createVideoPreview).mockResolvedValue(Buffer.from('H264-preview'));
@@ -1195,6 +1206,7 @@ describe('setupWorkspaceFileProtocolHandler', () => {
       );
       expect(res.status).toBe(206);
       expect(res.headers.get('Content-Length')).toBe('480000');
+      expect((await res.arrayBuffer()).byteLength).toBe(480_000);
       expect(remote).not.toHaveBeenCalled();
       expect(transfer.calls.map((c) => c.method)).toEqual(['file.readChunk', 'file.readChunk']);
       expect(transfer.calls[1]).toEqual({
@@ -1222,6 +1234,7 @@ describe('setupWorkspaceFileProtocolHandler', () => {
     const res = await getHandler()(
       appRequest('workspace-file://ws-1/artifacts/demo.mp4', { Range: 'bytes=2-5' }),
     );
+    const body = Buffer.from(await res.arrayBuffer()).toString();
 
     expect(mockRequest).toHaveBeenNthCalledWith(1, 'file.readChunk', {
       workspaceId: 'ws-1',
@@ -1240,7 +1253,7 @@ describe('setupWorkspaceFileProtocolHandler', () => {
     expect(res.headers.get('Content-Range')).toBe('bytes 2-5/10');
     expect(res.headers.get('Content-Length')).toBe('4');
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('app://workspaces');
-    expect(Buffer.from(await res.arrayBuffer()).toString()).toBe('2345');
+    expect(body).toBe('2345');
   });
 
   it('supports WebM suffix ranges without reading outside the selected bytes', async () => {
@@ -1252,12 +1265,13 @@ describe('setupWorkspaceFileProtocolHandler', () => {
     const res = await getHandler()(
       appRequest('workspace-file://ws-1/artifacts/demo.webm', { Range: 'bytes=-3' }),
     );
+    const body = Buffer.from(await res.arrayBuffer()).toString();
 
     expect(mockRequest.mock.calls[1][1]).toMatchObject({ offset: 7, length: 3 });
     expect(res.status).toBe(206);
     expect(res.headers.get('Content-Type')).toBe('video/webm');
     expect(res.headers.get('Content-Range')).toBe('bytes 7-9/10');
-    expect(Buffer.from(await res.arrayBuffer()).toString()).toBe('789');
+    expect(body).toBe('789');
   });
 
   it('rejects invalid and unsatisfiable ranges safely', async () => {
