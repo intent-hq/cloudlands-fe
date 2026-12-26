@@ -268,7 +268,35 @@ if (process.argv.includes('--capability')) {
   });
   expect(begin).toEqual({ ok: true, value: { sessionId: expect.any(String) } });
   sessionId = begin.value.sessionId;
+  installTransferFactory();
 });
+
+function installTransferFactory() {
+  const disposed: ReturnType<typeof vi.fn>[] = [];
+  __setTransferClientFactoryForTesting(() => {
+    let stopped = false;
+    let rejectPending!: (error: Error) => void;
+    const retired = new Promise<never>((_, reject) => {
+      rejectPending = reject;
+    });
+    void retired.catch(() => {});
+    const dispose = vi.fn(() => {
+      stopped = true;
+      rejectPending(new Error('transfer retired'));
+    });
+    disposed.push(dispose);
+    return {
+      on() {},
+      start() {},
+      dispose,
+      request: (method: string, params: unknown) =>
+        stopped
+          ? Promise.reject(new Error('transfer retired'))
+          : Promise.race([getBackendClientForId('backend').request(method, params), retired]),
+    } as unknown as JsonRpcClient;
+  });
+  return disposed;
+}
 afterEach(async () => {
   try {
     await invoke(C.CLOSE, { sessionId });
@@ -292,30 +320,7 @@ afterEach(async () => {
 describe('actual offline media job adoption and cancellation', () => {
   function remoteTransfers() {
     fixture.transport = 'wss';
-    const disposed: ReturnType<typeof vi.fn>[] = [];
-    __setTransferClientFactoryForTesting(() => {
-      let stopped = false;
-      let rejectPending!: (error: Error) => void;
-      const retired = new Promise<never>((_, reject) => {
-        rejectPending = reject;
-      });
-      void retired.catch(() => {});
-      const dispose = vi.fn(() => {
-        stopped = true;
-        rejectPending(new Error('transfer retired'));
-      });
-      disposed.push(dispose);
-      return {
-        on() {},
-        start() {},
-        dispose,
-        request: (method: string, params: unknown) =>
-          stopped
-            ? Promise.reject(new Error('transfer retired'))
-            : Promise.race([getBackendClientForId('backend').request(method, params), retired]),
-      } as unknown as JsonRpcClient;
-    });
-    return disposed;
+    return installTransferFactory();
   }
 
   it('copies a remote original over one transfer connection across all chunks', async () => {
@@ -336,13 +341,12 @@ describe('actual offline media job adoption and cancellation', () => {
     await release(jobId);
   });
 
-  it('keeps local source reads on the existing daemon socket', async () => {
-    const factory = vi.fn(() => {
-      throw new Error('unexpected remote transfer');
-    });
-    __setTransferClientFactoryForTesting(factory);
+  it('routes local UDS source reads over one transfer connection', async () => {
+    const disposed = installTransferFactory();
     const job = await exportJob();
-    expect(factory).not.toHaveBeenCalled();
+    expect(disposed).toHaveLength(1);
+    expect(disposed[0]).toHaveBeenCalledTimes(1);
+    expect(__getActiveTransferCountForTesting()).toBe(0);
     expect(fixture.chunkRequests).toEqual([
       {
         workspaceId: 'workspace',

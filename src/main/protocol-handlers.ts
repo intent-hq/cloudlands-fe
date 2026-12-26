@@ -22,10 +22,13 @@ import { LOCAL_CONNECTION_ID } from '../shared/types/connections';
 import { JsonRpcError } from '../features/backend/main/json-rpc-errors';
 import type { JsonRpcClient } from '../features/backend/main/json-rpc-client';
 import {
+  createStreamTransferRequester,
   requestRouted,
   shouldUseTransferConnection,
   withTransferConnection,
+  type StreamTransferRequester,
 } from '../features/backend/main/transfer-connections';
+import { getWorkspaceRootPath } from '../shared/workspace-root-path';
 import { createVideoPreview } from './utils/video-preview';
 import { WorkspaceMediaCache, type WorkspaceMediaCacheKey } from './utils/workspace-media-cache';
 
@@ -467,6 +470,11 @@ export function setupWorkspaceAssetProtocolHandler() {
     // The legacy local-assets fallback was retired in D6.
     let backendId: string | null = null;
     let fallback: string | null = null;
+    let streamRequester: StreamTransferRequester | null = null;
+    const closeStreamRequester = () => {
+      streamRequester?.close();
+      streamRequester = null;
+    };
     try {
       const resolved = await backendClientForWorkspace(workspaceId, backendIdHint);
       backendId = resolved.backendId;
@@ -495,16 +503,29 @@ export function setupWorkspaceAssetProtocolHandler() {
         'Cache-Control': 'max-age=31536000, immutable', // Immutable saved asset bytes.
         ...(isVideo ? { 'Accept-Ranges': 'bytes', 'Content-Length': String(size) } : {}),
       });
-      const readWindowFor =
-        (targetClient: JsonRpcClient, targetBackendId: string) =>
-        (offset: number, length: number) =>
-          requestRouted<WorkspaceFileChunk & { mimeType: string }>(
-            targetClient,
-            'note.readAssetChunk',
-            { workspaceId, asset: assetId, offset, length },
-            undefined,
-            targetBackendId,
-          );
+      const readWindowFor = (targetClient: JsonRpcClient, targetBackendId: string) => {
+        closeStreamRequester();
+        const config = targetClient.getConfig();
+        const requester = shouldUseTransferConnection('note.readAssetChunk', config)
+          ? createStreamTransferRequester(config, targetBackendId)
+          : null;
+        streamRequester = requester;
+        return (offset: number, length: number) => {
+          const params = { workspaceId, asset: assetId, offset, length };
+          return requester
+            ? requester.request<WorkspaceFileChunk & { mimeType: string }>(
+                'note.readAssetChunk',
+                params,
+              )
+            : targetClient.request<WorkspaceFileChunk & { mimeType: string }>(
+                'note.readAssetChunk',
+                params,
+              );
+        };
+      };
+      let activeReadWindow:
+        | ((offset: number, length: number) => Promise<WorkspaceFileChunk & { mimeType: string }>)
+        | null = null;
       const loadAssetForBackend = async (targetClient: JsonRpcClient, targetBackendId: string) => {
         const cacheKey: WorkspaceMediaCacheKey | null =
           cache && !isVideoAssetId
@@ -530,8 +551,11 @@ export function setupWorkspaceAssetProtocolHandler() {
           if (isVideoAssetId) {
             try {
               request.signal.throwIfAborted();
-              result = await readWindowFor(targetClient, targetBackendId)(0, 1);
+              activeReadWindow = readWindowFor(targetClient, targetBackendId);
+              result = await activeReadWindow(0, 1);
             } catch (error) {
+              closeStreamRequester();
+              activeReadWindow = null;
               if (!(error instanceof JsonRpcError) || error.rpcCode !== -32601) throw error;
               result = (await targetClient.request('note.readAsset', {
                 workspaceId,
@@ -584,6 +608,7 @@ export function setupWorkspaceAssetProtocolHandler() {
       try {
         fetched = await loadAssetForBackend(client, backendId ?? LOCAL_CONNECTION_ID);
       } catch (error) {
+        closeStreamRequester();
         // Wrong-stamp heal: the resolved backend does not know the workspace —
         // retry once from the positively confirmed owner (or rethrow → 404).
         // Kept strictly outside `cache.dedupe` so hinted and unhinted requests
@@ -597,6 +622,7 @@ export function setupWorkspaceAssetProtocolHandler() {
         fetched = await loadAssetForBackend(client, backendId);
       }
       if (fetched.unsupported) {
+        closeStreamRequester();
         if (fetched.emptyBody) return new Response(null, { status: 415 });
         // i18n-ignore (internal protocol response body)
         return new Response('Unsupported media type', {
@@ -608,18 +634,30 @@ export function setupWorkspaceAssetProtocolHandler() {
         });
       }
       const { normalizedMime, isVideo, bytes, size } = fetched;
-      const readWindow = readWindowFor(client, backendId ?? LOCAL_CONNECTION_ID);
-      const body = (start: number, end: number) =>
-        bytes
-          ? bytes.subarray(start, end)
-          : streamVideo(readWindow, request.signal, size, start, end);
+      const readWindow =
+        activeReadWindow ?? readWindowFor(client, backendId ?? LOCAL_CONNECTION_ID);
+      const body = (start: number, end: number) => {
+        if (bytes) {
+          closeStreamRequester();
+          return bytes.subarray(start, end);
+        }
+        if (start === end) {
+          closeStreamRequester();
+          return new Uint8Array(0);
+        }
+        return streamVideo(readWindow, request.signal, size, start, end, closeStreamRequester);
+      };
       const headers = buildAssetHeaders(normalizedMime, isVideo, size);
-      if (request.method === 'HEAD') return new Response(null, { headers });
+      if (request.method === 'HEAD') {
+        closeStreamRequester();
+        return new Response(null, { headers });
+      }
       const rangeHeader = isVideo ? request.headers.get('range') : null;
       if (rangeHeader !== null) {
         const range = parseByteRangeHeader(rangeHeader);
         const start = range?.kind === 'suffix' ? Math.max(size - range.length, 0) : range?.start;
         if (!range || start === undefined || start >= size) {
+          closeStreamRequester();
           return new Response(null, {
             status: 416,
             headers: {
@@ -644,6 +682,7 @@ export function setupWorkspaceAssetProtocolHandler() {
         headers,
       });
     } catch (error) {
+      closeStreamRequester();
       logger.warn('Daemon note.readAsset failed', {
         workspaceId,
         assetId,
@@ -660,6 +699,9 @@ export function setupWorkspaceAssetProtocolHandler() {
 
 /** Decoded bytes requested per daemon `file.readChunk` call (the daemon's 16 MiB cap). */
 export const WORKSPACE_FILE_CHUNK_BYTES = 16 * 1024 * 1024;
+
+/** Chunk size for ranged video streaming over RPC or local disk. */
+const VIDEO_STREAM_CHUNK_BYTES = 512 * 1024;
 
 /** `maxBytes` for `note.readAsset`: the daemon's bounded object reply cap. */
 const ASSET_READ_MAX_BYTES = 480_000;
@@ -697,28 +739,126 @@ function streamVideo(
   size: number,
   start: number,
   end: number,
+  onDone?: () => void,
 ) {
   let offset = start;
   let cancelled = false;
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    signal.removeEventListener('abort', onAbort);
+    onDone?.();
+  };
+  const onAbort = () => {
+    cancelled = true;
+    finish();
+  };
+  if (signal.aborted) {
+    cancelled = true;
+    finish();
+  } else {
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
-        signal.throwIfAborted();
-        if (offset === end) return controller.close();
-        const length = Math.min(512 * 1024, end - offset);
-        const chunk = await read(offset, length);
-        if (cancelled) return;
-        signal.throwIfAborted();
-        const bytes = Buffer.from(chunk.content, 'base64');
-        if (chunk.size !== size || chunk.bytesRead !== length || bytes.length !== length) {
-          throw new Error('Invalid note video chunk');
+        try {
+          signal.throwIfAborted();
+          if (offset === end) {
+            finish();
+            return controller.close();
+          }
+          const length = Math.min(VIDEO_STREAM_CHUNK_BYTES, end - offset);
+          const chunk = await read(offset, length);
+          if (cancelled) {
+            finish();
+            return;
+          }
+          signal.throwIfAborted();
+          const bytes = Buffer.from(chunk.content, 'base64');
+          if (chunk.size !== size || chunk.bytesRead !== length || bytes.length !== length) {
+            throw new Error('Invalid video chunk');
+          }
+          controller.enqueue(bytes);
+          offset += length;
+          if (offset === end) {
+            finish();
+            controller.close();
+          }
+        } catch (error) {
+          finish();
+          throw error;
         }
-        controller.enqueue(bytes);
-        offset += length;
-        if (offset === end) controller.close();
       },
       cancel() {
         cancelled = true;
+        finish();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+function streamLocalFileHandle(
+  handle: fs.promises.FileHandle,
+  signal: AbortSignal,
+  start: number,
+  end: number,
+) {
+  let offset = start;
+  let cancelled = false;
+  let closed = false;
+  const closeHandle = () => {
+    if (closed) return;
+    closed = true;
+    signal.removeEventListener('abort', onAbort);
+    void handle.close().catch(() => {});
+  };
+  const onAbort = () => {
+    cancelled = true;
+    closeHandle();
+  };
+  if (signal.aborted) {
+    cancelled = true;
+    closeHandle();
+  } else {
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          signal.throwIfAborted();
+          if (offset === end) {
+            closeHandle();
+            return controller.close();
+          }
+          const length = Math.min(VIDEO_STREAM_CHUNK_BYTES, end - offset);
+          const buffer = Buffer.allocUnsafe(length);
+          const { bytesRead } = await handle.read(buffer, 0, length, offset);
+          if (cancelled) {
+            closeHandle();
+            return;
+          }
+          signal.throwIfAborted();
+          if (bytesRead !== length) {
+            throw new Error('Workspace video file truncated during read');
+          }
+          controller.enqueue(new Uint8Array(buffer.buffer, buffer.byteOffset, bytesRead));
+          offset += bytesRead;
+          if (offset === end) {
+            closeHandle();
+            controller.close();
+          }
+        } catch (error) {
+          closeHandle();
+          throw error;
+        }
+      },
+      cancel() {
+        cancelled = true;
+        closeHandle();
       },
     },
     { highWaterMark: 0 },
@@ -918,6 +1058,258 @@ export function setupWorkspaceFileProtocolHandler() {
       }
       let client = resolved.client;
       let rescueAttempted = false;
+      const isVideo = mimeType === 'video/mp4' || mimeType === 'video/webm';
+
+      const buildVideoResponse = (
+        size: number,
+        bodyForRange: (start: number, endExclusive: number) => BodyInit,
+        onEarlyReturn?: () => void,
+      ): Response => {
+        const baseHeaders = {
+          ...corsHeaders,
+          'Content-Type': mimeType,
+          'Cache-Control': 'no-cache',
+          'Accept-Ranges': 'bytes',
+        };
+        if (request.method === 'HEAD') {
+          onEarlyReturn?.();
+          return new Response(null, {
+            status: 200,
+            headers: { ...baseHeaders, 'Content-Length': String(size) },
+          });
+        }
+        if (requestedRange) {
+          if (size === 0) {
+            onEarlyReturn?.();
+            return new Response('Range not satisfiable', {
+              status: 416,
+              headers: {
+                ...corsHeaders,
+                'Accept-Ranges': 'bytes',
+                'Content-Range': 'bytes */0',
+              },
+            });
+          }
+          const rangeStart =
+            requestedRange.kind === 'suffix'
+              ? Math.max(size - requestedRange.length, 0)
+              : requestedRange.start;
+          if (rangeStart >= size) {
+            onEarlyReturn?.();
+            return new Response('Range not satisfiable', {
+              status: 416,
+              headers: {
+                ...corsHeaders,
+                'Accept-Ranges': 'bytes',
+                'Content-Range': `bytes */${size}`,
+              },
+            });
+          }
+          const rangeEnd =
+            requestedRange.kind === 'suffix'
+              ? size
+              : Math.min((requestedRange.end ?? size - 1) + 1, size);
+          return new Response(bodyForRange(rangeStart, rangeEnd), {
+            status: 206,
+            headers: {
+              ...baseHeaders,
+              'Content-Length': String(rangeEnd - rangeStart),
+              'Content-Range': `bytes ${rangeStart}-${rangeEnd - 1}/${size}`,
+            },
+          });
+        }
+        if (size === 0) {
+          onEarlyReturn?.();
+          return new Response(new Uint8Array(0), {
+            status: 200,
+            headers: { ...baseHeaders, 'Content-Length': '0' },
+          });
+        }
+        return new Response(bodyForRange(0, size), {
+          status: 200,
+          headers: { ...baseHeaders, 'Content-Length': String(size) },
+        });
+      };
+
+      if (isVideo && !preview) {
+        // Local UDS fast path: stream directly from disk with lexical + realpath
+        // containment so local video playback bypasses JSON-RPC completely.
+        if (client.getConfig().transport === 'uds') {
+          type LocalWorkspaceGetResponse = {
+            workspace?: {
+              path?: unknown;
+              worktreePath?: unknown;
+              repositoryPath?: unknown;
+              isRemote?: unknown;
+              nodeId?: unknown;
+              environmentConfig?: { type?: unknown } | null;
+            };
+          };
+          let wsResponse: LocalWorkspaceGetResponse | null = null;
+          try {
+            request.signal.throwIfAborted();
+            wsResponse = (await client.request('workspace.get', {
+              workspaceId,
+            })) as LocalWorkspaceGetResponse | null;
+          } catch (error) {
+            if (request.signal.aborted) throw error;
+            if (backendIdHint === null && !rescueAttempted) {
+              const rescued = await rescueBackendAfterWorkspaceUnknown(
+                workspaceId,
+                backendId,
+                error,
+              );
+              if (rescued) {
+                rescueAttempted = true;
+                backendId = rescued.backendId;
+                fallback = 'ownership-probe';
+                client = rescued.client;
+              } else if (
+                error instanceof JsonRpcError &&
+                (error.rpcCode === -32602 || error.rpcCode === -32603)
+              ) {
+                throw error;
+              }
+            } else if (
+              error instanceof JsonRpcError &&
+              (error.rpcCode === -32602 || error.rpcCode === -32603)
+            ) {
+              throw error;
+            }
+          }
+          const ws = wsResponse?.workspace;
+          const isLocalWorkspace =
+            client.getConfig().transport === 'uds' &&
+            ws !== undefined &&
+            ws !== null &&
+            ws.isRemote !== true &&
+            ws.environmentConfig?.type !== 'remote' &&
+            !(typeof ws.nodeId === 'string' && ws.nodeId.trim().length > 0);
+          const workspaceRoot = isLocalWorkspace ? getWorkspaceRootPath(ws) : undefined;
+          if (workspaceRoot) {
+            const root = path.resolve(workspaceRoot);
+            const resolvedPath = safeResolvePath(root, filePath);
+            if (!resolvedPath || resolvedPath === root) {
+              throw new WorkspaceFileReadError(404, 'workspace file escapes root');
+            }
+            let realRoot: string | null = null;
+            try {
+              realRoot = await fs.promises.realpath(root);
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+            }
+            if (realRoot !== null) {
+              const realRootPrefix = realRoot.endsWith(path.sep)
+                ? realRoot
+                : `${realRoot}${path.sep}`;
+              const realTarget = await fs.promises.realpath(resolvedPath);
+              if (realTarget === realRoot || !realTarget.startsWith(realRootPrefix)) {
+                throw new WorkspaceFileReadError(404, 'workspace file symlink escapes root');
+              }
+              const preStat = await fs.promises.stat(realTarget);
+              if (!preStat.isFile()) {
+                throw new WorkspaceFileReadError(404, 'workspace file is not a regular file');
+              }
+              const fh = await fs.promises.open(realTarget, 'r');
+              let handleTransferred = false;
+              try {
+                const stat = await fh.stat();
+                if (!stat.isFile()) {
+                  throw new WorkspaceFileReadError(404, 'workspace file is not a regular file');
+                }
+                if (stat.size > WORKSPACE_FILE_MAX_BYTES) {
+                  throw new WorkspaceFileReadError(413, 'File too large');
+                }
+                return buildVideoResponse(
+                  stat.size,
+                  (rangeStart, rangeEnd) => {
+                    handleTransferred = true;
+                    return streamLocalFileHandle(fh, request.signal, rangeStart, rangeEnd);
+                  },
+                  () => {
+                    handleTransferred = true;
+                    void fh.close().catch(() => {});
+                  },
+                );
+              } finally {
+                if (!handleTransferred) void fh.close().catch(() => {});
+              }
+            }
+          }
+        }
+
+        // RPC streaming path (remote backends or non-local workspaces on UDS):
+        // probe size with 1 byte and stream <= 512 KiB chunks over one reusable
+        // transfer connection with idle reclamation and immediate cancel.
+        let videoRequester: StreamTransferRequester | null = null;
+        const closeVideoRequester = () => {
+          videoRequester?.close();
+          videoRequester = null;
+        };
+        const makeVideoChunkRequester = (targetClient: JsonRpcClient, targetBackendId: string) => {
+          closeVideoRequester();
+          const config = targetClient.getConfig();
+          const requester = shouldUseTransferConnection('file.readChunk', config)
+            ? createStreamTransferRequester(config, targetBackendId)
+            : null;
+          videoRequester = requester;
+          return (offset: number, length: number) => {
+            const params = { workspaceId, path: filePath, offset, length };
+            return requester
+              ? requester.request<WorkspaceFileChunk>('file.readChunk', params)
+              : targetClient.request<WorkspaceFileChunk>('file.readChunk', params);
+          };
+        };
+        let requestVideoChunk = makeVideoChunkRequester(client, backendId ?? LOCAL_CONNECTION_ID);
+        let probe: WorkspaceFileChunk;
+        try {
+          request.signal.throwIfAborted();
+          try {
+            probe = await requestVideoChunk(0, 1);
+          } catch (error) {
+            if (backendIdHint !== null || rescueAttempted) throw error;
+            rescueAttempted = true;
+            const rescued = await rescueBackendAfterWorkspaceUnknown(workspaceId, backendId, error);
+            if (!rescued) throw error;
+            backendId = rescued.backendId;
+            fallback = 'ownership-probe';
+            client = rescued.client;
+            requestVideoChunk = makeVideoChunkRequester(client, backendId);
+            probe = await requestVideoChunk(0, 1);
+          }
+          if (
+            !Number.isSafeInteger(probe.size) ||
+            probe.size < 0 ||
+            !Number.isSafeInteger(probe.bytesRead) ||
+            probe.bytesRead < 0 ||
+            probe.bytesRead > 1 ||
+            probe.bytesRead > probe.size ||
+            typeof probe.content !== 'string'
+          ) {
+            throw new WorkspaceFileReadError(404, 'invalid file.readChunk response');
+          }
+          if (probe.size > WORKSPACE_FILE_MAX_BYTES) {
+            throw new WorkspaceFileReadError(413, 'File too large');
+          }
+          return buildVideoResponse(
+            probe.size,
+            (rangeStart, rangeEnd) =>
+              streamVideo(
+                requestVideoChunk,
+                request.signal,
+                probe.size,
+                rangeStart,
+                rangeEnd,
+                closeVideoRequester,
+              ),
+            closeVideoRequester,
+          );
+        } catch (error) {
+          closeVideoRequester();
+          throw error;
+        }
+      }
+
       const chunks: Buffer[] = [];
 
       // Every window rides a transfer connection on a remote backend: even a

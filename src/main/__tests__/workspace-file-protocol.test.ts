@@ -126,6 +126,32 @@ vi.mock('../../features/backend/main/transfer-connections', async (importOrigina
       }
       return actual.withTransferConnection(config as never, fn as never, backendId);
     },
+    createStreamTransferRequester: (_config: { transport: string }, backendId = 'local') => {
+      let opened = false;
+      let closed = false;
+      return {
+        request: <T>(method: string, params?: unknown, options?: { timeoutMs?: number }) => {
+          if (closed) return Promise.reject(new Error('transfer stream closed'));
+          if (!opened) {
+            opened = true;
+            transfer.connections += 1;
+          }
+          transfer.calls.push({ method, params, backendId });
+          if (transfer.reply) return Promise.resolve(transfer.reply(params) as T);
+          const fallback = (pooledRequests.get(backendId) ?? mockRequest) as (
+            method: string,
+            params?: unknown,
+            options?: { timeoutMs?: number },
+          ) => Promise<unknown>;
+          return (
+            options === undefined ? fallback(method, params) : fallback(method, params, options)
+          ) as Promise<T>;
+        },
+        close: () => {
+          closed = true;
+        },
+      };
+    },
     requestRouted: (
       client: {
         getConfig(): { transport: string };
@@ -1018,11 +1044,19 @@ describe('setupWorkspaceFileProtocolHandler', () => {
 
   it('converts only explicit previews from the owning backend and leaves downloads untouched', async () => {
     const original = Buffer.from('HEVC-original');
-    const remote = vi.fn().mockResolvedValue({
-      content: original.toString('base64'),
-      bytesRead: original.length,
-      size: original.length,
-    });
+    const remote = vi
+      .fn()
+      .mockImplementation((method: string, params?: { offset?: number; length?: number }) => {
+        if (method === 'workspace.get') return {};
+        const offset = params?.offset ?? 0;
+        const length = params?.length ?? original.length;
+        const slice = original.subarray(offset, offset + length);
+        return {
+          content: slice.toString('base64'),
+          bytesRead: slice.length,
+          size: original.length,
+        };
+      });
     pooledRequests.set('remote', remote);
     vi.mocked(createVideoPreview).mockResolvedValue(Buffer.from('H264-preview'));
     const handler = getHandler();
@@ -1195,6 +1229,7 @@ describe('setupWorkspaceFileProtocolHandler', () => {
       );
       expect(res.status).toBe(206);
       expect(res.headers.get('Content-Length')).toBe('480000');
+      expect(Buffer.from(await res.arrayBuffer()).byteLength).toBe(480_000);
       expect(remote).not.toHaveBeenCalled();
       expect(transfer.calls.map((c) => c.method)).toEqual(['file.readChunk', 'file.readChunk']);
       expect(transfer.calls[1]).toEqual({
@@ -1213,51 +1248,273 @@ describe('setupWorkspaceFileProtocolHandler', () => {
     }
   });
 
+  it('streams open-ended workspace video seeks in <= 512 KiB chunks over a single transfer connection and stops on cancel (#12029)', async () => {
+    const size = 90 * 1024 * 1024;
+    const remote = bindWorkspaceToBackend('ws-video-seek', 'conn-remote');
+    pooledConfigs.set('conn-remote', {
+      transport: 'wss',
+      host: 'remote.example',
+      port: 5181,
+      token: 't',
+    });
+    transfer.connections = 0;
+    transfer.calls = [];
+    transfer.reply = (params) => {
+      const { offset, length } = params as { offset: number; length: number };
+      const bytesRead = Math.min(length, size - offset);
+      const bytes = Buffer.alloc(bytesRead);
+      for (let i = 0; i < bytesRead; i++) bytes[i] = 48 + ((offset + i) % 10);
+      return chunk(bytes, bytesRead, size);
+    };
+    try {
+      const seekOffset = 50 * 1024 * 1024;
+      const res = await getHandler()(
+        appRequest('workspace-file://ws-video-seek/artifacts/clip.mp4', {
+          Range: `bytes=${seekOffset}-`,
+        }),
+      );
+      expect(res.status).toBe(206);
+      expect(res.headers.get('Content-Range')).toBe(`bytes ${seekOffset}-${size - 1}/${size}`);
+      expect(res.headers.get('Content-Length')).toBe(String(size - seekOffset));
+      // Only the 1-byte size probe ran before the consumer starts pulling chunks.
+      expect(transfer.calls).toHaveLength(1);
+      expect(transfer.calls[0].params).toMatchObject({ offset: 0, length: 1 });
+
+      const reader = res.body!.getReader();
+      const first = await reader.read();
+      expect(first.done).toBe(false);
+      expect(first.value?.byteLength).toBe(512 * 1024);
+      const second = await reader.read();
+      expect(second.done).toBe(false);
+      expect(second.value?.byteLength).toBe(512 * 1024);
+      await reader.cancel();
+
+      // Neither buffered to EOF nor touched the main connection; reused one transfer connection.
+      expect(remote).not.toHaveBeenCalled();
+      expect(transfer.connections).toBe(1);
+      expect(transfer.calls).toHaveLength(3);
+      expect(transfer.calls[1].params).toMatchObject({ offset: seekOffset, length: 512 * 1024 });
+      expect(transfer.calls[2].params).toMatchObject({
+        offset: seekOffset + 512 * 1024,
+        length: 512 * 1024,
+      });
+    } finally {
+      transfer.reply = null;
+      pooledConfigs.delete('conn-remote');
+    }
+  });
+
+  it('routes local UDS workspace video fallback off the main connection when the workspace is remote', async () => {
+    const size = 2 * 1024 * 1024;
+    mockRequest.mockImplementation(async (method: string) => {
+      if (method === 'workspace.get') {
+        return { workspace: { id: 'ws-1', isRemote: true, path: '/remote/ws' } };
+      }
+      throw new Error(`unexpected main-connection call: ${method}`);
+    });
+    transfer.connections = 0;
+    transfer.calls = [];
+    transfer.reply = (params) => {
+      const { offset, length } = params as { offset: number; length: number };
+      const bytesRead = Math.min(length, size - offset);
+      return chunk(Buffer.alloc(bytesRead, 0x42), bytesRead, size);
+    };
+    try {
+      const res = await getHandler()(
+        appRequest('workspace-file://ws-1/artifacts/clip.mp4', { Range: 'bytes=1048576-' }),
+      );
+      expect(res.status).toBe(206);
+      const reader = res.body!.getReader();
+      const first = await reader.read();
+      expect(first.value?.byteLength).toBe(512 * 1024);
+      await reader.cancel();
+
+      // Main connection only handled workspace.get; all file.readChunk traffic rode one transfer connection.
+      expect(mockRequest.mock.calls.map(([m]) => m)).toEqual(['workspace.get']);
+      expect(transfer.connections).toBe(1);
+      expect(transfer.calls.map((c) => c.method)).toEqual(['file.readChunk', 'file.readChunk']);
+    } finally {
+      transfer.reply = null;
+    }
+  });
+
+  it('answers HEAD for workspace-file videos without streaming body bytes', async () => {
+    const remote = bindWorkspaceToBackend('ws-head', 'conn-remote');
+    pooledConfigs.set('conn-remote', {
+      transport: 'wss',
+      host: 'remote.example',
+      port: 5181,
+      token: 't',
+    });
+    transfer.calls = [];
+    transfer.reply = () => chunk(Buffer.from('a'), 1, 12_345);
+    try {
+      const res = await getHandler()(
+        new Request('workspace-file://ws-head/clip.mp4', {
+          method: 'HEAD',
+          headers: { Origin: 'app://workspaces' },
+        }),
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Content-Type')).toBe('video/mp4');
+      expect(res.headers.get('Accept-Ranges')).toBe('bytes');
+      expect(res.headers.get('Content-Length')).toBe('12345');
+      expect((await res.arrayBuffer()).byteLength).toBe(0);
+      expect(remote).not.toHaveBeenCalled();
+      expect(transfer.calls).toHaveLength(1);
+    } finally {
+      transfer.reply = null;
+      pooledConfigs.delete('conn-remote');
+    }
+  });
+
+  describe('local UDS disk fast path for workspace-file videos', () => {
+    let wsDir: string;
+    let outsideDir: string;
+
+    beforeEach(async () => {
+      wsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'intent-ws-video-'));
+      outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), 'intent-ws-outside-'));
+      await fs.mkdir(path.join(wsDir, 'artifacts'), { recursive: true });
+    });
+
+    afterEach(async () => {
+      await fs.rm(wsDir, { recursive: true, force: true });
+      await fs.rm(outsideDir, { recursive: true, force: true });
+    });
+
+    it('streams open-ended seeks directly from local disk in <= 512 KiB chunks with zero file.readChunk RPCs', async () => {
+      const size = 1_200_000;
+      const content = Buffer.alloc(size);
+      for (let i = 0; i < size; i++) content[i] = i % 251;
+      await fs.writeFile(path.join(wsDir, 'artifacts', 'demo.mp4'), content);
+      mockRequest.mockImplementation(async (method: string) => {
+        if (method === 'workspace.get') return { workspace: { id: 'ws-1', worktreePath: wsDir } };
+        throw new Error(`unexpected RPC: ${method}`);
+      });
+      transfer.calls = [];
+
+      const start = 600_000;
+      const res = await getHandler()(
+        appRequest('workspace-file://ws-1/artifacts/demo.mp4', { Range: `bytes=${start}-` }),
+      );
+      expect(res.status).toBe(206);
+      expect(res.headers.get('Content-Type')).toBe('video/mp4');
+      expect(res.headers.get('Accept-Ranges')).toBe('bytes');
+      expect(res.headers.get('Content-Range')).toBe(`bytes ${start}-${size - 1}/${size}`);
+      expect(res.headers.get('Content-Length')).toBe(String(size - start));
+
+      const reader = res.body!.getReader();
+      const first = await reader.read();
+      expect(first.done).toBe(false);
+      expect(first.value?.byteLength).toBe(512 * 1024);
+      expect(Buffer.from(first.value!).equals(content.subarray(start, start + 512 * 1024))).toBe(
+        true,
+      );
+      await reader.cancel();
+
+      expect(mockRequest.mock.calls.map(([m]) => m)).toEqual(['workspace.get']);
+      expect(transfer.calls).toEqual([]);
+    });
+
+    it('serves HEAD and 416 range errors directly from local disk stats', async () => {
+      await fs.writeFile(path.join(wsDir, 'artifacts', 'tiny.webm'), Buffer.from('0123456789'));
+      mockRequest.mockResolvedValue({ workspace: { id: 'ws-1', worktreePath: wsDir } });
+
+      const head = await getHandler()(
+        new Request('workspace-file://ws-1/artifacts/tiny.webm', {
+          method: 'HEAD',
+          headers: { Origin: 'app://workspaces' },
+        }),
+      );
+      expect(head.status).toBe(200);
+      expect(head.headers.get('Content-Type')).toBe('video/webm');
+      expect(head.headers.get('Content-Length')).toBe('10');
+      expect((await head.arrayBuffer()).byteLength).toBe(0);
+
+      const oob = await getHandler()(
+        appRequest('workspace-file://ws-1/artifacts/tiny.webm', { Range: 'bytes=10-' }),
+      );
+      expect(oob.status).toBe(416);
+      expect(oob.headers.get('Content-Range')).toBe('bytes */10');
+    });
+
+    it('fails closed with 404 when a workspace symlink escapes the workspace root without falling back to RPC', async () => {
+      const secretFile = path.join(outsideDir, 'secret.mp4');
+      await fs.writeFile(secretFile, Buffer.from('secret-video'));
+      await fs.symlink(secretFile, path.join(wsDir, 'artifacts', 'escape.mp4'));
+      mockRequest.mockImplementation(async (method: string) => {
+        if (method === 'workspace.get') return { workspace: { id: 'ws-1', worktreePath: wsDir } };
+        throw new Error(`must not fall back to ${method}`);
+      });
+      transfer.calls = [];
+
+      const res = await getHandler()(
+        appRequest('workspace-file://ws-1/artifacts/escape.mp4', { Range: 'bytes=0-' }),
+      );
+      expect(res.status).toBe(404);
+      expect(mockRequest.mock.calls.map(([m]) => m)).toEqual(['workspace.get']);
+      expect(transfer.calls).toEqual([]);
+    });
+  });
+
   it('serves a bounded MP4 byte range with correct playback headers', async () => {
     const allBytes = Buffer.from('0123456789');
-    mockRequest
-      .mockResolvedValueOnce(chunk(allBytes.subarray(0, 1), 1, allBytes.length))
-      .mockResolvedValueOnce(chunk(allBytes.subarray(2, 6), 4, allBytes.length));
+    mockRequest.mockImplementation(
+      async (method: string, params?: { offset?: number; length?: number }) => {
+        if (method === 'workspace.get') return {};
+        const offset = params?.offset ?? 0;
+        const length = params?.length ?? allBytes.length;
+        return chunk(
+          allBytes.subarray(offset, offset + length),
+          Math.min(length, allBytes.length - offset),
+          allBytes.length,
+        );
+      },
+    );
+    transfer.calls = [];
 
     const res = await getHandler()(
       appRequest('workspace-file://ws-1/artifacts/demo.mp4', { Range: 'bytes=2-5' }),
     );
 
-    expect(mockRequest).toHaveBeenNthCalledWith(1, 'file.readChunk', {
-      workspaceId: 'ws-1',
-      path: 'artifacts/demo.mp4',
-      offset: 0,
-      length: 1,
-    });
-    expect(mockRequest).toHaveBeenNthCalledWith(2, 'file.readChunk', {
-      workspaceId: 'ws-1',
-      path: 'artifacts/demo.mp4',
-      offset: 2,
-      length: 4,
-    });
     expect(res.status).toBe(206);
     expect(res.headers.get('Content-Type')).toBe('video/mp4');
     expect(res.headers.get('Content-Range')).toBe('bytes 2-5/10');
     expect(res.headers.get('Content-Length')).toBe('4');
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('app://workspaces');
     expect(Buffer.from(await res.arrayBuffer()).toString()).toBe('2345');
+    expect(transfer.calls.map((c) => c.params)).toEqual([
+      { workspaceId: 'ws-1', path: 'artifacts/demo.mp4', offset: 0, length: 1 },
+      { workspaceId: 'ws-1', path: 'artifacts/demo.mp4', offset: 2, length: 4 },
+    ]);
   });
 
   it('supports WebM suffix ranges without reading outside the selected bytes', async () => {
     const allBytes = Buffer.from('0123456789');
-    mockRequest
-      .mockResolvedValueOnce(chunk(allBytes.subarray(0, 1), 1, allBytes.length))
-      .mockResolvedValueOnce(chunk(allBytes.subarray(7), 3, allBytes.length));
+    mockRequest.mockImplementation(
+      async (method: string, params?: { offset?: number; length?: number }) => {
+        if (method === 'workspace.get') return {};
+        const offset = params?.offset ?? 0;
+        const length = params?.length ?? allBytes.length;
+        return chunk(
+          allBytes.subarray(offset, offset + length),
+          Math.min(length, allBytes.length - offset),
+          allBytes.length,
+        );
+      },
+    );
+    transfer.calls = [];
 
     const res = await getHandler()(
       appRequest('workspace-file://ws-1/artifacts/demo.webm', { Range: 'bytes=-3' }),
     );
 
-    expect(mockRequest.mock.calls[1][1]).toMatchObject({ offset: 7, length: 3 });
     expect(res.status).toBe(206);
     expect(res.headers.get('Content-Type')).toBe('video/webm');
     expect(res.headers.get('Content-Range')).toBe('bytes 7-9/10');
     expect(Buffer.from(await res.arrayBuffer()).toString()).toBe('789');
+    expect(transfer.calls[1].params).toMatchObject({ offset: 7, length: 3 });
   });
 
   it('rejects invalid and unsatisfiable ranges safely', async () => {
@@ -1268,7 +1525,10 @@ describe('setupWorkspaceFileProtocolHandler', () => {
     expect(invalid.status).toBe(416);
     expect(mockRequest).not.toHaveBeenCalled();
 
-    mockRequest.mockResolvedValueOnce(chunk(Buffer.from('x'), 1, 4));
+    mockRequest.mockImplementation(async (method: string) => {
+      if (method === 'workspace.get') return {};
+      return chunk(Buffer.from('x'), 1, 4);
+    });
     const unsatisfiable = await handler(
       appRequest('workspace-file://ws-1/demo.mp4', { Range: 'bytes=4-' }),
     );
@@ -1625,7 +1885,8 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
     };
   }
 
-  it('streams a distant seek on demand and stops on cancellation', async () => {
+  it('streams a distant seek on demand, reuses one transfer connection, and stops on cancellation', async () => {
+    transfer.connections = 0;
     transfer.calls = [];
     mockRequest.mockImplementation(videoChunks(5_000_000_000));
     const res = await getAssetHandler()(
@@ -1635,16 +1896,19 @@ describe('setupWorkspaceAssetProtocolHandler', () => {
     expect(mockRequest).toHaveBeenCalledTimes(1);
     const reader = res.body!.getReader();
     expect((await reader.read()).value?.length).toBe(524288);
+    expect((await reader.read()).value?.length).toBe(524288);
     await reader.cancel();
-    expect(mockRequest).toHaveBeenCalledTimes(2);
+    expect(mockRequest).toHaveBeenCalledTimes(3);
+    expect(transfer.connections).toBe(1);
     expect(transfer.calls.map((c) => c.method)).toEqual([
+      'note.readAssetChunk',
       'note.readAssetChunk',
       'note.readAssetChunk',
     ]);
     expect(mockRequest).toHaveBeenLastCalledWith('note.readAssetChunk', {
       workspaceId: 'ws-1',
       asset: 'movie.mp4',
-      offset: 4000000000,
+      offset: 4000000000 + 524288,
       length: 524288,
     });
   });

@@ -20,11 +20,11 @@
  * disposes its socket and releases its slot.
  *
  * Remote transports route every method in `TRANSFER_METHODS` here, while
- * `LOCAL_UDS_TRANSFER_METHODS` (`note.readAssetChunk`) also ride per-transfer
- * connections on local UDS so parallel bursts of large note asset reads never
- * head-of-line-block the main local socket (intent-hq/intent#11371). Other
- * local UDS transfers keep the single UDS socket (and local disk-copy fast
- * paths such as `file.ipc.ts`).
+ * `LOCAL_UDS_TRANSFER_METHODS` (`note.readAssetChunk`, `file.readChunk`) also
+ * ride per-transfer connections on local UDS so parallel bursts of large media
+ * or chunk reads never head-of-line-block the main local socket
+ * (intent-hq/intent#11371, intent-hq/intent#12029). Local disk-copy fast paths
+ * in `file.ipc.ts` check `config.transport === 'uds'` directly.
  */
 import { isScopedFileRead } from '$shared/root-file-read-support';
 import { Logger } from '$shared/logger';
@@ -63,6 +63,22 @@ export const TRANSFER_REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
  * commit/abort fall back to a one-shot connection.
  */
 export const SESSION_LEASE_IDLE_TTL_MS = 15 * 60 * 1000;
+
+/**
+ * @internal Idle timeout before a streaming transfer requester releases its
+ * socket and pool slot so paused video streams do not starve
+ * `MAX_TRANSFER_CONNECTIONS`.
+ */
+export const STREAM_TRANSFER_IDLE_MS = 2_000;
+
+export interface StreamTransferRequester {
+  request<T = unknown>(
+    method: string,
+    params?: unknown,
+    options?: { timeoutMs?: number },
+  ): Promise<T>;
+  close(): void;
+}
 
 /**
  * A leased transfer connection: a dedicated request-only JsonRpcClient plus
@@ -151,13 +167,33 @@ function settleSession(uploadId: string, session: SessionLease): void {
   uploadLeases.delete(uploadId);
 }
 
-function acquireSlot(backendId: string): Promise<void> {
+function acquireSlot(backendId: string, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new Error('transfer connection aborted'));
+  }
   if (activeCount < MAX_TRANSFER_CONNECTIONS) {
     activeCount += 1;
     return Promise.resolve();
   }
   return new Promise<void>((resolve, reject) => {
-    slotWaiters.push({ backendId, resolve, reject });
+    const onAbort = () => {
+      const idx = slotWaiters.indexOf(waiter);
+      if (idx !== -1) slotWaiters.splice(idx, 1);
+      reject(new Error('transfer connection aborted'));
+    };
+    const waiter = {
+      backendId,
+      resolve: () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      reject: (error: Error) => {
+        signal?.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    slotWaiters.push(waiter);
   });
 }
 
@@ -182,9 +218,14 @@ function releaseSlot(): void {
 export async function acquireTransferConnection(
   config: BackendConnectionConfig,
   backendId: string = LOCAL_CONNECTION_ID,
+  signal?: AbortSignal,
 ): Promise<TransferConnectionLease> {
   const generation = disposeGenerations.get(backendId) ?? 0;
-  await acquireSlot(backendId);
+  await acquireSlot(backendId, signal);
+  if (signal?.aborted) {
+    releaseSlot();
+    throw new Error('transfer connection aborted');
+  }
   if (generation !== (disposeGenerations.get(backendId) ?? 0)) {
     // A dispose landed while we waited (a settling lease handed us its slot
     // in the same tick the backend was torn down) — do not open a
@@ -233,6 +274,106 @@ export async function withTransferConnection<T>(
 }
 
 /**
+ * Reusable transfer-connection requester for sequential streaming reads (e.g.
+ * ranged video playback): holds one transfer lease across active chunks and
+ * releases it after `idleMs` of inactivity (or immediately on `close()` or
+ * error) so paused streams never starve `MAX_TRANSFER_CONNECTIONS`.
+ */
+export function createStreamTransferRequester(
+  config: BackendConnectionConfig,
+  backendId: string = LOCAL_CONNECTION_ID,
+  idleMs: number = STREAM_TRANSFER_IDLE_MS,
+): StreamTransferRequester {
+  let lease: TransferConnectionLease | null = null;
+  let acquiring: Promise<TransferConnectionLease> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let inFlight = 0;
+  let closed = false;
+  const abortController = new AbortController();
+
+  const clearIdleTimer = () => {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+
+  const releaseLease = () => {
+    clearIdleTimer();
+    const active = lease;
+    lease = null;
+    active?.release();
+  };
+
+  const scheduleIdleRelease = () => {
+    clearIdleTimer();
+    if (closed || !lease || inFlight > 0) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (inFlight === 0) releaseLease();
+    }, idleMs);
+    idleTimer.unref?.();
+  };
+
+  const ensureLease = async (): Promise<TransferConnectionLease> => {
+    if (closed) throw new Error('transfer stream closed');
+    if (lease) return lease;
+    if (!acquiring) {
+      const pending = acquireTransferConnection(config, backendId, abortController.signal).then(
+        (acquired) => {
+          if (acquiring === pending) acquiring = null;
+          if (closed) {
+            acquired.release();
+            throw new Error('transfer stream closed');
+          }
+          lease = acquired;
+          return acquired;
+        },
+        (error) => {
+          if (acquiring === pending) acquiring = null;
+          throw error;
+        },
+      );
+      acquiring = pending;
+    }
+    return acquiring;
+  };
+
+  return {
+    async request<T = unknown>(
+      method: string,
+      params?: unknown,
+      options?: { timeoutMs?: number },
+    ): Promise<T> {
+      if (closed) throw new Error('transfer stream closed');
+      clearIdleTimer();
+      const active = await ensureLease();
+      if (closed) {
+        releaseLease();
+        throw new Error('transfer stream closed');
+      }
+      inFlight += 1;
+      try {
+        return await active.request<T>(method, params, options);
+      } catch (error) {
+        if (lease === active) releaseLease();
+        throw error;
+      } finally {
+        inFlight -= 1;
+        if (closed) releaseLease();
+        else scheduleIdleRelease();
+      }
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      abortController.abort();
+      releaseLease();
+    },
+  };
+}
+
+/**
  * The bulk-payload methods that ride a per-transfer connection on remote
  * backends: attachment placement/upload, the chunked downloads
  * (`file.readChunk`, `git.showFileChunk`, `note.readAssetChunk`, up to a
@@ -272,12 +413,10 @@ const TRANSFER_METHODS = new Set([
 
 /**
  * Bulk methods that also ride per-transfer connections over local UDS/named
- * pipes. Unlike `file.placeAttachment` and `file.readChunk` (which have
- * same-host filesystem fast paths on local UDS), `note.readAssetChunk` always
- * crosses the daemon socket and can fire in parallel bursts (e.g. embedded
- * note videos, intent-hq/intent#11371).
+ * pipes so large media or chunk reads never head-of-line-block the main local
+ * socket (intent-hq/intent#11371, intent-hq/intent#12029).
  */
-const LOCAL_UDS_TRANSFER_METHODS = new Set(['note.readAssetChunk']);
+const LOCAL_UDS_TRANSFER_METHODS = new Set(['note.readAssetChunk', 'file.readChunk']);
 
 /** Whether `method` is a bulk-transfer call that should route here. */
 export function isTransferMethod(method: string): boolean {

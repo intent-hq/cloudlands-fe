@@ -15,6 +15,7 @@ import {
   __resetTransferConnectionsForTesting,
   __setTransferClientFactoryForTesting,
   acquireTransferConnection,
+  createStreamTransferRequester,
   disposeAllTransferConnections,
   disposeTransferConnectionsForBackend,
   isTransferMethod,
@@ -23,6 +24,7 @@ import {
   requestRouted,
   SESSION_LEASE_IDLE_TTL_MS,
   shouldUseTransferConnection,
+  STREAM_TRANSFER_IDLE_MS,
   TRANSFER_REQUEST_TIMEOUT_MS,
   withTransferConnection,
 } from './transfer-connections';
@@ -136,13 +138,13 @@ describe('isTransferMethod', () => {
 });
 
 describe('shouldUseTransferConnection', () => {
-  it('routes transfer methods on remote transports and routes note.readAssetChunk on local UDS too', () => {
+  it('routes transfer methods on remote transports and routes bulk chunk reads on local UDS too', () => {
     const udsConfig: BackendConnectionConfig = { transport: 'uds', socketPath: '/tmp/i.sock' };
     expect(shouldUseTransferConnection('file.placeAttachment', wssConfig)).toBe(true);
     expect(shouldUseTransferConnection('file.attachmentUpload.chunk', wssConfig)).toBe(true);
     expect(shouldUseTransferConnection('note.readAssetChunk', wssConfig)).toBe(true);
     expect(shouldUseTransferConnection('note.readAssetChunk', udsConfig)).toBe(true);
-    expect(shouldUseTransferConnection('file.readChunk', udsConfig)).toBe(false);
+    expect(shouldUseTransferConnection('file.readChunk', udsConfig)).toBe(true);
     expect(shouldUseTransferConnection('file.placeAttachment', udsConfig)).toBe(false);
     expect(shouldUseTransferConnection('file.attachmentUpload.chunk', udsConfig)).toBe(false);
     expect(shouldUseTransferConnection('host.status', wssConfig)).toBe(false);
@@ -178,7 +180,7 @@ describe('requestRouted', () => {
     expect(sockets).toHaveLength(1);
   });
 
-  it('routes note.readAssetChunk off the local UDS main socket while keeping other UDS reads local', async () => {
+  it('routes note.readAssetChunk and file.readChunk off the local UDS main socket while keeping other UDS reads local', async () => {
     const { sockets } = installFakeFactory();
     const main = {
       getConfig: (): BackendConnectionConfig => ({ transport: 'uds', socketPath: '/tmp/i.sock' }),
@@ -198,11 +200,25 @@ describe('requestRouted', () => {
     await expect(assetChunk).resolves.toEqual({ content: 'AA==', bytesRead: 1, size: 1 });
     expect(sockets[0].destroyed).toBe(true);
 
-    await expect(requestRouted(main as never, 'file.readChunk', {})).resolves.toEqual({
-      via: 'main',
-      method: 'file.readChunk',
+    const fileChunk = requestRouted(main as never, 'file.readChunk', {
+      workspaceId: 'ws-1',
+      path: 'clip.mp4',
+      offset: 0,
+      length: 1024,
     });
-    expect(sockets).toHaveLength(1);
+    await flush();
+    expect(sockets).toHaveLength(2);
+    expect(JSON.parse(sockets[1].writes[0]).method).toBe('file.readChunk');
+    expect(main.request).not.toHaveBeenCalled();
+    respondLast(sockets[1], { content: 'AQ==', bytesRead: 1, size: 1 });
+    await expect(fileChunk).resolves.toEqual({ content: 'AQ==', bytesRead: 1, size: 1 });
+    expect(sockets[1].destroyed).toBe(true);
+
+    await expect(requestRouted(main as never, 'file.read', {})).resolves.toEqual({
+      via: 'main',
+      method: 'file.read',
+    });
+    expect(sockets).toHaveLength(2);
   });
 });
 
@@ -724,4 +740,109 @@ describe.each(['file.read', 'file.readChunk'])('registered-root %s transfers', (
       expect(__getActiveTransferCountForTesting()).toBe(0);
     },
   );
+});
+
+describe('createStreamTransferRequester', () => {
+  it('reuses one transfer connection across sequential chunk reads and closes on idle', async () => {
+    vi.useFakeTimers();
+    const { sockets } = installFakeFactory();
+    const requester = createStreamTransferRequester(wssConfig, 'remote-1');
+
+    const p1 = requester.request('file.readChunk', {
+      workspaceId: 'ws',
+      path: 'a.mp4',
+      offset: 0,
+      length: 512,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
+    respondLast(sockets[0], { content: 'AA==', bytesRead: 1, size: 10 });
+    await expect(p1).resolves.toEqual({ content: 'AA==', bytesRead: 1, size: 10 });
+    expect(__getActiveTransferCountForTesting()).toBe(1);
+
+    const p2 = requester.request('file.readChunk', {
+      workspaceId: 'ws',
+      path: 'a.mp4',
+      offset: 1,
+      length: 512,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
+    respondLast(sockets[0], { content: 'AQ==', bytesRead: 1, size: 10 });
+    await expect(p2).resolves.toEqual({ content: 'AQ==', bytesRead: 1, size: 10 });
+
+    // Idle expiry releases the socket and pool slot so paused videos do not starve the pool.
+    await vi.advanceTimersByTimeAsync(STREAM_TRANSFER_IDLE_MS);
+    expect(sockets[0].destroyed).toBe(true);
+    expect(__getActiveTransferCountForTesting()).toBe(0);
+
+    // Resuming playback transparently opens a fresh transfer connection.
+    const p3 = requester.request('file.readChunk', {
+      workspaceId: 'ws',
+      path: 'a.mp4',
+      offset: 2,
+      length: 512,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(2);
+    respondLast(sockets[1], { content: 'Ag==', bytesRead: 1, size: 10 });
+    await expect(p3).resolves.toEqual({ content: 'Ag==', bytesRead: 1, size: 10 });
+
+    requester.close();
+    expect(sockets[1].destroyed).toBe(true);
+    expect(__getActiveTransferCountForTesting()).toBe(0);
+  });
+
+  it('immediately releases the slot on close and never leaks a slot while queued behind full pool', async () => {
+    const { sockets } = installFakeFactory();
+    const blockers = await Promise.all(
+      Array.from({ length: MAX_TRANSFER_CONNECTIONS }, () =>
+        acquireTransferConnection(wssConfig, 'remote-1'),
+      ),
+    );
+    expect(__getActiveTransferCountForTesting()).toBe(MAX_TRANSFER_CONNECTIONS);
+
+    const requester = createStreamTransferRequester(wssConfig, 'remote-1');
+    const pending = requester
+      .request('file.readChunk', { workspaceId: 'ws', path: 'a.mp4', offset: 0, length: 1 })
+      .catch((error) => error);
+
+    requester.close();
+    for (const lease of blockers) lease.release();
+    await flush();
+
+    expect(await pending).toBeInstanceOf(Error);
+    expect(__getActiveTransferCountForTesting()).toBe(0);
+    expect(sockets).toHaveLength(MAX_TRANSFER_CONNECTIONS);
+  });
+
+  it('drops a failed lease so the next request acquires a fresh connection', async () => {
+    const { sockets } = installFakeFactory();
+    const requester = createStreamTransferRequester(wssConfig, 'remote-1');
+
+    const failed = requester
+      .request('file.readChunk', { workspaceId: 'ws', path: 'a.mp4', offset: 0, length: 1 })
+      .catch((error) => error);
+    await flush();
+    const req = JSON.parse(sockets[0].writes[0]);
+    sockets[0].receive(
+      `${JSON.stringify({ jsonrpc: '2.0', id: req.id, error: { code: -32603, message: 'boom' } })}\n`,
+    );
+    expect(await failed).toBeInstanceOf(Error);
+    expect(sockets[0].destroyed).toBe(true);
+    expect(__getActiveTransferCountForTesting()).toBe(0);
+
+    const next = requester.request('file.readChunk', {
+      workspaceId: 'ws',
+      path: 'a.mp4',
+      offset: 0,
+      length: 1,
+    });
+    await flush();
+    expect(sockets).toHaveLength(2);
+    respondLast(sockets[1], { content: 'AA==', bytesRead: 1, size: 1 });
+    await expect(next).resolves.toEqual({ content: 'AA==', bytesRead: 1, size: 1 });
+    requester.close();
+    expect(__getActiveTransferCountForTesting()).toBe(0);
+  });
 });

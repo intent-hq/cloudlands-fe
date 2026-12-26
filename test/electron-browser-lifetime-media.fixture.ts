@@ -67,6 +67,10 @@ test.describe('native Markdown media routes', () => {
                   backendId: 'local',
                   request: (method, params) => globalThis.mediaBackend.request(method, params),
                   release() {},
+                });
+                export const createStreamTransferRequester = () => ({
+                  request: (method, params) => globalThis.mediaBackend.request(method, params),
+                  close() {},
                 });`;
           },
         },
