@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.500.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.499.3...v2.500.0) (2026-12-26)
+
+
+### 🚀 Features
+
+* **appearance:** remove auto-hide menu bar setting on Windows ([#6229](https://github.com/intent-hq/cloudlands-fe/issues/6229)) ([d682a40](https://github.com/intent-hq/cloudlands-fe/commit/d682a400330554a0a6c68647b840851933ecdb3a))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.557 ([#6231](https://github.com/intent-hq/cloudlands-fe/issues/6231)) ([7527ae8](https://github.com/intent-hq/cloudlands-fe/commit/7527ae87fe2d5462da3fea0250306b9fde496577))
+
 ## [2.499.3](https://github.com/intent-hq/cloudlands-fe/compare/v2.499.2...v2.499.3) (2026-12-25)
 
 
