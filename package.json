@@ -123,6 +123,7 @@
     "test:playwright:manual:baseline": "playwright test --config=playwright.manual.config.ts test/current-main-baseline.spec.ts",
     "test:playwright:manual:browser-lifetime": "playwright test --config=playwright.manual.config.ts test/electron-browser-lifetime.spec.ts",
     "test:playwright:manual:passkeys": "playwright test --config=playwright.manual.config.ts test/electron-passkeys.spec.ts",
+    "test:playwright:manual:video-torture": "playwright test --config=playwright.manual.config.ts test/electron-video-torture.spec.ts",
     "test:ct": "node scripts/run-ct-tests.mjs",
     "test:ct:changed-repeat": "node scripts/ct-changed-repeat.mjs",
     "test:ct:full": "node scripts/run-ct-full.mjs",

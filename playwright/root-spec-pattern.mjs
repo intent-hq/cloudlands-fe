@@ -28,6 +28,7 @@ export const ROOT_IGNORED_SPEC_NAMES = [
   'electron-cloud-tenants.spec.ts',
   'electron-intent-apps.spec.ts',
   'electron-passkeys.spec.ts',
+  'electron-video-torture.spec.ts',
 ];
 export const ROOT_TEST_IGNORE = ROOT_IGNORED_SPEC_NAMES.map((name) => `**/${name}`);
 

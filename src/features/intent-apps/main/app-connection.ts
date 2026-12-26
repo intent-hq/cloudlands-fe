@@ -11,8 +11,8 @@
  * `AppDisconnectedError` and the host decides what happens next.
  */
 import type { Duplex } from 'stream';
-import { StringDecoder } from 'string_decoder';
 import type { IntentAppSession } from '../../../shared/intent-apps/intent-apps-types';
+import { LineDecoder } from '../../backend/main/line-decoder';
 import { AppDisconnectedError, AppRpcError } from './app-bridge';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -27,8 +27,7 @@ interface Pending {
 export class AppConnection {
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
-  private readonly decoder = new StringDecoder('utf8');
-  private buffer = '';
+  private readonly lines = new LineDecoder();
   private closed = false;
   private readonly closeListeners = new Set<() => void>();
 
@@ -135,10 +134,7 @@ export class AppConnection {
 
   private onData(chunk: Buffer | string): void {
     if (this.closed) return;
-    this.buffer += typeof chunk === 'string' ? chunk : this.decoder.write(chunk);
-    const lines = this.buffer.split('\n');
-    this.buffer = lines.pop() ?? '';
-    for (const line of lines) {
+    for (const line of this.lines.push(chunk)) {
       const trimmed = line.trim();
       if (!trimmed) continue;
       let message: { id?: unknown; result?: unknown; error?: unknown; method?: unknown };

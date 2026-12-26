@@ -275,7 +275,9 @@ const TRANSFER_METHODS = new Set([
  * pipes. Unlike `file.placeAttachment` and `file.readChunk` (which have
  * same-host filesystem fast paths on local UDS), `note.readAssetChunk` always
  * crosses the daemon socket and can fire in parallel bursts (e.g. embedded
- * note videos, intent-hq/intent#11371).
+ * note videos, intent-hq/intent#11371). Do not add `file.readChunk`: downloads
+ * use {@link shouldUseTransferConnection} to pick the local disk copy, and
+ * workspace video opts in through {@link openTransferStream}.
  */
 const LOCAL_UDS_TRANSFER_METHODS = new Set(['note.readAssetChunk']);
 
@@ -426,6 +428,65 @@ export function requestRouted<T = unknown>(
   return options === undefined
     ? client.request<T>(method, params)
     : client.request<T>(method, params, options);
+}
+
+/** How long a {@link TransferStream} keeps its connection between reads. */
+const TRANSFER_STREAM_IDLE_MS = 1_000;
+
+/**
+ * Sequential reads of one streamed object over a transfer connection, on every
+ * transport. The connection is reused while the consumer keeps reading, so a
+ * remote stream does not pay a TLS handshake per window, and its slot is given
+ * back when the consumer pauses or another transfer is waiting.
+ */
+export interface TransferStream {
+  request<T = unknown>(method: string, params?: unknown): Promise<T>;
+  /** Drop the connection, rejecting a read in flight. Idempotent. */
+  close(): void;
+}
+
+export function openTransferStream(
+  client: Pick<JsonRpcClient, 'request' | 'getConfig'>,
+  backendId: string = LOCAL_CONNECTION_ID,
+): TransferStream {
+  let lease: TransferConnectionLease | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
+  const release = () => {
+    clearTimeout(idleTimer);
+    lease?.release();
+    lease = null;
+  };
+  return {
+    async request<T>(method: string, params?: unknown): Promise<T> {
+      if (closed) throw new Error('transfer stream closed');
+      clearTimeout(idleTimer);
+      if (!lease) {
+        const acquired = await acquireTransferConnection(client.getConfig(), backendId);
+        if (closed) {
+          acquired.release();
+          throw new Error('transfer stream closed');
+        }
+        lease = acquired;
+      }
+      try {
+        const result = await lease.request<T>(method, params);
+        if (slotWaiters.length > 0) release();
+        else {
+          idleTimer = setTimeout(release, TRANSFER_STREAM_IDLE_MS);
+          idleTimer.unref?.();
+        }
+        return result;
+      } catch (error) {
+        release();
+        throw error;
+      }
+    },
+    close() {
+      closed = true;
+      release();
+    },
+  };
 }
 
 /** Dispose transfer sockets owned by one backend without disturbing other backends. */
