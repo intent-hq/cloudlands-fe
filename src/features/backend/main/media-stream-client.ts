@@ -9,7 +9,6 @@
  */
 import http from 'node:http';
 import https from 'node:https';
-import type net from 'node:net';
 import type tls from 'node:tls';
 
 import { isTcAddress } from '$shared/tc-address';
@@ -59,6 +58,9 @@ export interface OpenedMediaHttpStream {
   statusCode: number;
   headers: http.IncomingHttpHeaders;
   stream: http.IncomingMessage;
+  /** Release listeners after normal completion without destroying a reusable keep-alive socket. */
+  release: () => void;
+  /** Abort/destroy the underlying HTTP stream and request (for errors, aborts, or cancellation). */
   cleanup: () => void;
 }
 
@@ -76,7 +78,6 @@ const FORWARDED_RESPONSE_HEADERS = [
   'x-content-type-options',
   'content-security-policy',
   'referrer-policy',
-  'cross-origin-resource-policy',
 ] as const;
 
 interface CachedTicket {
@@ -85,7 +86,33 @@ interface CachedTicket {
   expiresAtMs: number;
 }
 
+interface CachedPinnedAgent {
+  backendId: string;
+  fingerprint: string;
+  agent: https.Agent;
+}
+
 const ticketCache = new Map<string, CachedTicket>();
+const pinnedAgentCache = new Map<string, CachedPinnedAgent>();
+
+function getPinnedHttpsAgent(backendId: string, expectedFingerprint: string): https.Agent {
+  const existing = pinnedAgentCache.get(backendId);
+  if (existing && existing.fingerprint === expectedFingerprint) {
+    return existing.agent;
+  }
+  if (existing) {
+    existing.agent.destroy();
+    pinnedAgentCache.delete(backendId);
+  }
+  class PinnedHttpsAgent extends https.Agent {
+    override createConnection(options: tls.ConnectionOptions): tls.TLSSocket {
+      return pinnedTlsConnect({ ...options, rejectUnauthorized: false }, expectedFingerprint);
+    }
+  }
+  const agent = new PinnedHttpsAgent({ keepAlive: true, maxSockets: 8 });
+  pinnedAgentCache.set(backendId, { backendId, fingerprint: expectedFingerprint, agent });
+  return agent;
+}
 
 function ticketCacheKey(backendId: string, workspaceId: string, source: MediaTicketSource): string {
   return JSON.stringify(
@@ -95,14 +122,21 @@ function ticketCacheKey(backendId: string, workspaceId: string, source: MediaTic
   );
 }
 
-/** Evict cached media tickets (all backends or a single backend id). */
+/** Evict cached media tickets and pooled pinned HTTPS agents (all backends or a single backend id). */
 export function clearMediaTicketCache(backendId?: string): void {
   if (!backendId) {
     ticketCache.clear();
+    for (const entry of pinnedAgentCache.values()) entry.agent.destroy();
+    pinnedAgentCache.clear();
     return;
   }
   for (const [key, entry] of ticketCache) {
     if (entry.backendId === backendId) ticketCache.delete(key);
+  }
+  const agentEntry = pinnedAgentCache.get(backendId);
+  if (agentEntry) {
+    agentEntry.agent.destroy();
+    pinnedAgentCache.delete(backendId);
   }
 }
 
@@ -158,6 +192,13 @@ function sendHttpRequest(
     let responseStream: http.IncomingMessage | null = null;
     let extraTeardown: (() => void) | undefined;
 
+    const release = () => {
+      if (cleaned) return;
+      cleaned = true;
+      signal?.removeEventListener('abort', onAbort);
+      extraTeardown?.();
+    };
+
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
@@ -181,6 +222,9 @@ function sendHttpRequest(
 
     try {
       const started = dial((res) => {
+        // Clear the connect/response-header timeout once headers arrive so a
+        // paused video stream is never killed by an idle socket timeout.
+        clientReq?.setTimeout(0);
         if (settled) {
           res.destroy();
           return;
@@ -195,20 +239,18 @@ function sendHttpRequest(
           statusCode: res.statusCode ?? 502,
           headers: res.headers,
           stream: res,
+          release,
           cleanup,
         });
       });
       clientReq = started.req;
       extraTeardown = started.teardown;
       clientReq.setTimeout(MEDIA_CONNECT_TIMEOUT_MS, () => {
+        if (settled) return;
         const timeoutErr = new Error('Media HTTP request timed out');
-        if (!settled) {
-          settled = true;
-          cleanup();
-          reject(timeoutErr);
-        } else {
-          cleanup();
-        }
+        settled = true;
+        cleanup();
+        reject(timeoutErr);
       });
       clientReq.once('error', (error) => {
         if (!settled) {
@@ -321,13 +363,7 @@ async function openOverTransport(
               method: req.method,
               path: mediaPath,
               headers,
-              rejectUnauthorized: false,
-              agent: false,
-              createConnection: ((options: tls.ConnectionOptions) =>
-                pinnedTlsConnect(options, expected)) as unknown as (
-                options: http.ClientRequestArgs,
-                oncreate: (err: Error | null, socket: net.Socket) => void,
-              ) => net.Socket,
+              agent: getPinnedHttpsAgent(backend.backendId, expected),
             },
             onResponse,
           ),
@@ -348,6 +384,12 @@ async function openOverTransport(
         remotePort: port,
         binaryPath,
       });
+      class PinnedTunnelHttpsAgent extends https.Agent {
+        override createConnection(options: tls.ConnectionOptions): tls.TLSSocket {
+          return pinnedTlsConnect({ ...options, rejectUnauthorized: false }, expected);
+        }
+      }
+      const tunnelAgent = new PinnedTunnelHttpsAgent({ keepAlive: false });
       try {
         return await sendHttpRequest(
           (onResponse) => ({
@@ -358,21 +400,19 @@ async function openOverTransport(
                 method: req.method,
                 path: mediaPath,
                 headers,
-                rejectUnauthorized: false,
-                agent: false,
-                createConnection: ((options: tls.ConnectionOptions) =>
-                  pinnedTlsConnect(options, expected)) as unknown as (
-                  options: http.ClientRequestArgs,
-                  oncreate: (err: Error | null, socket: net.Socket) => void,
-                ) => net.Socket,
+                agent: tunnelAgent,
               },
               onResponse,
             ),
-            teardown: () => tunnel.close(),
+            teardown: () => {
+              tunnelAgent.destroy();
+              tunnel.close();
+            },
           }),
           req.signal,
         );
       } catch (error) {
+        tunnelAgent.destroy();
         tunnel.close();
         throw error;
       }
@@ -453,7 +493,8 @@ export async function fetchMediaResponse(
   const headers = pickMediaResponseHeaders(opened.headers, extraHeaders);
   const noBody = req.method === 'HEAD' || opened.statusCode === 204 || opened.statusCode === 304;
   if (noBody) {
-    opened.cleanup();
+    opened.stream.resume();
+    opened.release();
     return new Response(null, { status: opened.statusCode, headers });
   }
 
@@ -472,12 +513,18 @@ export async function fetchMediaResponse(
           if (closed) return;
           closed = true;
           controller.close();
-          opened.cleanup();
+          opened.release();
         });
         opened.stream.once('error', (error) => {
           if (closed) return;
           closed = true;
           controller.error(error);
+          opened.cleanup();
+        });
+        opened.stream.once('close', () => {
+          if (closed) return;
+          closed = true;
+          controller.error(new Error('Media stream closed prematurely'));
           opened.cleanup();
         });
       },

@@ -281,24 +281,35 @@ export async function createIntentWebServer(options: WebServerOptions) {
           signal: controller.signal,
         },
       );
-      const headers = pickMediaResponseHeaders(opened.headers);
+      const headers = pickMediaResponseHeaders(opened.headers, {
+        'cross-origin-resource-policy': 'same-origin',
+      });
       response.writeHead(opened.statusCode, headers);
       if (request.method === 'HEAD' || opened.statusCode === 204 || opened.statusCode === 304) {
-        opened.cleanup();
+        opened.stream.resume();
+        opened.release();
         response.end();
         return;
       }
       await new Promise<void>((resolve) => {
-        const done = () => {
-          opened.cleanup();
+        let finished = false;
+        const finish = (destroyUpstream: boolean) => {
+          if (finished) return;
+          finished = true;
+          if (destroyUpstream) opened.cleanup();
+          else opened.release();
           resolve();
         };
-        opened.stream.once('end', done);
+        opened.stream.once('end', () => finish(false));
         opened.stream.once('error', () => {
           if (!response.destroyed) response.destroy();
-          done();
+          finish(true);
         });
-        response.once('close', done);
+        opened.stream.once('close', () => {
+          if (!opened.stream.complete && !response.destroyed) response.destroy();
+          finish(!opened.stream.complete);
+        });
+        response.once('close', () => finish(!opened.stream.complete));
         opened.stream.pipe(response);
       });
     } catch (error) {
@@ -552,6 +563,7 @@ globalThis.__INTENT_RUNTIME_CONFIG__=Object.freeze({backendId:backend,intentdWsU
             token: text(body, 'token'),
             ...(body.tcAddress ? { tcAddress: text(body, 'tcAddress') } : {}),
           });
+          disposeMediaClient(connection.id);
           server.disconnectBackend?.(connection.id);
           send(res, { connection, switched: false });
           return true;
@@ -560,6 +572,7 @@ globalThis.__INTENT_RUNTIME_CONFIG__=Object.freeze({backendId:backend,intentdWsU
           throw new ApiError(404);
         if (req.method === 'DELETE' && !action) {
           await store.forget(id);
+          disposeMediaClient(id);
           server.disconnectBackend?.(id);
           send(res, { ok: true });
           return true;
@@ -609,6 +622,7 @@ globalThis.__INTENT_RUNTIME_CONFIG__=Object.freeze({backendId:backend,intentdWsU
                   port: targetPort,
                   fingerprint,
                 });
+          disposeMediaClient(id);
           server.disconnectBackend?.(id);
           send(res, { status: 'updated', connection });
           return true;
