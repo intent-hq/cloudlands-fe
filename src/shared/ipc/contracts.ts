@@ -267,6 +267,44 @@ export namespace FileIpc {
   export interface OpenInDefaultAppResponse {
     filePath: string;
   }
+
+  export interface PrintPageImage {
+    /** Base64-encoded PNG bytes for one rendered page. */
+    pngBase64: string;
+    /** Page width in CSS points (72 dpi). */
+    widthPt: number;
+    /** Page height in CSS points (72 dpi). */
+    heightPt: number;
+  }
+
+  export type PrintRequest =
+    | {
+        kind: 'file';
+        workspaceId: WorkspaceId;
+        path?: string;
+        assetId?: string;
+        gitRootId?: string;
+        fileName: string;
+      }
+    | {
+        kind: 'text';
+        content: string;
+        fileName: string;
+      }
+    | {
+        kind: 'html';
+        html: string;
+        fileName: string;
+      }
+    | {
+        kind: 'pages';
+        pages: PrintPageImage[];
+        fileName: string;
+      };
+
+  export interface PrintResponse {
+    printed: boolean;
+  }
 }
 
 // ============================================================================
@@ -314,6 +352,7 @@ export interface IpcContractMap {
     FileIpc.DownloadAttachmentResponse,
   ];
   'file:open-in-default-app': [FileIpc.OpenInDefaultAppRequest, FileIpc.OpenInDefaultAppResponse];
+  'file:print': [FileIpc.PrintRequest, FileIpc.PrintResponse];
   'file:save-markdown': [FileIpc.SaveMarkdownRequest, FileIpc.SaveMarkdownResponse];
   'file:hash': [FileIpc.HashRequest, FileIpc.HashResponse];
   'file:write': [FileIpc.WriteRequest, FileIpc.WriteResponse];

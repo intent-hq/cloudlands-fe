@@ -148,6 +148,7 @@ import PlugIcon from 'phosphor-svelte/lib/PlugIcon';
 import PlusCircleIcon from 'phosphor-svelte/lib/PlusCircleIcon';
 import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
 import PlusMinusIcon from 'phosphor-svelte/lib/PlusMinusIcon';
+import PrinterIcon from 'phosphor-svelte/lib/PrinterIcon';
 import ProhibitIcon from 'phosphor-svelte/lib/ProhibitIcon';
 import PushPinIcon from 'phosphor-svelte/lib/PushPinIcon';
 import PushPinSlashIcon from 'phosphor-svelte/lib/PushPinSlashIcon';
@@ -374,6 +375,7 @@ const iconComponents: Record<string, Component<any>> = {
   plug: PlugIcon,
   plus: PlusIcon,
   'plus-minus': PlusMinusIcon,
+  print: PrinterIcon,
   'puzzle-piece': PuzzlePieceIcon,
   qrcode: QrCodeIcon,
   'quote-left': QuotesIcon,
@@ -604,6 +606,7 @@ export const faPlay = icon('play');
 export const faPlug = icon('plug');
 export const faPlus = icon('plus');
 export const faPlusMinus = icon('plus-minus');
+export const faPrint = icon('print');
 export const faPuzzlePiece = icon('puzzle-piece');
 export const faQrcode = icon('qrcode');
 export const faQuestionCircle = faCircleQuestion;

@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('electron', () => ({
+  BrowserWindow: vi.fn(),
   ipcMain: {
     handle: vi.fn((channel: string, handler: Function) => {
       mocks.handlers.set(channel, handler);

@@ -446,6 +446,47 @@ export const FileOpenInDefaultAppSchema = z
     message: 'Path or assetId is required',
   });
 
+const FilePrintNameSchema = z
+  .string()
+  .min(1, 'File name is required')
+  .max(255, 'File name too long');
+
+const FilePrintPageSchema = z.object({
+  pngBase64: z.string().min(1, 'Page image data is required'),
+  widthPt: z.number().finite().positive('Page width must be positive'),
+  heightPt: z.number().finite().positive('Page height must be positive'),
+});
+
+export const FilePrintSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('file'),
+      workspaceId: z.string().min(1, 'Workspace ID is required'),
+      path: z.string().min(1, 'Path is required').optional(),
+      assetId: WorkspaceAssetIdSchema.optional(),
+      gitRootId: z.string().min(1, 'Git root ID is required').optional(),
+      fileName: FilePrintNameSchema,
+    })
+    .refine((data) => Boolean(data.path || data.assetId), {
+      message: 'Path or assetId is required',
+    }),
+  z.object({
+    kind: z.literal('text'),
+    content: z.string(),
+    fileName: FilePrintNameSchema,
+  }),
+  z.object({
+    kind: z.literal('html'),
+    html: z.string(),
+    fileName: FilePrintNameSchema,
+  }),
+  z.object({
+    kind: z.literal('pages'),
+    pages: z.array(FilePrintPageSchema).min(1, 'At least one page is required'),
+    fileName: FilePrintNameSchema,
+  }),
+]);
+
 export const FileReadDirWithStatsSchema = z.object({
   path: z.string().min(1, 'Path is required'),
 });

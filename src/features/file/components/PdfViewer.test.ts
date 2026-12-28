@@ -552,4 +552,37 @@ describe('PDF viewer recovery, timeout, logging, and open-in-default-app', () =>
     await screen.findByRole('alert');
     expect(screen.queryByRole('button', { name: 'Open in default app' })).toBeNull();
   });
+
+  it('renders a toolbar Print button when onPrint is provided and disables it while printing', async () => {
+    read.mockResolvedValue(new Uint8Array([37, 80, 68, 70]));
+    load.mockImplementation(
+      () =>
+        ({
+          promise: Promise.resolve(document()),
+          destroy: vi.fn().mockResolvedValue(undefined),
+        }) as unknown as ReturnType<typeof loadPdfDocument>,
+    );
+    const onPrint = vi.fn();
+    const first = render(PdfViewer, {
+      workspaceId: 'ws',
+      filePath: 'report.pdf',
+      onPrint,
+      printing: false,
+    });
+
+    const button = await screen.findByRole<HTMLButtonElement>('button', { name: 'Print' });
+    expect(button.disabled).toBe(false);
+    await fireEvent.click(button);
+    expect(onPrint).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    render(PdfViewer, {
+      workspaceId: 'ws',
+      filePath: 'report.pdf',
+      onPrint,
+      printing: true,
+    });
+    const disabledButton = await screen.findByRole<HTMLButtonElement>('button', { name: 'Print' });
+    expect(disabledButton.disabled).toBe(true);
+  });
 });

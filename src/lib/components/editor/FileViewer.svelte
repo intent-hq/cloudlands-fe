@@ -9,6 +9,7 @@
     faArrowsRotate,
     faCopy,
     faCheck,
+    faPrint,
   } from '@fortawesome/free-solid-svg-icons';
   import CodeEditor from './CodeEditor.svelte';
   import FileVideoPreview from './FileVideoPreview.svelte';
@@ -27,6 +28,9 @@
     allowDownload?: boolean;
     onDownload?: () => void;
     downloading?: boolean;
+    allowPrint?: boolean;
+    onPrint?: () => void;
+    printing?: boolean;
   }
 
   let {
@@ -38,6 +42,9 @@
     allowDownload = true,
     onDownload,
     downloading = false,
+    allowPrint = false,
+    onPrint,
+    printing = false,
   }: Props = $props();
 
   // Determine file type from extension
@@ -402,6 +409,19 @@
         >
           <Fa icon={faDownload} size="sm" />
         </Button>
+        {#if onPrint}
+          <Button
+            size="icon"
+            variant="ghost"
+            class="h-7 w-7"
+            onclick={onPrint}
+            disabled={!allowPrint || printing}
+            title={m.editor_fileViewer_print_tooltip()}
+            aria-label={m.editor_fileViewer_print_tooltip()}
+          >
+            <Fa icon={faPrint} size="sm" />
+          </Button>
+        {/if}
         <div class="ml-auto text-xs text-subtle">
           {fileName}
         </div>
@@ -445,6 +465,19 @@
         >
           <Fa icon={faDownload} size="sm" />
         </Button>
+        {#if onPrint}
+          <Button
+            size="icon"
+            variant="ghost"
+            class="h-7 w-7"
+            onclick={onPrint}
+            disabled={!allowPrint || printing}
+            title={m.editor_fileViewer_print_tooltip()}
+            aria-label={m.editor_fileViewer_print_tooltip()}
+          >
+            <Fa icon={faPrint} size="sm" />
+          </Button>
+        {/if}
         <div class="ml-auto text-xs text-subtle">
           {fileName}
         </div>

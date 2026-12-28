@@ -30,3 +30,49 @@ export function workspaceRelativeFilePath(
     return null;
   return segments.join('/');
 }
+
+const ROOT_MEDIA_MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+};
+
+export function rootMediaMimeForPath(filePath: string | null | undefined): string | undefined {
+  const ext = filePath?.split('.').pop()?.toLowerCase() ?? '';
+  return ROOT_MEDIA_MIME_BY_EXT[ext];
+}
+
+export function sanitizeDownloadName(raw: string, fallbackId?: string): string {
+  const cleaned = raw
+    .replace(/[/\\]+/g, '-')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    return fallbackId || 'artifact';
+  }
+  if (fallbackId) {
+    const extMatch = /\.([A-Za-z0-9]{1,12})$/.exec(fallbackId);
+    if (extMatch) {
+      const expectedExt = `.${extMatch[1]}`;
+      if (!cleaned.toLowerCase().endsWith(expectedExt.toLowerCase())) {
+        return `${cleaned}${expectedExt}`;
+      }
+    }
+  }
+  return cleaned;
+}
+
+export function isTextPreviewableMime(mime?: string): boolean {
+  if (!mime) return true;
+  const normalized = mime.toLowerCase();
+  return (
+    normalized.startsWith('text/') ||
+    normalized === 'application/json' ||
+    normalized === 'application/xml' ||
+    normalized === 'image/svg+xml'
+  );
+}

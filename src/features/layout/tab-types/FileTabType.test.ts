@@ -2448,4 +2448,130 @@ describe('FileTabType Redux integration', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.queryByTestId('code-editor')).toBeNull();
   });
+
+  async function printFromMenu() {
+    if (!screen.queryByRole('menuitem', { name: m.layout_fileTab_printFile_label() })) {
+      await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
+    }
+    await fireEvent.click(
+      screen.getByRole('menuitem', { name: m.layout_fileTab_printFile_label() }),
+    );
+  }
+
+  it('prints workspace images and text files from the panel actions menu', async () => {
+    vi.mocked(invoke).mockResolvedValue({ success: true, data: { printed: true } });
+
+    const first = renderFileTab({ ...fileTab, filePath: '/repo/images/shot.png' });
+    await screen.findByTestId('file-viewer');
+    await printFromMenu();
+    expect(invoke).toHaveBeenCalledWith('file:print', {
+      kind: 'file',
+      workspaceId: 'ws-1',
+      path: 'images/shot.png',
+      fileName: 'shot.png',
+    });
+    expect(notify.error).not.toHaveBeenCalled();
+    first.unmount();
+
+    vi.mocked(invoke).mockClear();
+    renderFileTab({ ...fileTab, filePath: 'src/main.ts' });
+    await printFromMenu();
+    expect(invoke).toHaveBeenCalledWith('file:print', {
+      kind: 'text',
+      content: 'console.log("loaded");',
+      fileName: 'main.ts',
+    });
+  });
+
+  it('prints a saved asset image from the panel actions menu', async () => {
+    vi.mocked(backendRequest).mockImplementation(async (method) => {
+      if (method === 'note.readAssetChunk') {
+        return { originalName: 'Architecture.png', content: '', bytesRead: 0, size: 10 };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+    vi.mocked(invoke).mockResolvedValue({ success: true, data: { printed: true } });
+
+    renderFileTab({
+      ...fileTab,
+      id: 'tab-asset-print-png',
+      title: 'Architecture.png',
+      filePath: 'm1-arch.png',
+      data: { assetId: 'm1-arch.png', assetName: 'Architecture.png' },
+    });
+
+    await screen.findByTestId('file-viewer');
+    await printFromMenu();
+    expect(invoke).toHaveBeenCalledWith('file:print', {
+      kind: 'file',
+      workspaceId: 'ws-1',
+      assetId: 'm1-arch.png',
+      fileName: 'Architecture.png',
+    });
+  });
+
+  it('shows Print file for PDF tabs and hides it for videos, binaries, and invalid paths', async () => {
+    const pdfView = renderFileTab({ ...fileTab, filePath: 'docs/spec.pdf' });
+    await screen.findByTestId('pdf-viewer');
+    await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
+    expect(screen.getByRole('menuitem', { name: m.layout_fileTab_printFile_label() })).toBeTruthy();
+    pdfView.unmount();
+
+    const videoView = renderFileTab({ ...fileTab, filePath: '/repo/recordings/clip.mp4' });
+    await screen.findByTestId('file-viewer');
+    await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
+    expect(screen.queryByRole('menuitem', { name: m.layout_fileTab_printFile_label() })).toBeNull();
+    videoView.unmount();
+
+    mockReduxState.files['archive.zip'] = {
+      kind: 'preview-only',
+      localContent: null,
+      originalContent: null,
+      loading: false,
+      saving: false,
+      error: null,
+      isBinary: true,
+      lastUpdated: 0,
+    };
+    const binView = renderFileTab({ ...fileTab, filePath: 'archive.zip' });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
+    expect(screen.queryByRole('menuitem', { name: m.layout_fileTab_printFile_label() })).toBeNull();
+    binView.unmount();
+
+    renderFileTab({ ...fileTab, filePath: '../secret.txt' });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Panel actions' }));
+    expect(screen.queryByRole('menuitem', { name: m.layout_fileTab_printFile_label() })).toBeNull();
+  });
+
+  it('keeps print cancellation quiet, blocks repeats while pending, and surfaces print errors', async () => {
+    let finish!: (result: unknown) => void;
+    vi.mocked(invoke).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+
+    renderFileTab();
+    await printFromMenu();
+    await printFromMenu();
+    expect(invoke).toHaveBeenCalledTimes(1);
+
+    finish({ success: false, canceled: true });
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole('menuitem', { name: m.layout_fileTab_printFile_label() })
+          .getAttribute('aria-disabled'),
+      ).not.toBe('true'),
+    );
+    expect(notify.error).not.toHaveBeenCalled();
+
+    vi.mocked(invoke).mockResolvedValueOnce({
+      success: false,
+      error: { code: 'PRINT_FAILED', message: "Couldn't print: main.ts" },
+    });
+    await printFromMenu();
+    await waitFor(() => expect(notify.error).toHaveBeenCalledWith("Couldn't print: main.ts"));
+  });
 });
