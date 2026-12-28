@@ -2574,4 +2574,31 @@ describe('FileTabType Redux integration', () => {
     await printFromMenu();
     await waitFor(() => expect(notify.error).toHaveBeenCalledWith("Couldn't print: main.ts"));
   });
+
+  it.each(['images/icon.bmp', 'images/favicon.ico', 'images/photo.avif'])(
+    'enables Print file for binary %s and routes it to kind=file',
+    async (filePath) => {
+      mockReduxState.files[filePath] = {
+        kind: 'preview-only',
+        localContent: null,
+        originalContent: null,
+        loading: false,
+        saving: false,
+        error: null,
+        isBinary: true,
+        lastUpdated: 0,
+      };
+      vi.mocked(invoke).mockResolvedValue({ success: true, data: { printed: true } });
+
+      renderFileTab({ ...fileTab, filePath });
+      await printFromMenu();
+
+      expect(invoke).toHaveBeenCalledWith('file:print', {
+        kind: 'file',
+        workspaceId: 'ws-1',
+        path: filePath,
+        fileName: filePath.split('/').pop(),
+      });
+    },
+  );
 });

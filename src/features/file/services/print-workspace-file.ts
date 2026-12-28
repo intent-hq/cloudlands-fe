@@ -12,13 +12,33 @@ const NON_PRINTABLE_MEDIA_RE = /\.(?:mp4|webm|ogg|mov|avi|mp3|wav|m4a|flac)$/i;
 
 const MAX_PRINT_CANVAS_PIXELS = 12_000_000;
 const TARGET_PRINT_SCALE = 2.5;
+const MAX_EMBEDDED_MARKDOWN_IMAGE_BYTES = 32 * 1024 * 1024;
+const BROWSER_PRINT_FALLBACK_CLEANUP_MS = 60_000;
 const PRINT_ROOT_ID = 'intent-print-root';
 const PRINT_STYLE_ATTR = 'data-intent-print-style';
+
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  avif: 'image/avif',
+};
+
+let activeBrowserPrintCleanup: (() => void) | null = null;
 
 type PrintFileResult = IpcResponse<FileIpc.PrintResponse> & {
   canceled?: boolean;
   unsupported?: boolean;
 };
+
+export function isPrintableImagePath(filePath: string | null | undefined): boolean {
+  return !!filePath && PRINTABLE_RASTER_IMAGE_RE.test(filePath);
+}
 
 export function isSvgPath(filePath: string | null | undefined): boolean {
   return !!filePath && SVG_PATH_RE.test(filePath);
@@ -44,6 +64,176 @@ export function extractPrintableMarkdownHtml(container: HTMLElement | null | und
     el.remove();
   }
   return clone.innerHTML;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + chunkSize)));
+  }
+  return btoa(chunks.join(''));
+}
+
+function detectImageMime(pathHint: string, bytes: Uint8Array): string | null {
+  const ext = pathHint.split('.').pop()?.toLowerCase() ?? '';
+  if (IMAGE_MIME_BY_EXT[ext]) return IMAGE_MIME_BY_EXT[ext];
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return 'image/png';
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
+    return 'image/gif';
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    return 'image/bmp';
+  }
+  const head = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, 256));
+  if (/<svg[\s>]/i.test(head)) {
+    return 'image/svg+xml';
+  }
+  return null;
+}
+
+function parseWorkspaceMediaUrl(
+  rawUrl: string,
+  expectedWorkspaceId: string,
+): { kind: 'file'; path: string } | { kind: 'asset'; assetId: string } | null {
+  const match = /^(workspace-file|workspace-asset):\/\/([^/?#]+)\/([^?#]*)(?:[?#].*)?$/i.exec(
+    rawUrl.trim(),
+  );
+  if (!match) return null;
+  const protocol = match[1].toLowerCase();
+  const host = match[2];
+  const rawPathname = match[3];
+  if (host !== expectedWorkspaceId || !rawPathname) return null;
+
+  if (protocol === 'workspace-file') {
+    const rawSegments = rawPathname.split('/');
+    const decoded: string[] = [];
+    for (const seg of rawSegments) {
+      let value: string;
+      try {
+        value = decodeURIComponent(seg);
+      } catch {
+        return null;
+      }
+      if (
+        !value ||
+        value === '.' ||
+        value === '..' ||
+        value.includes('/') ||
+        value.includes('\\') ||
+        value.includes('\0')
+      ) {
+        return null;
+      }
+      decoded.push(value);
+    }
+    return { kind: 'file', path: decoded.join('/') };
+  }
+
+  let assetId: string;
+  try {
+    assetId = decodeURIComponent(rawPathname);
+  } catch {
+    return null;
+  }
+  if (!/^[A-Za-z0-9._-]+$/.test(assetId) || assetId === '.' || assetId === '..') {
+    return null;
+  }
+  return { kind: 'asset', assetId };
+}
+
+async function materializeWorkspaceImagesInHtml(
+  htmlContent: string,
+  workspaceId: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (
+    typeof document === 'undefined' ||
+    (!htmlContent.includes('workspace-file://') && !htmlContent.includes('workspace-asset://'))
+  ) {
+    return htmlContent;
+  }
+
+  const template = document.createElement('template');
+  template.innerHTML = htmlContent;
+  const images = Array.from(template.content.querySelectorAll('img[src]'));
+  if (images.length === 0) return htmlContent;
+
+  const controller = new AbortController();
+  const effectiveSignal = signal ?? controller.signal;
+  const cache = new Map<string, string | null>();
+  let totalBytes = 0;
+
+  for (const img of images) {
+    const rawSrc = img.getAttribute('src');
+    if (!rawSrc) continue;
+    const parsed = parseWorkspaceMediaUrl(rawSrc, workspaceId);
+    if (!parsed) continue;
+
+    const cacheKey = parsed.kind === 'file' ? `file:${parsed.path}` : `asset:${parsed.assetId}`;
+    let dataUrl = cache.get(cacheKey);
+    if (dataUrl === undefined) {
+      try {
+        const bytes =
+          parsed.kind === 'file'
+            ? await readPdf(workspaceId, parsed.path, effectiveSignal)
+            : await readPdf(
+                workspaceId,
+                parsed.assetId,
+                effectiveSignal,
+                undefined,
+                parsed.assetId,
+              );
+        if (totalBytes + bytes.length > MAX_EMBEDDED_MARKDOWN_IMAGE_BYTES) {
+          dataUrl = null;
+        } else {
+          const mime = detectImageMime(
+            parsed.kind === 'file' ? parsed.path : parsed.assetId,
+            bytes,
+          );
+          if (mime) {
+            totalBytes += bytes.length;
+            dataUrl = `data:${mime};base64,${bytesToBase64(bytes)}`;
+          } else {
+            dataUrl = null;
+          }
+        }
+      } catch {
+        dataUrl = null;
+      }
+      cache.set(cacheKey, dataUrl);
+    }
+
+    if (dataUrl) {
+      img.setAttribute('src', dataUrl);
+    }
+  }
+
+  return template.innerHTML;
 }
 
 async function renderPdfPagesForPrint(params: {
@@ -116,6 +306,8 @@ async function renderPdfPagesForPrint(params: {
   }
 }
 
+const IMAGE_LOAD_TIMEOUT_MS = 5_000;
+
 function waitForImages(root: HTMLElement): Promise<void> {
   const images = Array.from(root.querySelectorAll('img'));
   if (images.length === 0) return Promise.resolve();
@@ -128,10 +320,12 @@ function waitForImages(root: HTMLElement): Promise<void> {
             return;
           }
           const done = () => {
+            clearTimeout(timer);
             img.removeEventListener('load', done);
             img.removeEventListener('error', done);
             resolve();
           };
+          const timer = setTimeout(done, IMAGE_LOAD_TIMEOUT_MS);
           img.addEventListener('load', done);
           img.addEventListener('error', done);
         }),
@@ -155,6 +349,7 @@ async function printInBrowserFallback(
     };
   }
 
+  activeBrowserPrintCleanup?.();
   document.getElementById(PRINT_ROOT_ID)?.remove();
   document.querySelector(`style[${PRINT_STYLE_ATTR}]`)?.remove();
 
@@ -236,9 +431,17 @@ async function printInBrowserFallback(
 
   const previousTitle = document.title;
   let cleanedUp = false;
+  let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
   const cleanup = () => {
     if (cleanedUp) return;
     cleanedUp = true;
+    if (fallbackTimer !== null) {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
+    if (activeBrowserPrintCleanup === cleanup) {
+      activeBrowserPrintCleanup = null;
+    }
     window.removeEventListener('afterprint', cleanup);
     document.title = previousTitle;
     root.remove();
@@ -247,17 +450,20 @@ async function printInBrowserFallback(
       URL.revokeObjectURL(payload.src);
     }
   };
+  activeBrowserPrintCleanup = cleanup;
 
   try {
     await waitForImages(root);
     document.title = payload.fileName;
     window.addEventListener('afterprint', cleanup, { once: true });
+    // Keep the print root mounted across asynchronous print dialogs (e.g. Firefox);
+    // fall back to a long safety cleanup only if the browser never fires afterprint.
+    fallbackTimer = setTimeout(cleanup, BROWSER_PRINT_FALLBACK_CLEANUP_MS);
     window.print();
     return { success: true, data: { printed: true } };
-  } finally {
-    // Some headless/non-blocking print environments do not fire afterprint;
-    // yield a macrotask so browsers that print asynchronously finish layout.
-    setTimeout(cleanup, 0);
+  } catch (error) {
+    cleanup();
+    throw error;
   }
 }
 
@@ -281,6 +487,7 @@ export type PrintWorkspaceTarget =
       fileName: string;
       fallbackUrl?: string | null;
       svgContent?: string | null;
+      signal?: AbortSignal;
     }
   | {
       kind: 'text';
@@ -290,9 +497,11 @@ export type PrintWorkspaceTarget =
   | {
       kind: 'html';
       html: string;
+      workspaceId?: string;
       fallbackText?: string;
       isTrustedMarkdown?: boolean;
       fileName: string;
+      signal?: AbortSignal;
     };
 
 /** Print a workspace file, saved asset, or rendered document on desktop or web. */
@@ -359,20 +568,39 @@ export async function printWorkspaceFile(target: PrintWorkspaceTarget): Promise<
           revokeOnCleanup: true,
         });
       }
-      return result;
+      const controller = new AbortController();
+      const bytes = await readPdf(
+        target.workspaceId,
+        relPath ?? target.assetId!,
+        target.signal ?? controller.signal,
+        target.gitRootId,
+        target.assetId,
+      );
+      const mime = detectImageMime(fileName, bytes) ?? 'application/octet-stream';
+      const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+      return await printInBrowserFallback({
+        kind: 'image',
+        src: blobUrl,
+        fileName,
+        revokeOnCleanup: true,
+      });
     }
     return result;
   }
 
   if (target.kind === 'html') {
+    const htmlToPrint =
+      target.isTrustedMarkdown && target.workspaceId
+        ? await materializeWorkspaceImagesInHtml(target.html, target.workspaceId, target.signal)
+        : target.html;
     const result = (await invoke('file:print', {
       kind: 'html',
-      html: target.html,
+      html: htmlToPrint,
       fileName,
     })) as PrintFileResult;
     if (result?.unsupported) {
       if (target.isTrustedMarkdown) {
-        return await printInBrowserFallback({ kind: 'markdown', html: target.html, fileName });
+        return await printInBrowserFallback({ kind: 'markdown', html: htmlToPrint, fileName });
       }
       // Never inject untrusted workspace HTML into the host browser DOM; print escaped source instead.
       return await printInBrowserFallback({

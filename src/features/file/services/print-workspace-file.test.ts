@@ -226,4 +226,104 @@ describe('printWorkspaceFile', () => {
     expect(hasScriptElement).toBe(false);
     expect(printedText).toBe('<h1>Hi</h1>');
   });
+
+  it('materializes workspace-file and workspace-asset images into data URLs before printing Markdown', async () => {
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    readPdfMock.mockResolvedValue(pngBytes);
+    invokeMock.mockResolvedValue({ success: true, data: { printed: true } });
+
+    await printWorkspaceFile({
+      kind: 'html',
+      workspaceId: 'ws-1',
+      isTrustedMarkdown: true,
+      fileName: 'README.md',
+      html: [
+        '<p><img src="workspace-file://ws-1/docs/arch%20diagram.png?v=1" alt="arch"></p>',
+        '<p><img src="workspace-asset://ws-1/m1-shot.png" alt="shot"></p>',
+        '<p><img src="workspace-file://other-ws/secret.png" alt="foreign"></p>',
+        '<p><img src="workspace-file://ws-1/docs/%2e%2e/secret.png" alt="escape"></p>',
+      ].join(''),
+    });
+
+    expect(readPdfMock).toHaveBeenCalledTimes(2);
+    expect(readPdfMock).toHaveBeenNthCalledWith(
+      1,
+      'ws-1',
+      'docs/arch diagram.png',
+      expect.any(AbortSignal),
+    );
+    expect(readPdfMock).toHaveBeenNthCalledWith(
+      2,
+      'ws-1',
+      'm1-shot.png',
+      expect.any(AbortSignal),
+      undefined,
+      'm1-shot.png',
+    );
+    const expectedDataUrl = 'data:image/png;base64,iVBORw0KGgo=';
+    expect(invokeMock).toHaveBeenCalledExactlyOnceWith('file:print', {
+      kind: 'html',
+      fileName: 'README.md',
+      html: expect.stringContaining(`src="${expectedDataUrl}"`),
+    });
+    const sentHtml = invokeMock.mock.calls[0][1].html as string;
+    expect(sentHtml).not.toContain('workspace-file://ws-1/docs/arch%20diagram.png');
+    expect(sentHtml).not.toContain('workspace-asset://ws-1/m1-shot.png');
+  });
+
+  it('keeps browser fallback print DOM mounted across macrotasks until afterprint fires', async () => {
+    invokeMock.mockResolvedValue({ success: false, unsupported: true });
+    document.title = 'Before Print';
+    window.print = vi.fn();
+
+    await printWorkspaceFile({
+      kind: 'text',
+      content: 'async print body',
+      fileName: 'notes.txt',
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(document.getElementById('intent-print-root')?.textContent).toBe('async print body');
+    expect(document.querySelector('style[data-intent-print-style]')).not.toBeNull();
+    expect(document.title).toBe('notes.txt');
+
+    window.dispatchEvent(new Event('afterprint'));
+    expect(document.getElementById('intent-print-root')).toBeNull();
+    expect(document.querySelector('style[data-intent-print-style]')).toBeNull();
+    expect(document.title).toBe('Before Print');
+  });
+
+  it('reads .bmp bytes via readPdf for browser print fallback when no fallbackUrl is provided', async () => {
+    invokeMock.mockResolvedValue({ success: false, unsupported: true });
+    readPdfMock.mockResolvedValue(new Uint8Array([0x42, 0x4d, 0x00, 0x00]));
+    window.print = vi.fn(() => {
+      window.dispatchEvent(new Event('afterprint'));
+    });
+    const completeSpy = vi
+      .spyOn(HTMLImageElement.prototype, 'complete', 'get')
+      .mockReturnValue(true);
+
+    try {
+      const result = await printWorkspaceFile({
+        kind: 'image',
+        workspaceId: 'ws-1',
+        path: 'images/icon.bmp',
+        root: '/repo',
+        fileName: 'icon.bmp',
+        fallbackUrl: null,
+      });
+
+      expect(result).toEqual({ success: true, data: { printed: true } });
+      expect(readPdfMock).toHaveBeenCalledWith(
+        'ws-1',
+        'images/icon.bmp',
+        expect.any(AbortSignal),
+        undefined,
+        undefined,
+      );
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
+    } finally {
+      completeSpy.mockRestore();
+    }
+  });
 });

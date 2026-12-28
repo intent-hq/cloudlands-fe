@@ -1493,7 +1493,9 @@ export function setupFileIPC() {
             await fs.writeFile(printHtmlPath, html, 'utf-8');
           }
 
-          const result = await printHtmlFileInHiddenWindow(printHtmlPath);
+          const result = await printHtmlFileInHiddenWindow(printHtmlPath, {
+            allowHttpsImages: validated.kind === 'html',
+          });
           if (result.outcome === 'canceled') {
             return { success: false, canceled: true };
           }

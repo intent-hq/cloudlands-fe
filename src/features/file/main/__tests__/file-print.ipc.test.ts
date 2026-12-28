@@ -10,6 +10,11 @@ const mocks = vi.hoisted(() => {
     webContents: {
       print: ReturnType<typeof vi.fn>;
       once: ReturnType<typeof vi.fn>;
+      session: {
+        webRequest: {
+          onBeforeRequest: ReturnType<typeof vi.fn>;
+        };
+      };
     };
   }> = [];
 
@@ -51,6 +56,11 @@ vi.mock('electron', () => ({
         cb(mocks.printOutcome.success, mocks.printOutcome.failureReason);
       }),
       once: vi.fn(),
+      session: {
+        webRequest: {
+          onBeforeRequest: vi.fn(),
+        },
+      },
     };
     constructor(options: Record<string, unknown>) {
       this.options = options;
@@ -182,6 +192,29 @@ describe('print-file HTML builders', () => {
     expect(fragment).toContain('<title>README.md</title>');
   });
 
+  it('prevents comment-spoofed <head> and headerless document CSP bypasses via AST parsing', () => {
+    const spoofed = buildHtmlPrintDocument(
+      'spoof.html',
+      '<!-- <head> --><!doctype html><html><head><meta http-equiv="refresh" content="0;url=https://evil.example"></head><body onload="evil()"><iframe src="file:///etc/passwd"></iframe><p>Safe</p></body></html>',
+    );
+    expect(spoofed).toMatch(
+      /<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: https:; font-src data:;">/,
+    );
+    expect(spoofed).not.toContain('http-equiv="refresh"');
+    expect(spoofed).not.toContain('<iframe');
+    expect(spoofed).not.toContain('onload=');
+    expect(spoofed).toContain('<p>Safe</p>');
+
+    const headerless = buildHtmlPrintDocument(
+      'bare.html',
+      '<!doctype html><body><p>Bare</p></body>',
+    );
+    expect(headerless).toContain(
+      '<head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data: https:; font-src data:;"></head>',
+    );
+    expect(headerless).toContain('<p>Bare</p>');
+  });
+
   it('builds per-page @page rules preserving each page size and orientation', () => {
     const html = buildPagesPrintHtml('slides.pdf', [
       { src: './page-0.png', widthPt: 612, heightPt: 792 },
@@ -247,12 +280,38 @@ describe('file:print IPC handler', () => {
     expect(win.options).toMatchObject({
       show: false,
       webPreferences: {
+        partition: expect.stringMatching(/^intent-print-/),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
         javascript: false,
       },
     });
+    expect(String((win.options.webPreferences as { partition: string }).partition)).not.toContain(
+      'persist:',
+    );
+    const onBeforeRequest = win.webContents.session.webRequest.onBeforeRequest;
+    expect(onBeforeRequest).toHaveBeenCalledTimes(2);
+    const guard = onBeforeRequest.mock.calls[0][0] as (
+      details: { url: string; resourceType: string },
+      cb: (res: { cancel: boolean }) => void,
+    ) => void;
+    expect(onBeforeRequest.mock.calls[1][0]).toBeNull();
+
+    const checkUrl = (url: string, resourceType = 'image') => {
+      let decision: { cancel: boolean } | undefined;
+      guard({ url, resourceType }, (res) => {
+        decision = res;
+      });
+      return decision?.cancel;
+    };
+    expect(checkUrl('file:///tmp/intent-print-abc/print.html', 'mainFrame')).toBe(false);
+    expect(checkUrl('file:///tmp/intent-print-abc/diagram.png', 'image')).toBe(false);
+    expect(checkUrl('file:///etc/passwd', 'image')).toBe(true);
+    expect(checkUrl('file:///tmp/intent-print-abc-other/secret.png', 'image')).toBe(true);
+    expect(checkUrl('data:image/png;base64,AA==', 'image')).toBe(false);
+    expect(checkUrl('https://example.com/pic.png', 'image')).toBe(true);
+    expect(checkUrl('http://127.0.0.1:5896/api', 'xhr')).toBe(true);
     expect(win.loadFile).toHaveBeenCalledWith('/tmp/intent-print-abc/print.html');
     expect(win.webContents.print).toHaveBeenCalledWith(
       { silent: false, printBackground: true },

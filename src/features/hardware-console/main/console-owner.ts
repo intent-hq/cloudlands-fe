@@ -33,6 +33,7 @@ import {
   isBackgroundBrowserHostWindow,
   isCreatingBackgroundBrowserHost,
 } from '../../../main/background-browser-host';
+import { isCreatingPrintWindow, isPrintWindow } from '../../../main/print-window';
 import { getRendererWebContents, getShownRendererWebContents } from '../../../main/window-backend';
 
 const logger = new Logger('HardwareConsoleOwner');
@@ -181,13 +182,19 @@ export function setupConsoleOwnerTracking(): ConsoleOwnerTracker<BrowserWindow> 
     if (
       !isOffscreenWindow(window) &&
       !isBackgroundBrowserHostWindow(window) &&
-      !isCreatingBackgroundBrowserHost()
+      !isCreatingBackgroundBrowserHost() &&
+      !isPrintWindow(window) &&
+      !isCreatingPrintWindow()
     ) {
       tracker.registerWindow(window);
     }
   });
   app.on('browser-window-focus', (_event, window) => {
-    if (!isOffscreenWindow(window) && !isBackgroundBrowserHostWindow(window)) {
+    if (
+      !isOffscreenWindow(window) &&
+      !isBackgroundBrowserHostWindow(window) &&
+      !isPrintWindow(window)
+    ) {
       tracker.handleFocus(window);
     }
   });

@@ -2,6 +2,7 @@ import type { PrintWorkspaceTarget } from '../services/print-workspace-file';
 import {
   extractPrintableMarkdownHtml,
   isPrintableFilePath,
+  isPrintableImagePath,
   isSvgPath,
 } from '../services/print-workspace-file';
 
@@ -63,6 +64,7 @@ export function resolveFileTabPrintState(ctx: FileTabPrintContext): FileTabPrint
     !ctx.fileHomeError &&
     !ctx.rootMediaError;
 
+  const isRasterImage = isPrintableImagePath(ctx.filePath);
   const printReady = ctx.isPdfPath
     ? Boolean(ctx.assetId || (ctx.gitRootId && ctx.rootRelativePath) || ctx.workspaceMediaPath)
     : ctx.gitRootId && ctx.isAllowlistedMediaPath
@@ -71,7 +73,10 @@ export function resolveFileTabPrintState(ctx: FileTabPrintContext): FileTabPrint
         ? ctx.assetId
           ? true
           : ctx.resolvedWorkspaceMediaPath === ctx.workspaceFilePath
-        : !ctx.fileLoading && ctx.fileContent !== null;
+        : isRasterImage
+          ? !ctx.fileLoading &&
+            Boolean(ctx.assetId || (ctx.gitRootId && ctx.rootRelativePath) || ctx.workspaceFilePath)
+          : !ctx.fileLoading && ctx.fileContent !== null;
 
   return { canPrint, printReady, fileName };
 }
@@ -100,7 +105,7 @@ export function buildFileTabPrintTarget(
     };
   }
 
-  if (ctx.isAllowlistedMediaPath || isSvgPath(ctx.filePath)) {
+  if (isPrintableImagePath(ctx.filePath) || isSvgPath(ctx.filePath)) {
     const imagePath = ctx.assetId
       ? undefined
       : ctx.gitRootId && ctx.rootRelativePath
@@ -125,6 +130,7 @@ export function buildFileTabPrintTarget(
       return {
         kind: 'html',
         html: renderedHtml,
+        workspaceId: ctx.workspaceId,
         isTrustedMarkdown: true,
         fallbackText: ctx.fileContent ?? '',
         fileName,
