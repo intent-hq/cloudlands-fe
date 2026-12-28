@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.501.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.500.10...v2.501.0) (2026-12-28)
+
+
+### 🚀 Features
+
+* **media:** adopt native HTTP Range media streaming in desktop and web ([#6246](https://github.com/intent-hq/cloudlands-fe/issues/6246)) ([d36a2a2](https://github.com/intent-hq/cloudlands-fe/commit/d36a2a23bd68b4ef0d83ea10c3f570b9fb9a9256))
+
 ## [2.500.10](https://github.com/intent-hq/cloudlands-fe/compare/v2.500.9...v2.500.10) (2026-12-28)
 
 
