@@ -418,6 +418,7 @@ describe('runtimeConfigSource', () => {
   it('defaults to the local daemon', () => {
     expect(evaluate('').config).toEqual({
       intentdWsUrl: '/intentd/ws/local',
+      mediaBaseUrl: '/intentd/media/local',
       backendId: 'local',
       connectionsUrl: CONNECTIONS_PATH,
     });
@@ -768,5 +769,59 @@ describe('Browser access server: sign-in codes', () => {
     const { code } = await codes.create();
     const replies = await Promise.all([form(port, code), form(port, code), form(port, code)]);
     expect(replies.map((reply) => reply.status).sort()).toEqual([303, 401, 401]);
+  });
+});
+
+describe('Browser access server: media bridge', () => {
+  it('requires session auth, validates path segments, and delegates to proxyMedia', async () => {
+    const calls: Array<{
+      connectionId: string;
+      kind: 'file' | 'asset';
+      workspaceId: string;
+      target: string;
+      range: string | undefined;
+    }> = [];
+    const { port } = await start({
+      proxyMedia: async (connectionId, kind, workspaceId, target, req, res) => {
+        calls.push({
+          connectionId,
+          kind,
+          workspaceId,
+          target,
+          range: typeof req.headers.range === 'string' ? req.headers.range : undefined,
+        });
+        res.writeHead(206, {
+          'Content-Type': 'video/mp4',
+          'Content-Range': 'bytes 0-3/10',
+          'Content-Length': '4',
+        });
+        res.end('abcd');
+      },
+    });
+
+    const unauth = await request(port, { path: '/intentd/media/local/file/ws-1/clip.mp4' });
+    expect(unauth.status).toBe(401);
+
+    const traversal = await request(port, {
+      path: '/intentd/media/local/file/ws-1/..%2Fsecret.mp4',
+      headers: { cookie: COOKIE },
+    });
+    expect(traversal.status).toBe(400);
+
+    const ok = await request(port, {
+      path: '/intentd/media/local/file/ws-1/videos/demo%201.mp4',
+      headers: { cookie: COOKIE, range: 'bytes=0-3' },
+    });
+    expect(ok.status).toBe(206);
+    expect(ok.body.toString()).toBe('abcd');
+    expect(calls).toEqual([
+      {
+        connectionId: 'local',
+        kind: 'file',
+        workspaceId: 'ws-1',
+        target: 'videos/demo 1.mp4',
+        range: 'bytes=0-3',
+      },
+    ]);
   });
 });

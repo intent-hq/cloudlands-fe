@@ -28,6 +28,11 @@ import {
   withTransferConnection,
   type TransferStream,
 } from '../features/backend/main/transfer-connections';
+import {
+  createJsonRpcMediaBackend,
+  fetchMediaResponse,
+  type MediaTicketSource,
+} from '../features/backend/main/media-stream-client';
 import { createVideoPreview } from './utils/video-preview';
 import { WorkspaceMediaCache, type WorkspaceMediaCacheKey } from './utils/workspace-media-cache';
 
@@ -210,6 +215,100 @@ async function rescueBackendAfterWorkspaceUnknown(
     failedBackendId,
   });
   return owner;
+}
+
+function isUnsupportedMediaTypeRpcError(error: unknown): boolean {
+  if (!(error instanceof JsonRpcError) || error.rpcCode !== -32602) return false;
+  return (
+    typeof error.data === 'object' &&
+    error.data !== null &&
+    (error.data as { code?: unknown }).code === 'unsupported-media-type'
+  );
+}
+
+/**
+ * Attempt to serve a workspace asset or file over the daemon's native binary
+ * HTTP `Range` endpoint (`mediaStream: 1`, PROTOCOL §1.5). Returns `null` when
+ * the daemon does not advertise `mediaStream: 1` (or refuses `media.mintTicket`
+ * with `-32601`), letting the caller fall back to legacy JSON-RPC chunks.
+ */
+async function tryServeNativeMediaStream(
+  client: JsonRpcClient,
+  backendId: string | null,
+  backendIdHint: string | null,
+  workspaceId: string,
+  source: MediaTicketSource,
+  request: Request,
+  corsHeaders: Record<string, string>,
+): Promise<Response | null> {
+  if (typeof client.supportsMediaStream !== 'function' || !client.supportsMediaStream()) {
+    return null;
+  }
+  const method = request.method === 'HEAD' ? 'HEAD' : 'GET';
+  const reqParams = {
+    method: method as 'GET' | 'HEAD',
+    range: request.headers.get('range'),
+    ifRange: request.headers.get('if-range'),
+    ifNoneMatch: request.headers.get('if-none-match'),
+    signal: request.signal,
+  };
+  const effectiveBackendId = backendId ?? LOCAL_CONNECTION_ID;
+  try {
+    return await fetchMediaResponse(
+      createJsonRpcMediaBackend(client, effectiveBackendId),
+      workspaceId,
+      source,
+      reqParams,
+      corsHeaders,
+    );
+  } catch (error) {
+    if (error instanceof JsonRpcError && error.rpcCode === -32601) {
+      return null;
+    }
+    if (isUnsupportedMediaTypeRpcError(error)) {
+      // i18n-ignore (internal protocol response body)
+      return new Response('Unsupported media type', {
+        status: 415,
+        headers: {
+          ...corsHeaders,
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+    if (backendIdHint === null) {
+      const rescued = await rescueBackendAfterWorkspaceUnknown(workspaceId, backendId, error);
+      if (rescued) {
+        if (
+          typeof rescued.client.supportsMediaStream === 'function' &&
+          rescued.client.supportsMediaStream()
+        ) {
+          try {
+            return await fetchMediaResponse(
+              createJsonRpcMediaBackend(rescued.client, rescued.backendId),
+              workspaceId,
+              source,
+              reqParams,
+              corsHeaders,
+            );
+          } catch (retryError) {
+            if (isUnsupportedMediaTypeRpcError(retryError)) {
+              // i18n-ignore (internal protocol response body)
+              return new Response('Unsupported media type', {
+                status: 415,
+                headers: {
+                  ...corsHeaders,
+                  'X-Content-Type-Options': 'nosniff',
+                },
+              });
+            }
+            throw retryError;
+          }
+        }
+        return null;
+      }
+    }
+    throw error;
+  }
 }
 
 /** Diagnostic fields for a failed daemon read: JSON-RPC code + data when available. */
@@ -489,6 +588,18 @@ export function setupWorkspaceAssetProtocolHandler() {
       let client = resolved.client;
       const cache = getWorkspaceMediaCache();
       const isVideoAssetId = /\.(mp4|webm)$/i.test(assetId);
+      if (isVideoAssetId) {
+        const streamed = await tryServeNativeMediaStream(
+          client,
+          backendId,
+          backendIdHint,
+          workspaceId,
+          { kind: 'asset', assetId },
+          request,
+          corsHeaders,
+        );
+        if (streamed) return streamed;
+      }
       const buildAssetHeaders = (mimeType: string, isVideo: boolean, size: number) => ({
         ...corsHeaders,
         'Content-Type': mimeType,
@@ -933,6 +1044,18 @@ export function setupWorkspaceFileProtocolHandler() {
         return new Response('File not found', { status: 404 });
       }
       let client = resolved.client;
+      if (!preview) {
+        const streamed = await tryServeNativeMediaStream(
+          client,
+          backendId,
+          backendIdHint,
+          workspaceId,
+          { kind: 'file', path: filePath },
+          request,
+          corsHeaders,
+        );
+        if (streamed) return streamed;
+      }
       let rescueAttempted = false;
       let readSucceeded = false;
       const chunks: Buffer[] = [];

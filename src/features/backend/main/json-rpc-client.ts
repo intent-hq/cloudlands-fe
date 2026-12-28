@@ -240,8 +240,8 @@ const REDACTED_TRAFFIC_METHODS: ReadonlySet<string> = new Set([
   'remoteMachines.claim',
 ]);
 
-/** Request methods whose results never reach traffic observers: `executor.mint` returns the executor token. */
-const REDACTED_RESULT_METHODS: ReadonlySet<string> = new Set(['executor.mint']);
+/** Request methods whose results never reach traffic observers: `executor.mint` and `media.mintTicket` return credential material. */
+const REDACTED_RESULT_METHODS: ReadonlySet<string> = new Set(['executor.mint', 'media.mintTicket']);
 
 /**
  * Events: `notification` (JsonRpcNotification), `status` (ConnectionStatus),
@@ -304,6 +304,7 @@ export class JsonRpcClient extends EventEmitter {
   // (multi-host race only; null for a single-host dial and whenever no socket
   // is connected).
   private connectedVia: ConnectedVia | null = null;
+  private connectedHost: string | null = null;
   private lines = new LineDecoder();
   private requestId = 0;
   private reverseSequence = 0;
@@ -822,6 +823,27 @@ export class JsonRpcClient extends EventEmitter {
     return this.connectedVia;
   }
 
+  /** Winning direct host from a multi-host race, when known. */
+  getConnectedHost(): string | null {
+    return this.connectedHost;
+  }
+
+  /** Whether the connected daemon advertised `server.capabilities.mediaStream === 1` (PROTOCOL §1.5). */
+  supportsMediaStream(): boolean {
+    if (
+      this.status !== 'connected' ||
+      !this.helloSnapshot ||
+      typeof this.helloSnapshot !== 'object'
+    ) {
+      return false;
+    }
+    const server = (this.helloSnapshot as { server?: unknown }).server;
+    if (!server || typeof server !== 'object') return false;
+    const capabilities = (server as { capabilities?: unknown }).capabilities;
+    if (!capabilities || typeof capabilities !== 'object') return false;
+    return (capabilities as { mediaStream?: unknown }).mediaStream === 1;
+  }
+
   /**
    * Begin connecting (idempotent). While the connection-limit cooldown is
    * armed this is a no-op: the scheduled slow retry is the only path that
@@ -1275,6 +1297,7 @@ export class JsonRpcClient extends EventEmitter {
     // Record the race winner BEFORE the status flips to `connected` so the
     // `status` broadcast already carries the right tunnel/direct marker.
     this.connectedVia = info?.via === 'tunnel' || info?.via === 'direct' ? info.via : null;
+    this.connectedHost = info?.via === 'direct' && info.host ? info.host : null;
     // §5.17: when a hello provider is configured, present the persisted
     // identity as the FIRST frame on the fresh socket and hold the status at
     // `connecting` until the daemon answers — queued scoped work (`drafts.*`,
@@ -1761,6 +1784,7 @@ export class JsonRpcClient extends EventEmitter {
     const socket = this.socket;
     this.socket = null;
     this.connectedVia = null;
+    this.connectedHost = null;
     // Drop any partial line so a reconnect starts clean.
     this.lines = new LineDecoder();
     socket.removeAllListeners();

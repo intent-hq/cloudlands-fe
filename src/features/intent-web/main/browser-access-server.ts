@@ -46,6 +46,7 @@ const nodeRequire = createRequire(import.meta.url);
 const { WebSocketServer } = nodeRequire('ws') as { WebSocketServer: typeof WsServer };
 
 const BRIDGE_PREFIX = '/intentd/ws/';
+const MEDIA_BRIDGE_PREFIX = '/intentd/media/';
 export const CONNECTIONS_PATH = '/__browser-access/connections';
 export const LOGIN_PATH = '/__browser-access/login';
 const RUNTIME_CONFIG_PATH = '/runtime-config.js';
@@ -117,6 +118,15 @@ export interface BrowserAccessServerDeps {
   readonly listConnections: (backendId: string) => Promise<unknown>;
   /** Open a newline-delimited JSON-RPC stream to a backend; emits `connect` once usable. */
   readonly openUpstream: (connectionId: string) => Promise<Duplex>;
+  /** Proxy an authenticated binary media HTTP `Range` request to a backend (`/intentd/media/<id>/...`). */
+  readonly proxyMedia?: (
+    connectionId: string,
+    kind: 'file' | 'asset',
+    workspaceId: string,
+    target: string,
+    request: http.IncomingMessage,
+    response: http.ServerResponse,
+  ) => Promise<void>;
   readonly loginText: () => LoginPageText;
   readonly log?: Pick<Console, 'info' | 'warn'>;
   readonly rateLimiter?: LoginRateLimiter;
@@ -161,11 +171,67 @@ export function runtimeConfigSource(): string {
   if (!backend || !pattern.test(backend)) backend = 'local';
   globalThis.__INTENT_RUNTIME_CONFIG__ = Object.freeze({
     intentdWsUrl: ${JSON.stringify(BRIDGE_PREFIX)} + encodeURIComponent(backend),
+    mediaBaseUrl: ${JSON.stringify(MEDIA_BRIDGE_PREFIX)} + encodeURIComponent(backend),
     backendId: backend,
     connectionsUrl: ${JSON.stringify(CONNECTIONS_PATH)},
   });
 })();
 `;
+}
+
+const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+function parseMediaBridgePath(rawPathname: string): {
+  connectionId: string;
+  kind: 'file' | 'asset';
+  workspaceId: string;
+  target: string;
+} | null {
+  if (!rawPathname.startsWith(MEDIA_BRIDGE_PREFIX)) return null;
+  const rest = rawPathname.slice(MEDIA_BRIDGE_PREFIX.length);
+  const parts = rest.split('/');
+  if (parts.length < 4) return null;
+  const [rawConnectionId, kind, rawWorkspaceId, ...rawTargetSegments] = parts;
+  if (kind !== 'file' && kind !== 'asset') return null;
+  if (kind === 'asset' && rawTargetSegments.length !== 1) return null;
+  let connectionId: string;
+  let workspaceId: string;
+  try {
+    connectionId = decodeURIComponent(rawConnectionId);
+    workspaceId = decodeURIComponent(rawWorkspaceId);
+  } catch {
+    return null;
+  }
+  if (!CONNECTION_ID_PATTERN.test(connectionId)) return null;
+  if (!WORKSPACE_ID_PATTERN.test(workspaceId) || workspaceId === '.' || workspaceId === '..') {
+    return null;
+  }
+  const decodedSegments: string[] = [];
+  for (const segment of rawTargetSegments) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return null;
+    }
+    if (
+      !decoded ||
+      decoded === '.' ||
+      decoded === '..' ||
+      decoded.includes('/') ||
+      decoded.includes('\\') ||
+      decoded.includes('\0')
+    ) {
+      return null;
+    }
+    decodedSegments.push(decoded);
+  }
+  return {
+    connectionId,
+    kind,
+    workspaceId,
+    target: decodedSegments.join('/'),
+  };
 }
 
 function escapeHtml(text: string): string {
@@ -599,6 +665,28 @@ export function createBrowserAccessServer(deps: BrowserAccessServerDeps): Browse
       response.setHeader('Connection', 'close');
       response.setHeader('Upgrade', 'websocket');
       response.end();
+      return;
+    }
+    if (url.pathname.startsWith(MEDIA_BRIDGE_PREFIX)) {
+      const parsed = parseMediaBridgePath(url.pathname);
+      if (!parsed) {
+        response.statusCode = 400;
+        response.end();
+        return;
+      }
+      if (!deps.proxyMedia) {
+        response.statusCode = 404;
+        response.end();
+        return;
+      }
+      await deps.proxyMedia(
+        parsed.connectionId,
+        parsed.kind,
+        parsed.workspaceId,
+        parsed.target,
+        request,
+        response,
+      );
       return;
     }
 

@@ -47,6 +47,8 @@ export interface BrowserAccessHost {
   readonly connectionsUrl: string;
   /** Same-origin SSE path for `connections:*` pushes, when the host provides one. */
   readonly eventsUrl: string | null;
+  /** Same-origin base path for binary HTTP `Range` media streaming (`/intentd/media/<id>`). */
+  readonly mediaBaseUrl: string | null;
   /** The host accepts connection writes over HTTP (`connections.manage`). */
   readonly canManageConnections: boolean;
   /** The host can dial tailcat tunnel routes. */
@@ -76,13 +78,14 @@ export function getBrowserAccessHost(): BrowserAccessHost | null {
         readonly backendId?: unknown;
         readonly connectionsUrl?: unknown;
         readonly eventsUrl?: unknown;
+        readonly mediaBaseUrl?: unknown;
         readonly hostCapabilities?: unknown;
         readonly tailcatAvailable?: unknown;
       };
     }
   ).__INTENT_RUNTIME_CONFIG__;
   if (!config) return null;
-  const { backendId, connectionsUrl, eventsUrl, hostCapabilities } = config;
+  const { backendId, connectionsUrl, eventsUrl, mediaBaseUrl, hostCapabilities } = config;
   const canManageConnections =
     Array.isArray(hostCapabilities) && hostCapabilities.includes(MANAGE_CONNECTIONS_CAPABILITY);
   const unbound = backendId === null && canManageConnections;
@@ -94,6 +97,7 @@ export function getBrowserAccessHost(): BrowserAccessHost | null {
     backendId: unbound ? null : (backendId as string),
     connectionsUrl,
     eventsUrl: isSameOriginPath(eventsUrl) ? eventsUrl : null,
+    mediaBaseUrl: isSameOriginPath(mediaBaseUrl) ? mediaBaseUrl : null,
     canManageConnections,
     tailcatAvailable: config.tailcatAvailable === true,
   };

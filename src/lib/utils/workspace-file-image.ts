@@ -113,6 +113,63 @@ export function videoPreload(url: string): 'none' | 'metadata' {
   return url.startsWith('workspace-asset://') ? 'none' : 'metadata';
 }
 
+/**
+ * Rewrite a `workspace-file://` or `workspace-asset://` URL to the Intent Web
+ * host's same-origin HTTP `Range` media bridge when running outside Electron.
+ * Returns `url` unchanged in Electron or when no web media bridge is configured.
+ */
+export function resolveWorkspaceMediaUrl(url: string, isElectron: boolean): string {
+  if (isElectron) return url;
+  const trimmed = url.trim();
+  let kind: 'file' | 'asset';
+  let prefixLen: number;
+  if (trimmed.startsWith('workspace-file://')) {
+    kind = 'file';
+    prefixLen = 'workspace-file://'.length;
+  } else if (trimmed.startsWith('workspace-asset://')) {
+    kind = 'asset';
+    prefixLen = 'workspace-asset://'.length;
+  } else {
+    return url;
+  }
+  const config = (
+    globalThis as typeof globalThis & {
+      __INTENT_RUNTIME_CONFIG__?: { readonly mediaBaseUrl?: unknown };
+    }
+  ).__INTENT_RUNTIME_CONFIG__;
+  const mediaBaseUrl = config?.mediaBaseUrl;
+  if (
+    typeof mediaBaseUrl !== 'string' ||
+    !mediaBaseUrl.startsWith('/') ||
+    mediaBaseUrl.startsWith('//')
+  ) {
+    return url;
+  }
+  const raw = trimmed.slice(prefixLen).split(/[?#]/)[0];
+  const slash = raw.indexOf('/');
+  if (slash <= 0 || slash === raw.length - 1) return url;
+  const workspaceId = raw.slice(0, slash);
+  if (!isValidWorkspaceId(workspaceId)) return url;
+  const encodedRest = raw.slice(slash + 1);
+  if (!encodedRest) return url;
+  const segments = encodedRest.split('/');
+  if (kind === 'asset' && segments.length !== 1) return url;
+  for (const segment of segments) {
+    const decoded = decodeSegment(segment);
+    if (
+      !decoded ||
+      decoded === '.' ||
+      decoded === '..' ||
+      decoded.includes('/') ||
+      decoded.includes('\\')
+    ) {
+      return url;
+    }
+  }
+  const base = mediaBaseUrl.replace(/\/+$/, '');
+  return `${base}/${kind}/${encodeURIComponent(workspaceId)}/${encodedRest}`;
+}
+
 /** Saved assets stay on note asset routing, never workspace file paths. */
 export function workspaceAssetVideoSource(
   value: string,
