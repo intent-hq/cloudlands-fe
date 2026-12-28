@@ -2,6 +2,7 @@ import net from 'node:net';
 import tls from 'node:tls';
 
 import { isTcAddress } from '$shared/tc-address';
+import type { BackendConnectionConfig } from './backend-connection';
 
 /** One observed per-host certificate-pin mismatch (#1746 race surfacing). */
 export interface HostCertMismatch {
@@ -50,7 +51,7 @@ export class PinMismatchError extends Error {
  * Candidate direct `wss` hosts in preference order, skipping tc addresses and
  * duplicates.
  */
-export function candidateWssHosts(config: { host?: string; hosts?: string[] }): string[] {
+export function candidateWssHosts(config: BackendConnectionConfig): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of [config.host ?? '', ...(config.hosts ?? [])]) {
