@@ -42,6 +42,21 @@ import {
 } from './tailcat-tunnel';
 import { isTcAddress } from '$shared/tc-address';
 import { createCloudTenantSocket, type CloudTenantDial } from './cloud-tenant-socket';
+import {
+  candidateWssHosts,
+  normalizeFingerprint,
+  pinnedTlsConnect,
+  PinMismatchError,
+  type HostCertMismatch,
+} from './pinned-tls';
+
+export {
+  candidateWssHosts,
+  normalizeFingerprint,
+  pinnedTlsConnect,
+  PinMismatchError,
+  type HostCertMismatch,
+};
 
 const raceLogger = new Logger('BackendConnection');
 
@@ -271,69 +286,6 @@ export function describeBackendConfig(config: BackendConnectionConfig): string {
 }
 
 /**
- * Distinct candidate hosts for a `wss` config: the primary `host` first, then
- * the `hosts` extras, trimmed and deduplicated in order. Tailcat addresses
- * are opaque tunnel endpoints, never DNS candidates. No loopback
- * filtering here — pairing URIs and tests legitimately dial loopback; the
- * legacy-record sanitize lives in the store's `candidateHosts`, which feeds
- * synced records into this config.
- */
-export function candidateWssHosts(config: BackendConnectionConfig): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of [config.host ?? '', ...(config.hosts ?? [])]) {
-    const host = raw.trim();
-    if (!host || isTcAddress(host) || seen.has(host)) continue;
-    seen.add(host);
-    out.push(host);
-  }
-  return out;
-}
-
-/** One observed per-host certificate-pin mismatch (#1746 race surfacing). */
-export interface HostCertMismatch {
-  /** Candidate host that presented the mismatching certificate. */
-  host: string;
-  /** Pinned fingerprint (colon-hex uppercase). */
-  expected: string;
-  /** Fingerprint the peer actually presented (colon-hex uppercase). */
-  actual: string;
-}
-
-/**
- * Raised when a `wss` peer presents a certificate whose SHA-256 fingerprint
- * does not match the pinned value (PROTOCOL §1.2). Distinct from a generic
- * connect failure so the switch/UI layer can surface the "certificate changed"
- * failure modal instead of a transient reconnect. When raised by the
- * multi-host race, `mismatches` carries every per-host mismatch observed;
- * `expected`/`actual` mirror the first one so consumers that predate the
- * aggregation keep working unchanged.
- */
-export class PinMismatchError extends Error {
-  /** Pinned fingerprint (colon-hex uppercase). */
-  readonly expected: string;
-  /** Fingerprint the peer actually presented (colon-hex uppercase). */
-  readonly actual: string;
-  /**
-   * Every per-host mismatch observed. Empty for single-host errors raised
-   * below the race layer (where the host is not known).
-   */
-  readonly mismatches: HostCertMismatch[];
-  constructor(expected: string, actual: string, mismatches: HostCertMismatch[] = []) {
-    const hosts = mismatches.map((m) => m.host).join(', ');
-    super(
-      `certificate fingerprint mismatch: expected ${expected || '(none)'}, got ${actual || '(none)'}${
-        hosts ? ` (hosts: ${hosts})` : ''
-      }`,
-    );
-    this.name = 'PinMismatchError';
-    this.expected = expected;
-    this.actual = actual;
-    this.mismatches = mismatches;
-  }
-}
-
-/**
  * Raised when a `wss` upgrade is rejected by the daemon's bearer-token check
  * (PROTOCOL §2.1): HTTP 401 on a bad/rotated token, 403 when the WS API is
  * disabled. Distinct from a generic transport error so the switch/UI layer can
@@ -402,18 +354,6 @@ export function parseRetryAfterMs(header: string | string[] | undefined): number
     CONNECTION_LIMIT_RETRY_MAX_MS,
     Math.max(CONNECTION_LIMIT_RETRY_MIN_MS, seconds * 1000),
   );
-}
-
-/**
- * Normalize a certificate SHA-256 fingerprint to the daemon's canonical form
- * (PROTOCOL §1.2): colon-separated **uppercase** hex byte pairs. Accepts any
- * mix of case and separators (Node's `fingerprint256` is already colon-hex
- * uppercase, but a user-pasted or persisted pin may not be), so both sides of
- * a pin comparison can be run through it before an exact string match.
- */
-export function normalizeFingerprint(fingerprint: string): string {
-  const hex = fingerprint.replace(/[^0-9a-fA-F]/g, '').toUpperCase();
-  return hex.match(/.{2}/g)?.join(':') ?? '';
 }
 
 /**
@@ -857,42 +797,6 @@ interface CaptureFingerprintMismatch {
 
 export type CaptureFingerprintResult =
   CaptureFingerprintOk | CaptureFingerprintError | CaptureFingerprintMismatch;
-
-/**
- * `tls.connect` with a fingerprint pin enforced at the HANDSHAKE boundary:
- * application data (the WebSocket upgrade request, including any
- * `Authorization` header or `?token=` query) is corked until the presented
- * certificate's SHA-256 fingerprint has been verified against `expected`, and
- * a mismatch destroys the socket with a {@link PinMismatchError} before a
- * single request byte reaches the wire. This closes the TOCTOU window of
- * monorepo#3782: a host that swaps its certificate between the
- * unauthenticated probe and the authenticated verify never sees the token.
- * Exported so every pinned `wss` upgrade shares the one enforcement point —
- * the JSON-RPC transport and TOFU capture here, and the `/tunnel` socket in
- * `tunnel-manager.ts` (monorepo#4072).
- */
-export function pinnedTlsConnect(
-  connectOptions: tls.ConnectionOptions,
-  expected: string,
-): tls.TLSSocket {
-  // Mirror ws's own `tlsConnect`: drop the URL path (tls.connect would read
-  // it as a UDS path) and derive `servername` for non-IP hosts.
-  const opts: tls.ConnectionOptions & { host?: string } = { ...connectOptions, path: undefined };
-  if (!opts.servername && opts.servername !== '') {
-    opts.servername = net.isIP(opts.host ?? '') ? '' : opts.host;
-  }
-  const socket = tls.connect(opts);
-  socket.cork();
-  socket.once('secureConnect', () => {
-    const actual = normalizeFingerprint(socket.getPeerCertificate()?.fingerprint256 ?? '');
-    if (actual !== expected) {
-      socket.destroy(new PinMismatchError(expected, actual));
-      return;
-    }
-    socket.uncork();
-  });
-  return socket;
-}
 
 /**
  * Trust-on-first-use helper: open a `wss` connection to `{host, port}` with

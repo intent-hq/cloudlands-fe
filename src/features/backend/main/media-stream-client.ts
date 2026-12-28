@@ -12,13 +12,8 @@ import https from 'node:https';
 import type tls from 'node:tls';
 
 import { isTcAddress } from '$shared/tc-address';
-import {
-  candidateWssHosts,
-  normalizeFingerprint,
-  pinnedTlsConnect,
-  type BackendConnectionConfig,
-  type ConnectedVia,
-} from './backend-connection';
+import type { BackendConnectionConfig, ConnectedVia } from './backend-connection';
+import { candidateWssHosts, normalizeFingerprint, pinnedTlsConnect } from './pinned-tls';
 import type { JsonRpcClient } from './json-rpc-client';
 import {
   createTailcatTunnel,
