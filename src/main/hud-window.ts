@@ -16,7 +16,8 @@
  *      created outside the tracked path, e.g. session restore on startup).
  */
 
-import { BrowserWindow } from 'electron';
+import type { BrowserWindow } from 'electron';
+import { getAppWindows } from './offscreen-window';
 import { getBackendIdForWindow } from './window-backend';
 
 /** Route prefix identifying the HUD pop-out. */
@@ -70,7 +71,7 @@ export function findExistingHudWindow(backendId: string): BrowserWindow | null {
   if (tracked && !tracked.isDestroyed()) return tracked;
   if (tracked) trackedHudWindows.delete(backendId);
   return (
-    BrowserWindow.getAllWindows().find(
+    getAppWindows().find(
       (w) => !w.isDestroyed() && isHudWindow(w) && getBackendIdForWindow(w) === backendId,
     ) ?? null
   );

@@ -1,11 +1,11 @@
-import { app, BrowserWindow, screen } from 'electron';
+import { app, screen, type BrowserWindow } from 'electron';
 import { isFrame, rendererFor, shownMachine } from '../../../main/frames';
 import { showRailMachine } from '../../../main/machine-rail-state';
 import { isDockWindow } from '../../../main/dock-window-identity';
 import { isDockAnnotationWindow } from '../../../main/dock-annotation-identity';
 import { isDockCaptureEditorWindow } from '../../../main/dock-capture-editor-identity';
 import { isIntentAppWindow } from '../../../main/intent-app-windows';
-import { isOffscreenWindow } from '../../../main/offscreen-window';
+import { getAppWindows } from '../../../main/offscreen-window';
 import { isDesktopOverlayWindow } from '../../../shared/main/desktop-overlay-window';
 import { isDevConsoleRoute } from '../../../shared/dev-console-route';
 import { isDesktopOverlayRoute } from '../../../shared/desktop-overlay';
@@ -25,7 +25,7 @@ interface OwningRenderer {
  * else any such frame's view of it.
  */
 function findDesktopOwningWindow(identity: OwningIdentity): OwningRenderer | undefined {
-  const renderers = BrowserWindow.getAllWindows().flatMap((window): OwningRenderer[] => {
+  const renderers = getAppWindows().flatMap((window): OwningRenderer[] => {
     if (!isFrame(window) || shownMachine(window) !== identity.backendId) return [];
     const contents = rendererFor(window, identity.backendId);
     if (!contents || contents.isDestroyed() || contents.isLoadingMainFrame()) return [];
@@ -131,14 +131,13 @@ export function hideIntentWindowsForDesktopControl(
   platform: NodeJS.Platform = process.platform,
 ): BrowserWindow[] {
   const hidden: BrowserWindow[] = [];
-  for (const window of BrowserWindow.getAllWindows()) {
+  for (const window of getAppWindows()) {
     if (
       window.isDestroyed() ||
       !window.isVisible() ||
       window.isMinimized() ||
       (platform === 'darwin' && window.isFullScreen?.()) ||
       isDesktopOverlayWindow(window) ||
-      isOffscreenWindow(window) ||
       isDockWindow(window) ||
       isDockAnnotationWindow(window) ||
       isDockCaptureEditorWindow(window) ||

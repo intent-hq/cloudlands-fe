@@ -164,13 +164,10 @@ import {
   setupBrowserWebsiteDarkMode,
 } from './browser-website-dark-mode';
 import { setupBrowserChromeIdentity } from './browser-chrome-identity';
-import { getAppWindows, isOffscreenWindow } from './offscreen-window';
-import { isCreatingPrintWindow, isPrintWindow } from './print-window';
+import { getAppWindows, isNonAppWindow } from './offscreen-window';
 import {
   destroyAllBackgroundBrowserHosts,
   getBackgroundBrowserHostBackendIds,
-  isBackgroundBrowserHostWindow,
-  isCreatingBackgroundBrowserHost,
   setBackgroundBrowserHostCreator,
 } from './background-browser-host';
 import { attachAppCommandHistoryNavigation } from './app-command-navigation';
@@ -638,10 +635,7 @@ async function performGracefulShutdown() {
     // (750ms overall ack timeout) and fail-soft — never throws, never delays
     // shutdown beyond the timeout, and stays well within the hard-exit
     // watchdog above.
-    await requestHardwareConsoleLightingClear(
-      getRendererTargets(BrowserWindow.getAllWindows()),
-      ipcMain,
-    );
+    await requestHardwareConsoleLightingClear(getRendererTargets(getAppWindows()), ipcMain);
 
     // Cleanup terminals gracefully - this properly cleans up PTY processes
     // to prevent Napi::Error crashes during shutdown
@@ -821,13 +815,7 @@ const bootFlow = app.whenReady().then(async () => {
 
   mainEvents.on('frame-layout-changed', debouncedSaveWindowSessions);
   app.on('browser-window-created', (_event: Electron.Event, window: BrowserWindowType) => {
-    if (
-      isOffscreenWindow(window) ||
-      isBackgroundBrowserHostWindow(window) ||
-      isCreatingBackgroundBrowserHost() ||
-      isPrintWindow(window) ||
-      isCreatingPrintWindow()
-    ) {
+    if (isNonAppWindow(window, { duringCreation: true })) {
       return;
     }
     stampWindowWithBackend(window);
@@ -855,7 +843,7 @@ const bootFlow = app.whenReady().then(async () => {
     // them down so window-all-closed quits normally; on macOS keep them alive
     // for agents while still discarding saved frames like window-all-closed.
     window.on('closed', () => {
-      if (isBackgroundBrowserHostWindow(window) || isShuttingDown || isInstallingUpdate) return;
+      if (isNonAppWindow(window) || isShuttingDown || isInstallingUpdate) return;
       if (getAppWindows().length > 0 || getBackgroundBrowserHostBackendIds().length === 0) return;
       if (process.platform === 'darwin') {
         discardSavedWindowFrames();
@@ -1283,12 +1271,9 @@ const bootFlow = app.whenReady().then(async () => {
 
     // Add the app's open windows to the Window menu, labeled by kind + backend.
     // External webview popups (OAuth/auth flows) are not app windows — skip them.
-    const liveWindows = (BrowserWindow.getAllWindows() as BrowserWindowType[]).filter(
+    const liveWindows = getAppWindows().filter(
       (w) =>
         !w.isDestroyed() &&
-        !isOffscreenWindow(w) &&
-        !isBackgroundBrowserHostWindow(w) &&
-        !isPrintWindow(w) &&
         !isWebviewPopupWindow(w) &&
         !isDockWindow(w) &&
         !isDockAnnotationWindow(w) &&

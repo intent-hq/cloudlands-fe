@@ -80,8 +80,7 @@ import {
   WindowSetFullScreenSchema,
 } from '../../../main/ipc-schemas';
 import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
-import { isBackgroundBrowserHostWindow } from '../../../main/background-browser-host';
-import { isPrintWindow } from '../../../main/print-window';
+import { getAppWindows } from '../../../main/offscreen-window';
 import { broadcastToBrowserIpcClients } from '../../../main/browser-ipc-broadcast-adapter';
 import { execFileAsync } from '../../../shared/git/git-env';
 import { getBackendClient, getBackendIdForIpcSender } from '../../backend/main/backend.ipc';
@@ -159,7 +158,7 @@ type WindowOpenRequestEntry = {
 function refreshNativeWindowBackgrounds(): void {
   const dark = nativeTheme.shouldUseDarkColors;
   const backgroundColor = getWindowBackgroundColor(dark);
-  for (const window of BrowserWindow.getAllWindows()) {
+  for (const window of getAppWindows()) {
     if (isDockWindow(window) || isDockAnnotationWindow(window) || isDesktopOverlayWindow(window))
       continue;
     window.setBackgroundColor(backgroundColor);
@@ -694,8 +693,8 @@ export function sendToWorkspaceWindows(
     // Without a workspace context there is no safe target for workspace content.
     targets = [];
   } else {
-    // No workspace context — broadcast to all windows
-    targets = BrowserWindow.getAllWindows()
+    // No workspace context — broadcast to all app windows
+    targets = getAppWindows()
       .filter((w) => !w.isDestroyed())
       .map((w) => w.webContents);
   }
@@ -1216,12 +1215,8 @@ export function setupSystemIPC() {
         if (!window || window.isDestroyed()) {
           return { success: true };
         }
-        const survivors = BrowserWindow.getAllWindows().filter(
-          (other) =>
-            other !== window &&
-            !other.isDestroyed() &&
-            !isBackgroundBrowserHostWindow(other) &&
-            !isPrintWindow(other),
+        const survivors = getAppWindows().filter(
+          (other) => other !== window && !other.isDestroyed(),
         );
         // Closing the last window of a remote machine leaves a local one open.
         const machines = isFrame(window)
@@ -1293,7 +1288,7 @@ export function setupSystemIPC() {
       async (_event, validated) => {
         setWindowTranslucencyEnabled(validated.enabled);
         const isDark = nativeTheme.shouldUseDarkColors;
-        for (const window of BrowserWindow.getAllWindows()) {
+        for (const window of getAppWindows()) {
           if (
             window.isDestroyed() ||
             isDockWindow(window) ||
@@ -1341,7 +1336,7 @@ export function setupSystemIPC() {
       async (_event, validated) => {
         if (process.platform !== 'linux') return { success: true };
         await saveMenuBarAutoHidePref(validated.enabled);
-        for (const window of BrowserWindow.getAllWindows()) {
+        for (const window of getAppWindows()) {
           if (
             window.isDestroyed() ||
             isDockWindow(window) ||
@@ -1720,9 +1715,10 @@ export function setupSystemIPC() {
 
     if (!existing) {
       const focused = BrowserWindow.getFocusedWindow();
+      const appWindows = getAppWindows();
       const candidates = focused
-        ? [focused, ...BrowserWindow.getAllWindows().filter((window) => window !== focused)]
-        : BrowserWindow.getAllWindows();
+        ? [focused, ...appWindows.filter((window) => window !== focused)]
+        : appWindows;
       existing =
         candidates.find((candidate) => isReadyNormalWindowForBackend(candidate, backendId)) ?? null;
     }
@@ -1944,7 +1940,7 @@ export function setupSystemIPC() {
     createValidatedHandler(
       EmptySchema,
       async (event) => {
-        const windows = BrowserWindow.getAllWindows().filter(
+        const windows = getAppWindows().filter(
           (w) =>
             !w.isDestroyed() &&
             (w.isVisible() || w.isMinimized()) &&

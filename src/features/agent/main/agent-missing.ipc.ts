@@ -7,8 +7,9 @@
  * backend transport — the former local AugmentCLI spawn path was retired.
  */
 
-import { BrowserWindow, ipcMain } from 'electron';
+import { ipcMain } from 'electron';
 import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
+import { getAppWindows } from '../../../main/offscreen-window';
 import { z } from 'zod';
 import { Logger } from '$shared/logger';
 import { agentCircuitBreaker, type CircuitStatus } from '$shared/services/agent-circuit-breaker';
@@ -38,9 +39,7 @@ function broadcastCircuitBreakerStatus(workspaceId: string, status: CircuitStatu
   // no host, so every host's renderers holding this id are notified.
   const hosting = getRendererWebContentsForWorkspace(workspaceId, ANY_HOST);
   const targets =
-    hosting.length > 0
-      ? hosting
-      : BrowserWindow.getAllWindows().flatMap((win) => getRendererWebContents(win));
+    hosting.length > 0 ? hosting : getAppWindows().flatMap((win) => getRendererWebContents(win));
 
   for (const contents of targets) {
     if (contents.isDestroyed()) continue;

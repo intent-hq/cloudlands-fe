@@ -6,7 +6,7 @@
  */
 
 import { collectListPages } from '$shared/paged-list';
-import { BrowserWindow } from 'electron';
+import { getAppWindows } from '../../../main/offscreen-window';
 import { promises as fs } from 'fs';
 
 import { Logger } from '../../../shared/logger';
@@ -603,7 +603,7 @@ export class WorkspaceService {
     }
 
     try {
-      const windows = BrowserWindow.getAllWindows();
+      const windows = getAppWindows();
       for (const win of windows) {
         for (const contents of getRendererWebContents(win)) {
           contents.send('workspace:background-enrichment-complete', {

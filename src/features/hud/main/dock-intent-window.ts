@@ -4,10 +4,11 @@
  * the embedded browser panel (never markable) and which element is under a point
  * (role, accessible name, DOM path).
  */
-import { BrowserWindow } from 'electron';
+import type { BrowserWindow } from 'electron';
 import { dockWindowIdFromMediaSourceId, type DockAxElement } from '../../../shared/dock-annotation';
 import { isDockAnnotationWindow } from '../../../main/dock-annotation-identity';
 import { getDockWindow } from '../../../main/dock-window';
+import { getAppWindows } from '../../../main/offscreen-window';
 
 interface Point {
   x: number;
@@ -74,7 +75,7 @@ const PROBE = `(panelPoints, elementPoint) => {
 function intentWindow(windowId: number): BrowserWindow | null {
   const dock = getDockWindow();
   return (
-    BrowserWindow.getAllWindows().find(
+    getAppWindows().find(
       (window) =>
         !window.isDestroyed() &&
         window !== dock &&

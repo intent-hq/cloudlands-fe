@@ -6,6 +6,7 @@
  */
 
 import { BrowserWindow, dialog, ipcMain } from 'electron';
+import { getAppWindows } from './offscreen-window';
 import type { MessageBoxOptions, MessageBoxReturnValue, WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 
@@ -410,7 +411,7 @@ async function confirmQuitInner(overrides: Partial<QuitConfirmationDeps>): Promi
         if (!backendIpc) return [];
         const seen = new Set<string>();
         const targets: QuitBackendTarget[] = [];
-        for (const window of BrowserWindow.getAllWindows()) {
+        for (const window of getAppWindows()) {
           for (const renderer of getRendererWebContents(window)) {
             seen.add(backendIpc.getBackendIdForIpcSender(renderer));
           }

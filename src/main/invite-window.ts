@@ -1,5 +1,6 @@
 import { BrowserWindow, type WebContents } from 'electron';
 import { isChatWindow } from './chat-window-identity';
+import { getAppWindows } from './offscreen-window';
 import { getMainWindow } from './state';
 import { getShownRendererWebContents } from './window-backend';
 import { LOCAL_CONNECTION_ID } from '../shared/types/connections';
@@ -9,7 +10,7 @@ export function getInviteWindow(): BrowserWindow | null {
   if (focused && isChatWindow(focused)) return focused;
   const main = getMainWindow();
   if (main && isChatWindow(main)) return main;
-  return BrowserWindow.getAllWindows().find(isChatWindow) ?? null;
+  return getAppWindows().find(isChatWindow) ?? null;
 }
 
 let openingWindow: Promise<BrowserWindow | null> | null = null;

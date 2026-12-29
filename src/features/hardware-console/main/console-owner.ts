@@ -28,12 +28,7 @@ import { IPC_CHANNELS } from '../../../shared/ipc-registry';
 import { Logger } from '../../../shared/logger';
 import { isHudWindow, isTrackedHudWindow } from '../../../main/hud-window';
 import { mainEvents } from '../../../main/main-events';
-import { isOffscreenWindow } from '../../../main/offscreen-window';
-import {
-  isBackgroundBrowserHostWindow,
-  isCreatingBackgroundBrowserHost,
-} from '../../../main/background-browser-host';
-import { isCreatingPrintWindow, isPrintWindow } from '../../../main/print-window';
+import { isNonAppWindow } from '../../../main/offscreen-window';
 import { getRendererWebContents, getShownRendererWebContents } from '../../../main/window-backend';
 
 const logger = new Logger('HardwareConsoleOwner');
@@ -179,22 +174,12 @@ export function setupConsoleOwnerTracking(): ConsoleOwnerTracker<BrowserWindow> 
   );
   mainEvents.on('machine-rail-shown-changed', (window) => tracker.refreshWindow(window));
   app.on('browser-window-created', (_event, window) => {
-    if (
-      !isOffscreenWindow(window) &&
-      !isBackgroundBrowserHostWindow(window) &&
-      !isCreatingBackgroundBrowserHost() &&
-      !isPrintWindow(window) &&
-      !isCreatingPrintWindow()
-    ) {
+    if (!isNonAppWindow(window, { duringCreation: true })) {
       tracker.registerWindow(window);
     }
   });
   app.on('browser-window-focus', (_event, window) => {
-    if (
-      !isOffscreenWindow(window) &&
-      !isBackgroundBrowserHostWindow(window) &&
-      !isPrintWindow(window)
-    ) {
+    if (!isNonAppWindow(window)) {
       tracker.handleFocus(window);
     }
   });

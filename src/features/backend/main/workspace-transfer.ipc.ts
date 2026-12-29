@@ -13,11 +13,12 @@
 
 import { createWriteStream, promises as fs } from 'node:fs';
 import type { WriteStream } from 'node:fs';
-import { BrowserWindow, ipcMain, webContents } from 'electron';
+import { ipcMain, webContents } from 'electron';
 import { showSaveDialog as showFileSaveDialog } from '../../../main/file-dialogs';
 import { m } from '$shared/paraglide/messages.js';
 import { Logger } from '$shared/logger';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
+import { getAppWindows } from '../../../main/offscreen-window';
 import { getRendererWebContents } from '../../../main/window-backend';
 import type {
   TransferFinalizeParams,
@@ -47,7 +48,7 @@ let handlersRegistered = false;
 let relay: WorkspaceTransferRelay | null = null;
 
 function broadcastProgress(event: TransferProgressEvent): void {
-  for (const win of BrowserWindow.getAllWindows()) {
+  for (const win of getAppWindows()) {
     for (const renderer of getRendererWebContents(win)) {
       try {
         renderer.send(TRANSFER.PROGRESS, event);

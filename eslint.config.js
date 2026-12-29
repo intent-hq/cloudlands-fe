@@ -38,6 +38,7 @@ import noClassNameAssertionsInTestsRule from './eslint-rules/no-class-name-asser
 import noFlushSyncInTeardownRule from './eslint-rules/no-flushsync-in-teardown.js';
 import noRawWorkspaceNavigationRule from './eslint-rules/no-raw-workspace-navigation.js';
 import noDirectWorkspaceCreateRule from './eslint-rules/no-direct-workspace-create.js';
+import noDirectGetAllWindowsRule from './eslint-rules/no-direct-get-all-windows.js';
 import noOneShotAnimationCountRule from './eslint-rules/no-one-shot-animation-count.js';
 import noUnarmedOutsideClickInCtRule from './eslint-rules/no-unarmed-outside-click-in-ct.js';
 import noRawMouseWheelInCtRule from './eslint-rules/no-raw-mouse-wheel-in-ct.js';
@@ -130,6 +131,7 @@ const intentPlugin = {
     'no-direct-reduced-motion-query': noDirectReducedMotionQueryRule,
     'no-raw-workspace-navigation': noRawWorkspaceNavigationRule,
     'no-direct-workspace-create': noDirectWorkspaceCreateRule,
+    'no-direct-get-all-windows': noDirectGetAllWindowsRule,
     'no-hand-written-typing-check': noHandWrittenTypingCheckRule,
     'no-scroll-into-view-prototype-stub': noScrollIntoViewPrototypeStubRule,
     'no-fixed-wait-timeout-in-tests': noFixedWaitTimeoutInTestsRule,
@@ -201,6 +203,20 @@ const themisArchitectureRules = {
   'themis/action-type-shape': 'error',
   'themis/forbidden-component-import': 'error',
 };
+
+// Direct `BrowserWindow.getAllWindows()` calls include hidden internal helper
+// windows (offscreen renders, hidden background browser hosts, hidden print
+// windows), so callers that hand-filter windows miss newly added helper
+// windows (cloudlands-fe#6257). Route user-facing lookups through
+// `getAppWindows()` in `src/main/offscreen-window.ts`; only the low-level
+// window-lifecycle / transport modules below may enumerate raw Electron windows.
+const directGetAllWindowsAllowedFiles = [
+  // Canonical `getAppWindows()` / `isNonAppWindow()` source of truth.
+  'src/main/offscreen-window.ts',
+  // Backend IPC fan-out and live-connection tracking must reach hidden
+  // background browser host windows as well as visible app windows.
+  'src/features/backend/main/backend.ipc.ts',
+];
 
 // Staged rollout: enforce the dynamic-import ban only on files that have already
 // been cleaned up. Existing repo-wide violations are intentionally baselined by
@@ -1191,6 +1207,15 @@ export default [
     ignores: ['**/__tests__/**', '**/*.test.ts'],
     plugins: { intent: intentPlugin },
     rules: { 'intent/no-unguarded-focus-in-window-focus-handler': 'error' },
+  },
+  // Guard direct `BrowserWindow.getAllWindows()` calls across production source:
+  // route user-facing lookups through `getAppWindows()` in
+  // `src/main/offscreen-window.ts`. See `directGetAllWindowsAllowedFiles` above.
+  {
+    files: ['src/**/*.{js,mjs,ts,tsx,svelte}'],
+    ignores: [...productionModuleIgnores, ...directGetAllWindowsAllowedFiles],
+    plugins: { intent: intentPlugin },
+    rules: { 'intent/no-direct-get-all-windows': 'error' },
   },
   // Guard raw `dismissedQuestionsMessageId` reads: the dismissal comparison lives
   // in the shared helpers only. See dismissalMarkerRawReadAllowedFiles above.

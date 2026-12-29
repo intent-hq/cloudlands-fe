@@ -27,6 +27,7 @@ import {
 import { collaborationMachineName } from '../../../shared/collaboration-machine-name';
 import { assertNormalAppOperation, isIsolatedTestBuild } from '../../../main/isolated-test-profile';
 import { mainEvents } from '../../../main/main-events';
+import { getAppWindows } from '../../../main/offscreen-window';
 import { createNativeReviewFeed } from './native-review-feed';
 import { registerNativeReviewHandlers } from './native-review-lifecycle';
 /**
@@ -1587,7 +1588,7 @@ export function __setAuthRejectedForTesting(event: ConnectionAuthRejectedEvent |
 
 /** Whether the focused window is bound to a remote backend (local when no window). */
 export function isRemoteBackendActive(): boolean {
-  const hasLiveWindow = BrowserWindow.getAllWindows().some((window) => !window.isDestroyed());
+  const hasLiveWindow = getAppWindows().some((window) => !window.isDestroyed());
   return hasLiveWindow ? getFocusedWindowBackendId() !== LOCAL_CONNECTION_ID : false;
 }
 
@@ -5174,7 +5175,7 @@ async function handleCloudTenantsChange(change: {
 }): Promise<void> {
   // Tell the user once per window (its shown renderer), before its views close.
   for (const name of change.accessEnded ?? []) {
-    for (const win of BrowserWindow.getAllWindows()) {
+    for (const win of getAppWindows()) {
       if (win.isDestroyed()) continue;
       try {
         getShownRendererWebContents(win).send(IPC_CHANNELS.CLOUD_ACCOUNT.TENANT_REMOVED, { name });
