@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     selectCanAdministerHost,
+    selectHidesHostCheckoutPaths,
     selectPrincipalActionContext,
   } from '$store/renderer/slices/principal/principal-selectors';
   import { onDestroy } from 'svelte';
@@ -80,6 +81,7 @@
     $props();
 
   const canEdit$ = selectCanAdministerHost();
+  const hidesHostCheckoutPaths$ = selectHidesHostCheckoutPaths();
   const admission$ = selectPrincipalActionContext();
   const fileSpecialists$ = selectFileSpecialists();
   const selectedModel = selectSelectedModel();
@@ -816,7 +818,7 @@
               {m.settings_aiBehavior_reset()}
             </Button>
           {/if}
-          {#if $canEdit$ && specialistFilePath}
+          {#if $canEdit$ && specialistFilePath && !$hidesHostCheckoutPaths$}
             <div class="ml-auto shrink-0">
               <OpenComboButton
                 filePath={specialistFilePath}
@@ -894,7 +896,7 @@
                 })}
               </p>
             {/if}
-          {:else if !isBuiltIn}
+          {:else if !isBuiltIn && (!$hidesHostCheckoutPaths$ || sourceLabel !== 'Project')}
             <p class="type-body mt-2 text-muted-foreground">
               {#if sourceLabel === 'Project'}
                 {m.settings_aiBehavior_projectInfo_before()}
@@ -902,10 +904,12 @@
                   >{specialistFilePath?.replace(/^\/Users\/[^/]+/, '~') ?? ''}</code
                 >.
               {:else}
-                {m.settings_aiBehavior_personalInfo_before()}
-                <code class="bg-muted px-1 py-0.5 rounded break-all"
-                  >{specialistFilePath?.replace(/^\/Users\/[^/]+/, '~') ?? ''}</code
-                >.
+                {#if !$hidesHostCheckoutPaths$}
+                  {m.settings_aiBehavior_personalInfo_before()}
+                  <code class="bg-muted px-1 py-0.5 rounded break-all"
+                    >{specialistFilePath?.replace(/^\/Users\/[^/]+/, '~') ?? ''}</code
+                  >.
+                {/if}
                 {m.settings_aiBehavior_personalInfo_middle()}
                 <!-- i18n-ignore (file path) -->
                 <code class="bg-muted px-1 py-0.5 rounded">&lt;repo&gt;/.intent/specialists/</code>

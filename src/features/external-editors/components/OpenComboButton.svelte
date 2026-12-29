@@ -23,6 +23,7 @@
     selectOpenAction,
   } from '$store/renderer/slices/external-editors/external-editors-selectors';
   import { selectIsWorkspaceHostLocal } from '$store/renderer/slices/workspace/workspace-selectors';
+  import { selectHidesHostCheckoutPaths } from '$store/renderer/slices/principal/principal-selectors';
   import { writable } from 'svelte/store';
 
   import { createLogger } from '$lib/utils/client-logger';
@@ -123,6 +124,7 @@
   // the daemon-remote (monorepo#883) and workspace-remote (monorepo#2171)
   // cases.
   const isWorkspaceHostLocal$ = selectIsWorkspaceHostLocal(workspaceIdStore);
+  const hidesHostCheckoutPaths$ = selectHidesHostCheckoutPaths();
 
   let dropdownOpen = $state(false);
 
@@ -170,6 +172,25 @@
       handlerType: 'generic',
     };
 
+    const copyBranchAction: ActionConfig[] = branchName
+      ? [
+          {
+            id: 'copy-branch' as const,
+            label: m.ui_openCombo_copyBranch_label(),
+            shortLabel: m.ui_openCombo_copyBranch_shortLabel(),
+            icon: null,
+            faIcon: faCodeBranch,
+          },
+        ]
+      : [];
+
+    // On an orchestrator or cloud tenant, server checkout paths cannot be
+    // opened or meaningfully copied from the user's machine. Keep only
+    // non-path actions (copy branch name) when provided.
+    if ($hidesHostCheckoutPaths$) {
+      return copyBranchAction;
+    }
+
     // Add special actions (copy, copy-branch)
     const specialActions: ActionConfig[] = [
       {
@@ -180,17 +201,7 @@
         faIcon: faCopy,
         // shortcut: '⌘⇧C',
       },
-      ...(branchName
-        ? [
-            {
-              id: 'copy-branch' as const,
-              label: m.ui_openCombo_copyBranch_label(),
-              shortLabel: m.ui_openCombo_copyBranch_shortLabel(),
-              icon: null,
-              faIcon: faCodeBranch,
-            },
-          ]
-        : []),
+      ...copyBranchAction,
     ];
 
     if (!canOpenExternalEditors) {
@@ -222,7 +233,7 @@
     actions.filter((action) => action.id === 'copy' || action.id === 'copy-branch'),
   );
 
-  const currentAction = $derived.by(() => {
+  const currentAction = $derived.by((): ActionConfig | undefined => {
     if (!hasOpenCapableAction) {
       // Primary is always "Copy path" here, even if a now-gated editor (or
       // "Copy branch name") is the remembered open action.
@@ -232,9 +243,11 @@
   });
 
   const primaryTitle = $derived(
-    hasOpenCapableAction
-      ? m.ui_openCombo_openIn_tooltip({ name: currentAction.label })
-      : currentAction.label,
+    !currentAction
+      ? ''
+      : hasOpenCapableAction
+        ? m.ui_openCombo_openIn_tooltip({ name: currentAction.label })
+        : currentAction.label,
   );
 
   /**
@@ -333,14 +346,14 @@
 
   function handlePrimaryClick(event: MouseEvent) {
     event.stopPropagation();
-    executeAction(currentAction.id);
+    if (currentAction) executeAction(currentAction.id);
   }
 
   function handleInlineKeyDown(event: KeyboardEvent) {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
     event.stopPropagation();
-    executeAction(currentAction.id);
+    if (currentAction) executeAction(currentAction.id);
   }
 
   function keepPrimaryActionOutsideDropdown(event: Event) {
@@ -358,7 +371,7 @@
 </script>
 
 {#snippet actionRows(items: ActionConfig[])}
-  <Menu.RadioGroup value={currentAction.id}>
+  <Menu.RadioGroup value={currentAction?.id ?? ''}>
     {#each items as action (action.id)}
       <Menu.RadioItem
         value={action.id}
@@ -391,138 +404,140 @@
   </Menu.RadioGroup>
 {/snippet}
 
-{#if embedded}
-  {#if openActions.length}
-    <Menu.Sub>
-      <Menu.SubTrigger icon={faArrowUpRightFromSquare}>
-        <span>{m.ui_openCombo_openInApp_tooltip()}</span>
-      </Menu.SubTrigger>
-      <Menu.SubContent class="w-60">
-        {@render actionRows(openActions)}
-      </Menu.SubContent>
-    </Menu.Sub>
-    <Menu.Separator />
-  {/if}
-  {@render actionRows(copyActions)}
-{:else}
-  <div class="{inline && children ? 'contents' : 'inline-flex items-center'} {className}">
-    <DropdownMenu
-      bind:open={dropdownOpen}
-      align="end"
-      portal={usePortal}
-      {side}
-      class={inline && children ? 'contents!' : ''}
-    >
-      {#snippet trigger({ props })}
-        {#if inline && children}
-          <!-- A native button is an atomic inline box, which strands punctuation
+{#if actions.length > 0}
+  {#if embedded}
+    {#if openActions.length}
+      <Menu.Sub>
+        <Menu.SubTrigger icon={faArrowUpRightFromSquare}>
+          <span>{m.ui_openCombo_openInApp_tooltip()}</span>
+        </Menu.SubTrigger>
+        <Menu.SubContent class="w-60">
+          {@render actionRows(openActions)}
+        </Menu.SubContent>
+      </Menu.Sub>
+      <Menu.Separator />
+    {/if}
+    {@render actionRows(copyActions)}
+  {:else if currentAction}
+    <div class="{inline && children ? 'contents' : 'inline-flex items-center'} {className}">
+      <DropdownMenu
+        bind:open={dropdownOpen}
+        align="end"
+        portal={usePortal}
+        {side}
+        class={inline && children ? 'contents!' : ''}
+      >
+        {#snippet trigger({ props })}
+          {#if inline && children}
+            <!-- A native button is an atomic inline box, which strands punctuation
                after a wrapped path. This semantic button stays in the text flow. -->
-          <span
-            role="button"
-            tabindex="0"
-            onclick={actions.length > 1 ? undefined : handlePrimaryClick}
-            onkeydown={actions.length > 1 ? undefined : handleInlineKeyDown}
-            {...actions.length > 1 ? props : {}}
-            class="cursor-pointer break-words rounded-sm text-inherit underline decoration-muted-foreground/20 underline-offset-2 hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            title={primaryTitle}>{@render children()}</span
-          >
-        {:else if children}
-          <!-- With a single action there is no dropdown to show; run it directly. -->
-          <Button
-            type="button"
-            onclick={actions.length > 1 ? undefined : handlePrimaryClick}
-            {...actions.length > 1 ? props : {}}
-            variant={iconOnly && variant !== 'sidebar' ? 'plain' : 'ghost'}
-            size={iconOnly ? (variant === 'sidebar' ? 'icon-compact' : 'icon-sm') : undefined}
-            active={iconOnly && variant === 'sidebar' && dropdownOpen}
-            wrapContent={!iconOnly}
-            class={iconOnly
-              ? variant === 'sidebar'
-                ? sidebarHeaderActionClass
-                : 'cursor-pointer text-muted-foreground hover:text-foreground focus-visible:text-foreground'
-              : 'cursor-pointer'}
-            title={primaryTitle}
-          >
-            {@render children()}
-          </Button>
-        {:else if compact}
-          <!-- Compact mode: single icon button with dropdown -->
-          <Button
-            {...props}
-            variant="ghost-light"
-            size="icon-xs"
-            tooltip={m.ui_openCombo_openInApp_tooltip()}
-            tooltipSide="bottom"
-          >
-            <Fa icon={faArrowUpRightFromSquare} size="xs" />
-          </Button>
-        {:else}
-          <!-- Full mode: icon + "Open" text + dropdown chevron -->
-          <div
-            class="inline-flex items-stretch rounded-md border border-border"
-            data-open-combo-control
-          >
+            <span
+              role="button"
+              tabindex="0"
+              onclick={actions.length > 1 ? undefined : handlePrimaryClick}
+              onkeydown={actions.length > 1 ? undefined : handleInlineKeyDown}
+              {...actions.length > 1 ? props : {}}
+              class="cursor-pointer break-words rounded-sm text-inherit underline decoration-muted-foreground/20 underline-offset-2 hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              title={primaryTitle}>{@render children()}</span
+            >
+          {:else if children}
+            <!-- With a single action there is no dropdown to show; run it directly. -->
             <Button
               type="button"
-              variant="ghost"
-              size="sm"
-              class="gap-1.5 px-2 {actions.length > 1 ? 'rounded-r-none' : ''} {bgClass}"
-              onpointerdown={keepPrimaryActionOutsideDropdown}
-              onkeydown={keepPrimaryActionOutsideDropdown}
-              onclick={handlePrimaryClick}
-              title={hasOpenCapableAction ? primaryTitle : undefined}
+              onclick={actions.length > 1 ? undefined : handlePrimaryClick}
+              {...actions.length > 1 ? props : {}}
+              variant={iconOnly && variant !== 'sidebar' ? 'plain' : 'ghost'}
+              size={iconOnly ? (variant === 'sidebar' ? 'icon-compact' : 'icon-sm') : undefined}
+              active={iconOnly && variant === 'sidebar' && dropdownOpen}
+              wrapContent={!iconOnly}
+              class={iconOnly
+                ? variant === 'sidebar'
+                  ? sidebarHeaderActionClass
+                  : 'cursor-pointer text-muted-foreground hover:text-foreground focus-visible:text-foreground'
+                : 'cursor-pointer'}
+              title={primaryTitle}
             >
-              {#if currentAction.iconBase64}
-                <img
-                  src="data:image/png;base64,{currentAction.iconBase64}"
-                  alt={currentAction.label}
-                  class="w-4 h-4"
-                />
-              {:else if currentAction.icon}
-                {@const Icon = currentAction.icon}
-                <Icon size={14} />
-              {:else if currentAction.faIcon}
-                <Fa icon={currentAction.faIcon} class="w-3.5 h-3.5 opacity-60" />
-              {:else}
-                <Fa
-                  icon={resolveEditorFallbackIcon(currentAction.category)}
-                  class="w-3.5 h-3.5 opacity-60"
-                />
-              {/if}
-              <span class="text-muted-foreground"
-                >{hasOpenCapableAction ? m.ui_openCombo_open_label() : currentAction.label}</span
-              >
+              {@render children()}
             </Button>
-            {#if actions.length > 1}
+          {:else if compact}
+            <!-- Compact mode: single icon button with dropdown -->
+            <Button
+              {...props}
+              variant="ghost-light"
+              size="icon-xs"
+              tooltip={m.ui_openCombo_openInApp_tooltip()}
+              tooltipSide="bottom"
+            >
+              <Fa icon={faArrowUpRightFromSquare} size="xs" />
+            </Button>
+          {:else}
+            <!-- Full mode: icon + "Open" text + dropdown chevron -->
+            <div
+              class="inline-flex items-stretch rounded-md border border-border"
+              data-open-combo-control
+            >
               <Button
-                {...props}
                 type="button"
                 variant="ghost"
-                size="icon-sm"
-                aria-label={m.ui_openCombo_openInApp_tooltip()}
-                class="rounded-l-none border-l border-border {bgClass}"
+                size="sm"
+                class="gap-1.5 px-2 {actions.length > 1 ? 'rounded-r-none' : ''} {bgClass}"
+                onpointerdown={keepPrimaryActionOutsideDropdown}
+                onkeydown={keepPrimaryActionOutsideDropdown}
+                onclick={handlePrimaryClick}
+                title={hasOpenCapableAction ? primaryTitle : undefined}
               >
-                <Fa icon={faChevronDown} class="size-3! text-muted-foreground" />
+                {#if currentAction.iconBase64}
+                  <img
+                    src="data:image/png;base64,{currentAction.iconBase64}"
+                    alt={currentAction.label}
+                    class="w-4 h-4"
+                  />
+                {:else if currentAction.icon}
+                  {@const Icon = currentAction.icon}
+                  <Icon size={14} />
+                {:else if currentAction.faIcon}
+                  <Fa icon={currentAction.faIcon} class="w-3.5 h-3.5 opacity-60" />
+                {:else}
+                  <Fa
+                    icon={resolveEditorFallbackIcon(currentAction.category)}
+                    class="w-3.5 h-3.5 opacity-60"
+                  />
+                {/if}
+                <span class="text-muted-foreground"
+                  >{hasOpenCapableAction ? m.ui_openCombo_open_label() : currentAction.label}</span
+                >
               </Button>
-            {/if}
-          </div>
-        {/if}
-      {/snippet}
-
-      {#snippet content()}
-        <div class="w-60 max-w-full">
-          {#if headerText}
-            <div class="type-caption px-2 py-1.5 text-subtle">
-              {headerText}
+              {#if actions.length > 1}
+                <Button
+                  {...props}
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={m.ui_openCombo_openInApp_tooltip()}
+                  class="rounded-l-none border-l border-border {bgClass}"
+                >
+                  <Fa icon={faChevronDown} class="size-3! text-muted-foreground" />
+                </Button>
+              {/if}
             </div>
           {/if}
-          {#if openActions.length}
-            {@render actionRows(openActions)}
-            <Menu.Separator />
-          {/if}
-          {@render actionRows(copyActions)}
-        </div>
-      {/snippet}
-    </DropdownMenu>
-  </div>
+        {/snippet}
+
+        {#snippet content()}
+          <div class="w-60 max-w-full">
+            {#if headerText}
+              <div class="type-caption px-2 py-1.5 text-subtle">
+                {headerText}
+              </div>
+            {/if}
+            {#if openActions.length}
+              {@render actionRows(openActions)}
+              <Menu.Separator />
+            {/if}
+            {@render actionRows(copyActions)}
+          </div>
+        {/snippet}
+      </DropdownMenu>
+    </div>
+  {/if}
 {/if}

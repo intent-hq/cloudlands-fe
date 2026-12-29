@@ -48,12 +48,14 @@ export const selectIsOrchestratorBackend = store.createSelector(
  * falling back to the saved connection's `daemonMode` when `principal.snapshot`
  * transiently drops to `null` during a reconnect.
  */
-export const selectHidesHostCheckoutPaths = store.createSelector(
-  (state) =>
+export const selectHidesHostCheckoutPaths = store.createSelector((state) => {
+  if (!state.connections) return selectBackendDaemonMode.select(state) === 'orchestrator';
+  return (
     selectCurrentConnectionIsCloud.select(state) ||
     (selectBackendDaemonMode.select(state) ?? selectCurrentConnection.select(state)?.daemonMode) ===
-      'orchestrator',
-);
+      'orchestrator'
+  );
+});
 
 /**
  * The connected daemon creates GitHub repositories and, with `gitlabCheckout`,

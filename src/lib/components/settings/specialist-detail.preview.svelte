@@ -28,6 +28,9 @@
       'imported-unsupported': { props: { imported: true, unsupported: true, source: 'project' } },
       'model-options': { props: { modelOptions: 'pair' } },
       'model-options-heights': { props: { modelOptions: 'heights' } },
+      orchestrator: {
+        props: { orchestrator: true, custom: true, diagnosticCode: 'invalid' },
+      },
     },
   });
 </script>
@@ -90,6 +93,8 @@
     catalogFlow = false,
     creationFlow = false,
     modelOptions,
+    orchestrator = false,
+    custom = false,
   }: {
     rules?: boolean | 'empty' | 'long';
     role?: 'owner' | 'member' | 'guest';
@@ -106,6 +111,8 @@
     creationFlow?: boolean;
     /** Saved delegation model options: a realistic pair, or hint-height probes. */
     modelOptions?: 'pair' | 'heights';
+    orchestrator?: boolean;
+    custom?: boolean;
   } = $props();
 
   const lines = (count: number) =>
@@ -129,12 +136,15 @@
           ]
         : undefined;
 
-  admitLegacyPrincipal();
+  admitLegacyPrincipal('owner', {}, orchestrator ? 'orchestrator' : undefined);
   const admitted = withHostPrincipal(appStore.state, role);
   appStore.dispatch(
     principalReceived(
       { context: admitted.principal.context!, invalidation: 0, presentationVersion: 0 },
-      admitted.principal.snapshot!,
+      {
+        ...admitted.principal.snapshot!,
+        ...(orchestrator ? { daemonMode: 'orchestrator' as const } : {}),
+      },
     ),
   );
   const resolvedSpecialists = selectSpecialists();
@@ -236,7 +246,7 @@
     description: 'Reviews sample changes and explains useful next steps.',
     defaultBehaviorPrompt: 'Review the sample change.',
   };
-  appStore.dispatch(setBundledSpecialists(imported || emptyCatalog ? [] : [specialist]));
+  appStore.dispatch(setBundledSpecialists(imported || emptyCatalog || custom ? [] : [specialist]));
   appStore.dispatch(
     setFileSpecialists(
       emptyCatalog
