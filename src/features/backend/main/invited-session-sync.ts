@@ -1,6 +1,7 @@
 /** Invited-service v2 reconciliation (§5.49). Owner v1 never enters this engine. */
 import { randomUUID } from 'node:crypto';
 import { m } from '../../../shared/paraglide/messages.js';
+import { isConnectionAccent } from '../../../shared/types/connections';
 import { AuthRejectedError } from './backend-connection';
 import {
   KEYCHAIN_SERVICE_GUEST_SESSIONS,
@@ -88,6 +89,8 @@ function legacyPayload(item: KeychainItem): Legacy | null {
   try {
     const raw = JSON.parse(item.payload) as Record<string, unknown>;
     if (raw.v !== 1) return null;
+    // The v2 record copies the raw fields and refuses an unknown accent.
+    if (raw.accent !== undefined && !isConnectionAccent(raw.accent)) return null;
     const parsed = parsePayload(item.payload);
     if (
       parsed.kind !== 'record' ||

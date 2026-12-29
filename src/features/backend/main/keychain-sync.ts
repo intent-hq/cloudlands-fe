@@ -118,6 +118,73 @@ export interface KeychainSyncRecord {
   deletedAt?: number;
 }
 
+/** A local record as listed for sync. */
+export interface LocalSyncRecord extends KeychainSyncRecord {
+  /** See {@link RemoteOriginals.unreadFields}, from the last pull. */
+  unreadSyncFields?: string[];
+}
+
+/** Every payload key this version reads; any other key came from a newer app. */
+const PAYLOAD_FIELDS = {
+  v: true,
+  label: true,
+  accent: true,
+  detectedDeviceKind: true,
+  deviceIcon: true,
+  host: true,
+  hosts: true,
+  port: true,
+  fingerprint: true,
+  hostname: true,
+  tcAddress: true,
+  detectHosts: true,
+  token: true,
+  principalId: true,
+  login: true,
+  updatedAt: true,
+  deleted: true,
+  deletedAt: true,
+} satisfies Record<keyof KeychainSyncRecord | 'v', true>;
+
+function isPayloadField(key: string): boolean {
+  return Object.hasOwn(PAYLOAD_FIELDS, key);
+}
+
+/**
+ * What {@link parsePayload} replaced or left out of a live payload written by
+ * a newer app. The local store keeps the display values as written. Unknown
+ * fields stay in the keychain only, because one could hold a secret; their
+ * names are remembered so a version that knows them pulls the record again.
+ */
+export interface RemoteOriginals {
+  accent?: unknown;
+  detectedDeviceKind?: unknown;
+  deviceIcon?: unknown;
+  unreadFields: string[];
+}
+
+function originalsOf(raw: Record<string, unknown>): RemoteOriginals {
+  return {
+    accent: raw.accent,
+    detectedDeviceKind: raw.detectedDeviceKind,
+    deviceIcon: raw.deviceIcon,
+    unreadFields: Object.keys(raw).filter((key) => !isPayloadField(key)),
+  };
+}
+
+/**
+ * Payload for `record` that keeps the fields of the keychain copy it replaces
+ * (`raw`) which this version cannot read, or has not pulled since it could.
+ */
+function serializeOver(record: LocalSyncRecord, raw: Record<string, unknown> | undefined): string {
+  const payload = serializeRecord(record);
+  if (raw === undefined || record.deleted === true) return payload;
+  const unread = new Set(record.unreadSyncFields);
+  const kept = Object.entries(raw).filter(([key]) => !isPayloadField(key) || unread.has(key));
+  if (kept.length === 0) return payload;
+  return JSON.stringify({ ...JSON.parse(payload), ...Object.fromEntries(kept) });
+}
+
 /**
  * Normalized cert-fingerprint identity key (trimmed, case-insensitive), or
  * null when the record carries no usable fingerprint (legacy/blank). The
@@ -162,7 +229,10 @@ export function serializeRecord(record: KeychainSyncRecord): string {
 export type ParsedPayload =
   { kind: 'record'; record: KeychainSyncRecord } | { kind: 'newer-version' } | { kind: 'invalid' };
 
-/** Parse + validate a keychain payload. Never throws. */
+/**
+ * Parse + validate a keychain payload. Never throws. An unknown accent name
+ * (from a newer app) reads as the default; see {@link RemoteOriginals}.
+ */
 export function parsePayload(payload: string): ParsedPayload {
   let raw: unknown;
   try {
@@ -176,7 +246,9 @@ export function parsePayload(payload: string): ParsedPayload {
   if (obj.v > KEYCHAIN_PAYLOAD_VERSION) return { kind: 'newer-version' };
   if (
     typeof obj.label !== 'string' ||
-    (obj.accent !== undefined && !isConnectionAccent(obj.accent)) ||
+    (obj.accent !== undefined &&
+      typeof obj.accent !== 'string' &&
+      !isConnectionAccent(obj.accent)) ||
     typeof obj.host !== 'string' ||
     obj.host.trim() === '' ||
     typeof obj.port !== 'number' ||
@@ -540,13 +612,18 @@ export function createHelperKeychainClient(options: HelperClientOptions = {}): K
  * record — live ones AND locally written tombstones — each carrying its
  * `updatedAt` clock (and the live ones their token, needed for pushes).
  * `applyRemote()` applies a remote-won record: a live record upserts into the
- * store (token included), a tombstone (`deleted: true`) removes the backend
- * and remembers the tombstone. Adapter errors propagate to the caller —
+ * store (token included, with `originals` for the values this version cannot
+ * read), a tombstone (`deleted: true`) removes the backend and remembers the
+ * tombstone. Adapter errors propagate to the caller —
  * they are local-store faults, not keychain unavailability.
  */
 export interface LocalSyncAdapter {
-  list(): Promise<KeychainSyncRecord[]>;
-  applyRemote(account: string, record: KeychainSyncRecord): Promise<void>;
+  list(): Promise<LocalSyncRecord[]>;
+  applyRemote(
+    account: string,
+    record: KeychainSyncRecord,
+    originals?: RemoteOriginals,
+  ): Promise<void>;
 }
 
 /** Sync availability, surfaced to the UI (T4). `reason` is a
@@ -849,11 +926,23 @@ export async function reconcile(
   result.errors.push(...migration.errors);
 
   const remote = new Map<string, KeychainSyncRecord>();
+  /** Live keychain payloads as written, by account and by fingerprint (newest). */
+  const rawByAccount = new Map<string, Record<string, unknown>>();
+  const rawByFp = new Map<string, { raw: Record<string, unknown>; updatedAt: number }>();
   const frozen = new Set<string>();
   for (const item of migration.items) {
     const parsed = parsePayload(item.payload);
     if (parsed.kind === 'record') {
       remote.set(item.account, parsed.record);
+      if (parsed.record.deleted !== true) {
+        const raw = JSON.parse(item.payload) as Record<string, unknown>;
+        rawByAccount.set(item.account, raw);
+        const fp = fingerprintKeyOf(parsed.record);
+        const { updatedAt } = parsed.record;
+        if (fp !== null && updatedAt >= (rawByFp.get(fp)?.updatedAt ?? -Infinity)) {
+          rawByFp.set(fp, { raw, updatedAt });
+        }
+      }
     } else {
       frozen.add(item.account);
       result.skipped.push(item.account);
@@ -861,7 +950,13 @@ export async function reconcile(
     }
   }
 
-  const local = new Map<string, KeychainSyncRecord>();
+  async function pull(account: string, record: KeychainSyncRecord): Promise<void> {
+    const raw = rawByAccount.get(account);
+    await adapter.applyRemote(account, record, raw && originalsOf(raw));
+    result.pulled.push(account);
+  }
+
+  const local = new Map<string, LocalSyncRecord>();
   for (const record of await adapter.list()) {
     local.set(accountKeyFor(record.host, record.port), record);
   }
@@ -870,7 +965,7 @@ export async function reconcile(
   // record sitting under a STALE account (the machine's host:port changed)
   // pairs with the local record now living under the new account instead of
   // being pulled back in as a resurrected duplicate.
-  const localLiveByFp = new Map<string, { account: string; record: KeychainSyncRecord }>();
+  const localLiveByFp = new Map<string, { account: string; record: LocalSyncRecord }>();
   for (const [account, record] of local) {
     if (record.deleted === true) continue;
     const fp = fingerprintKeyOf(record);
@@ -901,12 +996,12 @@ export async function reconcile(
    * several branches would cover it (iteration-order dependent). */
   const tombstonedRemote = new Set<string>();
   async function pushTombstone(account: string, record: KeychainSyncRecord): Promise<void> {
-    if (tombstonedRemote.has(account)) return;
+    if (tombstonedRemote.has(account) || frozen.has(account)) return;
     tombstonedRemote.add(account);
     await push(account, record);
   }
 
-  async function push(account: string, record: KeychainSyncRecord): Promise<void> {
+  async function push(account: string, record: LocalSyncRecord): Promise<void> {
     // Pre-sync records carry the epoch-old clock 0 (see listSyncRecords).
     // Stamp them at push time so the keychain never holds a zero-clock item:
     // otherwise two machines that both hold differing zero-clock copies of
@@ -914,7 +1009,15 @@ export async function reconcile(
     // until an unrelated mutation. With the stamp, the first pusher wins and
     // the other machine pulls on its next reconcile.
     const toPush = record.updatedAt === 0 ? { ...record, updatedAt: now } : record;
-    const pushed = await client.upsert(account, serializeRecord(toPush));
+    // Unread fields belong to the machine: they follow it from the account an
+    // address change leaves behind, and never pass to another one at its address.
+    const fp = fingerprintKeyOf(record);
+    const replaced = remote.get(account);
+    const sameMachine = fp === null || !replaced || (fingerprintKeyOf(replaced) ?? fp) === fp;
+    const raw =
+      (sameMachine ? rawByAccount.get(account) : undefined) ??
+      (fp === null ? undefined : rawByFp.get(fp)?.raw);
+    const pushed = await client.upsert(account, serializeOver(toPush, raw));
     if (pushed.ok) {
       result.pushed.push(account);
     } else {
@@ -1000,8 +1103,7 @@ export async function reconcile(
         if (remoteWins) {
           // The remote account carries the machine's newer address/data:
           // pull it — the store collapses the old record by fingerprint.
-          await adapter.applyRemote(account, r);
-          result.pulled.push(account);
+          await pull(account, r);
           consumedLocal.add(match.account);
           localLiveByFp.set(fp as string, { account, record: r });
           // If the LOSING account also sits live in the keychain (two stale
@@ -1058,8 +1160,7 @@ export async function reconcile(
         continue;
       }
 
-      await adapter.applyRemote(account, r);
-      result.pulled.push(account);
+      await pull(account, r);
       // Register the pull as this machine's live record for the fingerprint
       // so a second stale live account for the same machine pairs with it
       // (and loses by LWW) instead of being pulled as a duplicate.
@@ -1105,9 +1206,12 @@ export async function reconcile(
       // null can never be a newer "no tunnel" losing to a stale address.
       if (l.tcAddress !== null && r.tcAddress === null) {
         await push(account, { ...l, updatedAt: Math.max(now, l.updatedAt + 1) });
-      } else if (r.tcAddress !== null && l.tcAddress === null) {
-        await adapter.applyRemote(account, r);
-        result.pulled.push(account);
+      } else if (
+        (r.tcAddress !== null && l.tcAddress === null) ||
+        // An older version pulled this copy without fields this one can read.
+        l.unreadSyncFields?.some(isPayloadField)
+      ) {
+        await pull(account, r);
       }
       continue;
     }
@@ -1124,11 +1228,11 @@ export async function reconcile(
         await push(account, l);
         continue;
       }
-      await adapter.applyRemote(account, r);
       if (r.deleted === true) {
+        await adapter.applyRemote(account, r);
         result.deletedLocally.push(account);
       } else {
-        result.pulled.push(account);
+        await pull(account, r);
       }
     } else if (l.deleted === true && isExpiredTombstone(l, now)) {
       // The keychain still holds a live (older) record for a long-forgotten

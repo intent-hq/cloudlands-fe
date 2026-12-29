@@ -70,8 +70,8 @@ export async function isKeychainSyncEnabled(
 /** The store-backed LocalSyncAdapter handed to reconcile(). */
 export const storeSyncAdapter: LocalSyncAdapter = {
   list: () => listSyncRecords(),
-  async applyRemote(_account, record) {
-    await applyRemoteSyncRecord(record);
+  async applyRemote(_account, record, originals) {
+    await applyRemoteSyncRecord(record, originals);
     // A pulled tombstone matching THIS machine's own published entry means
     // the user forgot it on another device: honor it — the record removal
     // above already cleared the published state — and set the persistent

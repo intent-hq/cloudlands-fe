@@ -265,9 +265,9 @@ describe('payload schema', () => {
     });
   });
 
-  it('rejects accents outside the shared palette', () => {
+  it('reads an accent name outside the shared palette as the default', () => {
     const payload = JSON.stringify({ ...rec(), v: 1, accent: 'chartreuse' });
-    expect(parsePayload(payload).kind).toBe('invalid');
+    expect(parsePayload(payload)).toEqual({ kind: 'record', record: rec() });
   });
 });
 
