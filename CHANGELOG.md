@@ -4,6 +4,18 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.502.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.501.1...v2.502.0) (2026-12-29)
+
+
+### 🚀 Features
+
+* **media:** stream local workspace videos directly from disk and isolate UDS file.readChunk ([#6251](https://github.com/intent-hq/cloudlands-fe/issues/6251)) ([56ec1f0](https://github.com/intent-hq/cloudlands-fe/commit/56ec1f01d1363910b287b85c7bfa022e684dc5fd))
+
+
+### 🐛 Bug Fixes
+
+* **workspace:** skip head Git check on orchestrators and cloud tenants ([#6256](https://github.com/intent-hq/cloudlands-fe/issues/6256)) ([f4941db](https://github.com/intent-hq/cloudlands-fe/commit/f4941db0d9fbed22b1234be59dc8c9dfe1684a40))
+
 ## [2.501.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.501.0...v2.501.1) (2026-12-29)
 
 
