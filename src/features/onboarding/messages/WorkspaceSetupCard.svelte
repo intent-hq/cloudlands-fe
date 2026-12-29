@@ -33,7 +33,7 @@
   } from '$lib/constants/specialists';
   import { navigateToSettings } from '$lib/utils/workspace-navigation';
   import { selectSpecialists } from '$store/renderer/slices/specialists/specialists-selectors';
-  import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
+  import { selectHidesHostCheckoutPaths } from '$store/renderer/slices/principal/principal-selectors';
   import { selectWorkspaceCreateProgress } from '$store/renderer/slices/workspace-create-progress/workspace-create-progress-selectors';
   import {
     createProgressLabel,
@@ -129,9 +129,9 @@
   // svelte-ignore state_referenced_locally
   const progressEntry$ = selectWorkspaceCreateProgress(progressId ?? '');
   const specialists$ = selectSpecialists();
-  const isOrchestrator$ = selectIsOrchestratorBackend();
-  const effectiveRepoPath = $derived($isOrchestrator$ ? undefined : repoPath);
-  const effectiveWorktreePath = $derived($isOrchestrator$ ? undefined : worktreePath);
+  const hidesHostPaths$ = selectHidesHostCheckoutPaths();
+  const effectiveRepoPath = $derived($hidesHostPaths$ ? undefined : repoPath);
+  const effectiveWorktreePath = $derived($hidesHostPaths$ ? undefined : worktreePath);
 
   // Monotonic floor: track the highest percent seen so the label and bar
   // never move backwards even if frames arrive out of order. Clamped to 100
