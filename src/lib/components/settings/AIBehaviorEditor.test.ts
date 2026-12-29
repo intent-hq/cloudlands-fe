@@ -1,4 +1,7 @@
-import { withLegacyPrincipal } from '../../../test/fixtures/principal-state';
+import { withBackendDaemonMode, withLegacyPrincipal } from '../../../test/fixtures/principal-state';
+import { createCollection } from '@themislib/themis/utils/collections/collection-utils';
+import { initialState as connectionsInitialState } from '$store/renderer/slices/connections/connections-slice';
+import type { ConnectionRecord } from '$store/renderer/slices/connections/connections-types';
 /**
  * @vitest-environment jsdom
  *
@@ -79,6 +82,7 @@ const mocks = vi.hoisted(() => {
     // Raw store state for the unmocked selectors (e.g. the default provider
     // read by selectEffectiveDefaultProviderId).
     storeState: { value: {} as Record<string, unknown> },
+    backendStateOverride: { value: null as Record<string, unknown> | null },
     rulesState: undefined as unknown,
     creationState: undefined as unknown,
     rulesDispatch: (_action: { type: string }) => {},
@@ -105,12 +109,16 @@ vi.mock('$store/renderer/store', async () => {
     await import('$store/renderer/utils/test-helpers/store-mock');
   const { select } = await import('typed-redux-saga');
   const module = createAppStoreMockModule({
-    state: () =>
-      withLegacyPrincipal({
+    state: () => {
+      const base = withLegacyPrincipal({
         ...mocks.storeState.value,
         userPreferences: mocks.rulesState,
         specialists: mocks.creationState,
-      }),
+      });
+      return mocks.backendStateOverride.value
+        ? { ...base, ...mocks.backendStateOverride.value }
+        : base;
+    },
     dispatch: (action: { type: string; payload: unknown[] }) => {
       mocks.creationState = specialistsReducer(mocks.creationState as never, action as never);
       mocks.dispatched.push(action);
@@ -303,6 +311,7 @@ import { agentRulesSaga } from '$store/renderer/slices/user-preferences/sagas/ag
 
 let rulesTask: Task;
 beforeEach(() => {
+  mocks.backendStateOverride.value = null;
   mocks.creationState = specialistsReducer(undefined, { type: '@@init' });
   let userPreferences = userPreferencesReducer(undefined, { type: '@@init' } as never);
   mocks.rulesState = userPreferences;
@@ -1643,5 +1652,93 @@ describe('specialist draft lifetime', () => {
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('');
     expect(screen.getByTestId('picker-selected').textContent).toBe('');
     expect(screen.getByTestId('picker-reasoning').textContent).toBe('');
+  });
+});
+
+describe('AIBehaviorEditor orchestrator host path visibility', () => {
+  const hostSpecialistPath = '/root/.intent/specialists/reviewer.md';
+
+  function setupSpecialist(source: 'user' | 'project') {
+    const spec = {
+      id: 'custom-reviewer',
+      name: 'Reviewer',
+      description: 'Reviews pull requests.',
+      behaviorPrompt: 'Review carefully.',
+      defaultBehaviorPrompt: 'Review carefully.',
+      source,
+    };
+    mocks.specialists$.set([spec]);
+    mocks.fileSpecialists$.set([spec]);
+    mocks.fileSpecialist.value = spec;
+    mocks.isFileBased.value = true;
+    mocks.specialistFilePath.value = hostSpecialistPath;
+    mocks.effectivePrompt.value = 'Review carefully.';
+    mocks.hasOverrides.value = false;
+  }
+
+  afterEach(() => {
+    mocks.backendStateOverride.value = null;
+    mocks.fileSpecialist.value = undefined;
+    mocks.isFileBased.value = false;
+    mocks.specialistFilePath.value = undefined;
+    mocks.specialists$.set([]);
+    mocks.fileSpecialists$.set([]);
+  });
+
+  it('shows OpenComboButton and specialist path on a regular backend', () => {
+    setupSpecialist('user');
+    const { container } = render(AIBehaviorEditor, {
+      activeView: { type: 'specialist', id: 'custom-reviewer' },
+    });
+    expect(screen.getByTestId('open-combo-button')).toBeTruthy();
+    expect(container.textContent).toContain(hostSpecialistPath);
+  });
+
+  it('hides OpenComboButton and personal specialist host path on a live orchestrator while keeping the share hint', () => {
+    setupSpecialist('user');
+    const orch = withBackendDaemonMode(
+      withLegacyPrincipal({ connections: connectionsInitialState }),
+      'orchestrator',
+    );
+    mocks.backendStateOverride.value = {
+      connections: orch.connections,
+      principal: orch.principal,
+    };
+    const { container } = render(AIBehaviorEditor, {
+      activeView: { type: 'specialist', id: 'custom-reviewer' },
+    });
+    expect(screen.queryByTestId('open-combo-button')).toBeNull();
+    expect(container.textContent).not.toContain(hostSpecialistPath);
+    expect(container.textContent).not.toContain('saved at');
+    expect(container.textContent).toContain('<repo>/.intent/specialists/');
+  });
+
+  it('hides OpenComboButton and project specialist host path during a reconnect on a saved orchestrator connection', () => {
+    setupSpecialist('project');
+    const base = withLegacyPrincipal({ connections: connectionsInitialState });
+    mocks.backendStateOverride.value = {
+      connections: {
+        ...base.connections,
+        windowBackendId: 'remote-orch',
+        connections: createCollection('id', [
+          {
+            id: 'remote-orch',
+            label: 'Orchestrator',
+            host: 'orch.example',
+            port: 443,
+            fingerprint: '',
+            isLocal: false,
+            daemonMode: 'orchestrator',
+          } satisfies ConnectionRecord,
+        ]),
+      },
+      principal: { ...base.principal, status: 'loading' as const, snapshot: null },
+    };
+    const { container } = render(AIBehaviorEditor, {
+      activeView: { type: 'specialist', id: 'custom-reviewer' },
+    });
+    expect(screen.queryByTestId('open-combo-button')).toBeNull();
+    expect(container.textContent).not.toContain(hostSpecialistPath);
+    expect(container.textContent).not.toContain('via Git at');
   });
 });

@@ -13,9 +13,15 @@ import { createCollection } from '@themislib/themis/utils/collections/collection
 import { toNativePath } from '$lib/utils/path-utils';
 import { invoke } from '$lib/electron-bridge';
 import { setOpenAction } from '$store/renderer/slices/external-editors/external-editors-slice';
+import { initialState as connectionsInitialState } from '$store/renderer/slices/connections/connections-slice';
+import type { ConnectionRecord } from '$store/renderer/slices/connections/connections-types';
 import type { StoreState } from '$store/renderer/types';
 import type { InstalledEditor } from '$store/renderer/slices/external-editors/external-editors-slice';
 import type { BackendTransportInfo } from '$store/renderer/slices/daemon-health/daemon-health-types';
+import {
+  withBackendDaemonMode,
+  withLegacyPrincipal,
+} from '../../../../test/fixtures/principal-state';
 import { warmImport } from '../../../../test/warm-import';
 
 let mockStoreState: Partial<StoreState> = {};
@@ -446,5 +452,76 @@ describe('OpenComboButton menu action dispatch', () => {
     } finally {
       delete (navigator as { clipboard?: unknown }).clipboard;
     }
+  });
+});
+
+describe('OpenComboButton orchestrator and cloud path hiding', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockExternalEditorsCapability = true;
+  });
+
+  function makeOrchestratorState(mode: 'live' | 'reconnect' | 'cloud'): Partial<StoreState> {
+    const base = makeState({ mode: 'sidecar-uds' });
+    const admitted = withLegacyPrincipal({
+      ...base,
+      connections: connectionsInitialState,
+    });
+    if (mode === 'live') {
+      return withBackendDaemonMode(admitted, 'orchestrator');
+    }
+    if (mode === 'cloud') {
+      return {
+        ...admitted,
+        connections: { ...admitted.connections, windowBackendId: 'cloud:tenant-1' },
+        principal: { ...admitted.principal, status: 'loading' as const, snapshot: null },
+      };
+    }
+    return {
+      ...admitted,
+      connections: {
+        ...admitted.connections,
+        windowBackendId: 'remote-orch',
+        connections: createCollection('id', [
+          {
+            id: 'remote-orch',
+            label: 'Orchestrator',
+            host: 'orch.example',
+            port: 443,
+            fingerprint: '',
+            isLocal: false,
+            daemonMode: 'orchestrator',
+          } satisfies ConnectionRecord,
+        ]),
+      },
+      principal: { ...admitted.principal, status: 'loading' as const, snapshot: null },
+    };
+  }
+
+  it.each(['live', 'reconnect', 'cloud'] as const)(
+    'renders nothing on %s orchestrator/cloud when no branchName is provided',
+    async (mode) => {
+      mockStoreState = makeOrchestratorState(mode);
+      const container = await renderCombo({ branchName: undefined });
+      expect(container.querySelectorAll('button')).toHaveLength(0);
+      expect(container.textContent?.trim()).toBe('');
+    },
+  );
+
+  it.each(['live', 'reconnect', 'cloud'] as const)(
+    'renders nothing in embedded mode on %s orchestrator/cloud when no branchName is provided',
+    async (mode) => {
+      mockStoreState = makeOrchestratorState(mode);
+      const container = await renderCombo({ branchName: undefined, embedded: true });
+      expect(container.textContent?.trim()).toBe('');
+    },
+  );
+
+  it('keeps only Copy branch name on an orchestrator when branchName is provided', async () => {
+    mockStoreState = makeOrchestratorState('live');
+    const container = await renderCombo({ branchName: 'feat/demo' });
+    const buttons = container.querySelectorAll('button');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toBe(within(container).getByRole('button', { name: 'Copy branch name' }));
   });
 });

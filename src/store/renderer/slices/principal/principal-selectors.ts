@@ -6,6 +6,10 @@ import {
 import { store } from '../../store';
 import type { HostRole } from '$shared/types/principal';
 import type { DaemonMode } from '$shared/types/connections';
+import {
+  selectCurrentConnection,
+  selectCurrentConnectionIsCloud,
+} from '../connections/connections-selectors';
 import { selectLabsMultiplayerEnabled } from '../user-preferences/user-preferences-selectors';
 
 export const selectPrincipalState = store.createSelector((state) => state.principal);
@@ -37,6 +41,21 @@ export const selectBackendDaemonMode = store.createSelector(
 export const selectIsOrchestratorBackend = store.createSelector(
   (state) => selectBackendDaemonMode.select(state) === 'orchestrator',
 );
+
+/**
+ * True when the connected backend's checkout folder paths should stay hidden:
+ * cloud tenants (even if `server.daemonMode` is omitted) and orchestrators,
+ * falling back to the saved connection's `daemonMode` when `principal.snapshot`
+ * transiently drops to `null` during a reconnect.
+ */
+export const selectHidesHostCheckoutPaths = store.createSelector((state) => {
+  if (!state.connections) return selectBackendDaemonMode.select(state) === 'orchestrator';
+  return (
+    selectCurrentConnectionIsCloud.select(state) ||
+    (selectBackendDaemonMode.select(state) ?? selectCurrentConnection.select(state)?.daemonMode) ===
+      'orchestrator'
+  );
+});
 
 /**
  * The connected daemon creates GitHub repositories and, with `gitlabCheckout`,

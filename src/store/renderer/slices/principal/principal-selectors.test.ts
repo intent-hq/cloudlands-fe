@@ -8,12 +8,14 @@ import {
 } from '../../../../test/fixtures/principal-state';
 import {
   selectBackendDaemonMode,
+  selectHidesHostCheckoutPaths,
   selectIsOrchestratorBackend,
   selectCanAdministerHost,
   selectCanCreateWorkspace,
   selectHostRole,
   selectCollaborationCapabilities,
 } from './principal-selectors';
+import type { ConnectionRecord } from '../connections/connections-types';
 import {
   selectCanManageWorkspace,
   selectCanShareWorkspace,
@@ -45,6 +47,50 @@ describe('backend daemon mode', () => {
     const loading = { ...state, principal: { ...state.principal, status: 'loading' as const } };
     expect(selectBackendDaemonMode.select(loading)).toBeNull();
     expect(selectIsOrchestratorBackend.select(loading)).toBe(false);
+  });
+
+  it('hides host checkout paths on cloud tenants and orchestrators even when principal snapshot is null', () => {
+    const admitted = withLegacyPrincipal({ workspace });
+    expect(selectHidesHostCheckoutPaths.select(admitted)).toBe(false);
+
+    const cloudAdmittedNoMode = {
+      ...admitted,
+      connections: { ...admitted.connections, windowBackendId: 'cloud:tenant-1' },
+    };
+    expect(selectHidesHostCheckoutPaths.select(cloudAdmittedNoMode)).toBe(true);
+
+    const cloudLoading = {
+      ...cloudAdmittedNoMode,
+      principal: { ...admitted.principal, status: 'loading' as const, snapshot: null },
+    };
+    expect(selectHidesHostCheckoutPaths.select(cloudLoading)).toBe(true);
+
+    const savedOrchLoading = {
+      ...admitted,
+      connections: {
+        ...admitted.connections,
+        windowBackendId: 'remote-orch',
+        connections: createCollection('id', [
+          {
+            id: 'remote-orch',
+            label: 'Hub',
+            host: 'orch.example',
+            port: 443,
+            fingerprint: '',
+            isLocal: false,
+            daemonMode: 'orchestrator',
+          } satisfies ConnectionRecord,
+        ]),
+      },
+      principal: { ...admitted.principal, status: 'loading' as const, snapshot: null },
+    };
+    expect(selectHidesHostCheckoutPaths.select(savedOrchLoading)).toBe(true);
+
+    const savedOrchLiveRegular = withBackendDaemonMode(
+      withLegacyPrincipal({ workspace, connections: savedOrchLoading.connections }),
+      'regular',
+    );
+    expect(selectHidesHostCheckoutPaths.select(savedOrchLiveRegular)).toBe(false);
   });
 });
 
