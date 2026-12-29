@@ -1,8 +1,10 @@
 import {
   selectCanCreateWorkspace,
+  selectIsOrchestratorBackend,
   selectPrincipalActionContext,
   selectWorkspaceCreationVisible,
 } from '../principal/principal-selectors';
+import { selectCurrentConnectionIsCloud } from '../connections/connections-selectors';
 import { selectGitLabAuthInstanceBaseUrl } from '../gitlab-auth/gitlab-auth-selectors';
 import { KNOWN_REPOS_REFRESH_ID, mergeKnownRepos } from './utils/known-repos';
 import { store } from '../../store';
@@ -129,19 +131,39 @@ export const selectNewWorkspaceDefaultSpecialist = store.createSelector((state):
   }),
 );
 
+/**
+ * Orchestrators and cloud tenants run workspaces on attached runners rather than
+ * on the head host, and refuse `host.checkGit` / `host.toolAvailability`.
+ */
+const selectWorkspaceInitializerSkipsHeadGitCheck = store.createSelector(
+  (state) =>
+    selectIsOrchestratorBackend.select(state) || selectCurrentConnectionIsCloud.select(state),
+);
+
 /** A probe is requested on mount and renewed after connection/identity admission changes. */
 export const selectWorkspaceInitializerGitCheckContext = store.createSelector((state) => {
   const request = state.workspaceInitializer.gitCheckRequest;
   const context = selectPrincipalActionContext.select(state);
-  return request && context && selectCanCreateWorkspace.select(state)
+  return request &&
+    context &&
+    selectCanCreateWorkspace.select(state) &&
+    !selectWorkspaceInitializerSkipsHeadGitCheck.select(state)
     ? JSON.stringify([context, request])
     : null;
 });
 
 export const selectWorkspaceInitializerGitAvailability = store.createSelector((state) => {
-  const context = selectWorkspaceInitializerGitCheckContext.select(state);
+  const context = selectPrincipalActionContext.select(state);
+  if (
+    context &&
+    selectCanCreateWorkspace.select(state) &&
+    selectWorkspaceInitializerSkipsHeadGitCheck.select(state)
+  ) {
+    return true;
+  }
+  const probeContext = selectWorkspaceInitializerGitCheckContext.select(state);
   const result = state.workspaceInitializer.gitCheck;
-  return context && result?.context === context ? result.available : null;
+  return probeContext && result?.context === probeContext ? result.available : null;
 });
 
 /**

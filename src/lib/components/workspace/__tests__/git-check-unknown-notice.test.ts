@@ -224,6 +224,7 @@ import { connectionsListReceived } from '$store/renderer/slices/connections/conn
 import { backendReconnected } from '$store/renderer/slices/workspace-lifecycle/workspace-lifecycle-slice';
 import { setLabsMultiplayerEnabled } from '$store/renderer/slices/user-preferences/user-preferences-slice';
 import { selectWorkspaceInitializerGitAvailability } from '$store/renderer/slices/workspace-initializer/workspace-initializer-selectors';
+import type { DaemonMode } from '$shared/types/connections';
 let dispose: () => void;
 let stopGit: () => void;
 let stopInitialization: () => void;
@@ -232,6 +233,7 @@ function admit(
   role: 'owner' | 'member' | 'guest' = 'member',
   backendId = 'shared-host',
   principalId = 'member-A',
+  daemonMode?: DaemonMode,
 ) {
   store.dispatch(principalContextChanged(null));
   store.dispatch(
@@ -242,6 +244,7 @@ function admit(
   store.dispatch(setLabsMultiplayerEnabled(true));
   const { principal } = withHostPrincipal(store.state, role);
   principal.snapshot!.principal.id = principalId;
+  if (daemonMode) principal.snapshot!.daemonMode = daemonMode;
   store.dispatch(principalContextChanged(principal.context));
   store.dispatch(
     principalReceived(
@@ -510,4 +513,124 @@ describe('CompactWorkspaceInitializer git-check unknown notice', () => {
     expect(selectWorkspaceInitializerGitAvailability.select(store.state)).toBeNull();
     expect(mocks.request).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['owner', 'member'] as const)(
+    'skips the head Git probe and shows no warning for an admitted %s on an orchestrator',
+    async (role) => {
+      mocks.checkGit.mockRejectedValue(new Error('orchestrator-mode refusal'));
+      admit(role, 'orch-host', `${role}-A`, 'orchestrator');
+      const result = renderInitializer();
+      await selectValidLocalRepo();
+
+      await waitFor(() => expect(createButton(result).disabled).toBe(false));
+      expect(selectWorkspaceInitializerGitAvailability.select(store.state)).toBe(true);
+      expect(mocks.request).not.toHaveBeenCalled();
+      expect(result.queryByText(UNKNOWN_LABEL)).toBeNull();
+      expect(result.queryByText(NOT_INSTALLED_LABEL)).toBeNull();
+    },
+  );
+
+  it.each(['owner', 'member'] as const)(
+    'skips the head Git probe and shows no warning for an admitted %s on a cloud tenant',
+    async (role) => {
+      mocks.checkGit.mockRejectedValue(new Error('cloud-managed refusal'));
+      admit(role, 'cloud:tenant-1', `${role}-A`, 'regular');
+      const result = renderInitializer();
+      await selectValidLocalRepo();
+
+      await waitFor(() => expect(createButton(result).disabled).toBe(false));
+      expect(selectWorkspaceInitializerGitAvailability.select(store.state)).toBe(true);
+      expect(mocks.request).not.toHaveBeenCalled();
+      expect(result.queryByText(UNKNOWN_LABEL)).toBeNull();
+      expect(result.queryByText(NOT_INSTALLED_LABEL)).toBeNull();
+    },
+  );
+
+  it.each([
+    { label: 'orchestrator', backendId: 'orch-host', daemonMode: 'orchestrator' as const },
+    { label: 'cloud tenant', backendId: 'cloud:tenant-1', daemonMode: undefined },
+  ])(
+    'does not probe or enable creation for a guest on a $label',
+    async ({ backendId, daemonMode }) => {
+      admit('guest', backendId, 'guest-A', daemonMode);
+      const result = renderInitializer();
+      await selectValidLocalRepo();
+
+      expect(mocks.request).not.toHaveBeenCalled();
+      expect(selectWorkspaceInitializerGitAvailability.select(store.state)).toBeNull();
+      expect(createButton(result).disabled).toBe(true);
+      expect(result.queryByText(UNKNOWN_LABEL)).toBeNull();
+      expect(result.queryByText(NOT_INSTALLED_LABEL)).toBeNull();
+    },
+  );
+
+  it('waits for admission on a cloud tenant before reporting Git satisfied, without probing', async () => {
+    store.dispatch(principalContextChanged(null));
+    store.dispatch(
+      connectionsListReceived({
+        connections: [],
+        activeId: 'local',
+        windowBackendId: 'cloud:tenant-1',
+      }),
+    );
+    const result = renderInitializer();
+    expect(selectWorkspaceInitializerGitAvailability.select(store.state)).toBeNull();
+    expect(mocks.request).not.toHaveBeenCalled();
+
+    admit('owner', 'cloud:tenant-1', 'owner-A');
+    await selectValidLocalRepo();
+    await waitFor(() => expect(createButton(result).disabled).toBe(false));
+    expect(selectWorkspaceInitializerGitAvailability.select(store.state)).toBe(true);
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(result.queryByText(UNKNOWN_LABEL)).toBeNull();
+  });
+
+  it.each([
+    { label: 'orchestrator', backendId: 'orch-host', daemonMode: 'orchestrator' as const },
+    { label: 'cloud tenant', backendId: 'cloud:tenant-1', daemonMode: undefined },
+  ])(
+    'ignores an in-flight regular-host probe after switching to a $label',
+    async ({ backendId, daemonMode }) => {
+      let resolve!: (value: unknown) => void;
+      mocks.checkGit.mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolve = done;
+          }),
+      );
+      const result = renderInitializer();
+      await waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(1));
+
+      admit('owner', backendId, 'owner-A', daemonMode);
+      resolve({ success: true, data: { available: false } });
+      await new Promise((done) => setTimeout(done, 0));
+      await selectValidLocalRepo();
+
+      await waitFor(() => expect(createButton(result).disabled).toBe(false));
+      expect(selectWorkspaceInitializerGitAvailability.select(store.state)).toBe(true);
+      expect(mocks.request).toHaveBeenCalledTimes(1);
+      expect(result.queryByText(UNKNOWN_LABEL)).toBeNull();
+      expect(result.queryByText(NOT_INSTALLED_LABEL)).toBeNull();
+    },
+  );
+
+  it.each([
+    { label: 'orchestrator', backendId: 'orch-host', daemonMode: 'orchestrator' as const },
+    { label: 'cloud tenant', backendId: 'cloud:tenant-1', daemonMode: undefined },
+  ])(
+    'probes Git after switching from a $label back to a regular host',
+    async ({ backendId, daemonMode }) => {
+      admit('owner', backendId, 'owner-A', daemonMode);
+      const result = renderInitializer();
+      expect(selectWorkspaceInitializerGitAvailability.select(store.state)).toBe(true);
+      expect(mocks.request).not.toHaveBeenCalled();
+
+      mocks.checkGit.mockResolvedValueOnce({ success: true, data: { available: false } });
+      admit('owner', 'regular-host', 'owner-A', 'regular');
+      await waitFor(() => expect(result.getByText(NOT_INSTALLED_LABEL)).toBeTruthy());
+      expect(mocks.request).toHaveBeenCalledExactlyOnceWith('host.checkGit');
+      await selectValidLocalRepo();
+      expect(createButton(result).disabled).toBe(true);
+    },
+  );
 });
