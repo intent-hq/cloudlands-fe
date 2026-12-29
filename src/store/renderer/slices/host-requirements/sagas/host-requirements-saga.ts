@@ -4,7 +4,10 @@ import { providerCliRequirementsSaga } from './provider-cli-requirements-saga';
 import { invoke } from '$lib/electron-bridge';
 import { createLogger } from '$lib/utils/client-logger';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
-import { selectHostRequirementsHasCheckedOnce } from '../host-requirements-selectors';
+import {
+  selectHostRequirementsHasCheckedOnce,
+  selectSkipsHeadToolChecks,
+} from '../host-requirements-selectors';
 import {
   checkHostRequirementsComplete,
   checkHostRequirementsRequested,
@@ -77,6 +80,10 @@ function* checkGhRequirement() {
 }
 
 function* runHostRequirementsCheck() {
+  if (yield* selectSkipsHeadToolChecks.effect()) {
+    yield* put(checkHostRequirementsComplete());
+    return;
+  }
   yield* put(checkHostRequirementsStarted());
   try {
     yield* all([call(checkGitRequirement), call(checkNodeRequirement), call(checkGhRequirement)]);

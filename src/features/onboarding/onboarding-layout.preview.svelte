@@ -145,9 +145,7 @@
   import { hydrateDefaultProvider } from '$store/renderer/slices/model/model-slice';
   import {
     checkHostRequirementsComplete,
-    ghRequirementResolved,
-    gitRequirementResolved,
-    nodeRequirementResolved,
+    hostRequirementsReset,
   } from '$store/renderer/slices/host-requirements/host-requirements-slice';
   import { startOnPreviewMachine } from '$lib/components/workspace/initializer/start-on.preview-fixtures';
   import { selectOnboardingStep } from '$store/renderer/slices/onboarding/onboarding-selectors';
@@ -369,8 +367,8 @@
   const previousEnabledProviders = appStore.state.providerSettings.enabledProviders;
   const previousDefaultProvider = appStore.state.model.defaultProviderId;
   if (seededOrchestrator) {
-    // An orchestrator runs no agents: its ordered machine list is where they
-    // run. Git is found; Node.js is not, and an orchestrator never needs it.
+    // An orchestrator runs workspaces and agents on attached runners rather
+    // than on the head host, so head tool checks settle without probing.
     admitLegacyPrincipal('owner', {}, 'orchestrator');
     const studio = startOnPreviewMachine('studio', 'Studio', 'connected');
     appStore.dispatch(
@@ -387,9 +385,6 @@
         executorBackends: null,
       }),
     );
-    appStore.dispatch(gitRequirementResolved(true, 'git version 2.47.0'));
-    appStore.dispatch(nodeRequirementResolved(false));
-    appStore.dispatch(ghRequirementResolved(true, 'gh version 2.62.0'));
     appStore.dispatch(checkHostRequirementsComplete());
     // The welcome step enables the picked provider; later steps start from it.
     const picked = untrack(() => activeProvider);
@@ -470,10 +465,7 @@
           executorBackends: previousRemoteMachines.executorBackends,
         }),
       );
-      const { git, node, gh } = previousHostRequirements;
-      appStore.dispatch(gitRequirementResolved(git.available, git.version));
-      appStore.dispatch(nodeRequirementResolved(node.ok, node.version));
-      appStore.dispatch(ghRequirementResolved(gh.available, gh.version));
+      if (!previousHostRequirements.hasCheckedOnce) appStore.dispatch(hostRequirementsReset());
       appStore.dispatch(loadEnabledProvidersFromStorage(previousEnabledProviders));
       appStore.dispatch(hydrateDefaultProvider(previousDefaultProvider));
     }

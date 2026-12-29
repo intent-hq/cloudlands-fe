@@ -31,6 +31,7 @@
   import { checkHostRequirementsRequested } from '$store/renderer/slices/host-requirements/host-requirements-slice';
   import {
     selectHostRequirementsChecking,
+    selectNodeRequired,
     selectNodeRequirement,
   } from '$store/renderer/slices/host-requirements/host-requirements-selectors';
   import { selectDaemonHealth } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
@@ -38,6 +39,7 @@
   import { MINIMUM_NODE_VERSION } from '$shared/constants/auggie';
 
   const node$ = selectNodeRequirement();
+  const nodeRequired$ = selectNodeRequired();
   const checking$ = selectHostRequirementsChecking();
   const health$ = selectDaemonHealth();
   const ownerContext$ = selectHostAdministrationContext();
@@ -54,7 +56,7 @@
   let probeStarted = $state(false);
 
   $effect(() => {
-    if ($health$ === 'healthy' && $ownerContext$) {
+    if ($health$ === 'healthy' && $ownerContext$ && $nodeRequired$) {
       if (probeContext !== $ownerContext$) {
         probeContext = $ownerContext$;
         probeStarted = false;
@@ -67,7 +69,7 @@
   });
 
   $effect(() => {
-    if (!probeContext || probeContext !== $ownerContext$) return;
+    if (!probeContext || probeContext !== $ownerContext$ || !$nodeRequired$) return;
     if ($checking$) {
       probeStarted = true;
       return;
