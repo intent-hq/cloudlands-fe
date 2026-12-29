@@ -33,6 +33,7 @@
   } from '$lib/constants/specialists';
   import { navigateToSettings } from '$lib/utils/workspace-navigation';
   import { selectSpecialists } from '$store/renderer/slices/specialists/specialists-selectors';
+  import { selectIsOrchestratorBackend } from '$store/renderer/slices/principal/principal-selectors';
   import { selectWorkspaceCreateProgress } from '$store/renderer/slices/workspace-create-progress/workspace-create-progress-selectors';
   import {
     createProgressLabel,
@@ -128,6 +129,9 @@
   // svelte-ignore state_referenced_locally
   const progressEntry$ = selectWorkspaceCreateProgress(progressId ?? '');
   const specialists$ = selectSpecialists();
+  const isOrchestrator$ = selectIsOrchestratorBackend();
+  const effectiveRepoPath = $derived($isOrchestrator$ ? undefined : repoPath);
+  const effectiveWorktreePath = $derived($isOrchestrator$ ? undefined : worktreePath);
 
   // Monotonic floor: track the highest percent seen so the label and bar
   // never move backwards even if frames arrive out of order. Clamped to 100
@@ -296,11 +300,11 @@
       )}
     {/if}
     {#snippet repoNameCopyable(after = '')}
-      {#if repoPath}
+      {#if effectiveRepoPath}
         {@render copyableRef(
           repoName,
           m.onboarding_setupCard_originalFolder_label(),
-          repoPath,
+          effectiveRepoPath,
           after,
         )}
       {:else}
@@ -344,7 +348,7 @@
     {/snippet}
     {#snippet repoDone()}
       {#if plainFolder}
-        {@const folderPath = worktreePath || repoPath}
+        {@const folderPath = effectiveWorktreePath || effectiveRepoPath}
         <span data-testid="setup-card-plain-folder">
           {m.onboarding_setupCard_workingInFolder_before()}
           {#if folderPath}
@@ -366,10 +370,10 @@
         </span>
       {:else if skipIsolation}
         {m.onboarding_setupCard_workingDirectlyOn_before()}
-        <code class="text-sm bg-secondary py-1 px-1.5">{displayBranch}</code>
-        {#if worktreePath}{' '}{m.onboarding_setupCard_at_label()}
+        <code class="text-sm bg-secondary py-1 px-1.5">{displayBranch}</code
+        >{#if effectiveWorktreePath}{' '}{m.onboarding_setupCard_at_label()}
           <OpenComboButton
-            filePath={worktreePath}
+            filePath={effectiveWorktreePath}
             {workspaceId}
             isDirectory={true}
             variant="sidebar"
@@ -377,14 +381,15 @@
             inline
             class="setup-path"
           >
-            {@render referenceLabel(shortenPath(worktreePath), '.')}
+            {@render referenceLabel(shortenPath(effectiveWorktreePath), '.')}
           </OpenComboButton>{:else}.{/if}
       {:else}
         {m.onboarding_setupCard_createdIsolatedCopy_before()}
-        {@render repoNameCopyable()}
-        {#if worktreePath}{' '}{m.onboarding_setupCard_at_label()}
+        {@render repoNameCopyable(
+          effectiveWorktreePath ? '' : '.',
+        )}{#if effectiveWorktreePath}{' '}{m.onboarding_setupCard_at_label()}
           <OpenComboButton
-            filePath={worktreePath}
+            filePath={effectiveWorktreePath}
             {workspaceId}
             isDirectory={true}
             variant="sidebar"
@@ -392,8 +397,8 @@
             inline
             class="setup-path"
           >
-            {@render referenceLabel(shortenPath(worktreePath), '.')}
-          </OpenComboButton>{:else}.{/if}
+            {@render referenceLabel(shortenPath(effectiveWorktreePath), '.')}
+          </OpenComboButton>{/if}
       {/if}
     {/snippet}
 

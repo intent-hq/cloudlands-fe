@@ -8,6 +8,8 @@
     clearWorkspaceCreateProgress,
     workspaceCreateProgressReceived,
   } from '$store/renderer/slices/workspace-create-progress/workspace-create-progress-slice';
+  import { principalContextChanged } from '$store/renderer/slices/principal/principal-slice';
+  import { admitLegacyPrincipal } from '../../../test/fixtures/principal-state';
 
   type Props = ComponentProps<typeof WorkspaceSetupCard>;
   const base: Props = {
@@ -39,6 +41,11 @@
       }),
     );
     return () => store.dispatch(clearWorkspaceCreateProgress(cloneProgressId));
+  }
+
+  function setupOrchestrator() {
+    admitLegacyPrincipal('owner', {}, 'orchestrator');
+    return () => store.dispatch(principalContextChanged(null));
   }
 
   export const preview = definePreview<Props>({
@@ -77,6 +84,20 @@
           worktreePath: '/demo/workspaces/a-very-long-workspace-name-for-inline-wrapping',
           branch: 'a-very-long-feature-branch-name-for-wrapping',
         },
+      },
+      orchestrator: {
+        props: {
+          ...base,
+          repoName: 'caepg_lp',
+          repoPath: '/root/intent/repos/caepg-lp',
+          worktreePath: '/root/intent/workspaces/vercel-build/caepg-lp',
+          branch: 'vercel-build',
+          repoStatus: 'done',
+          branchStatus: 'done',
+          setupScriptStatus: 'done',
+          agentStatus: 'done',
+        },
+        setup: setupOrchestrator,
       },
     },
   });

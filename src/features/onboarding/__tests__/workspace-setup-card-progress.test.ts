@@ -24,15 +24,30 @@ const mockStore = vi.hoisted(() => ({
   sliceState: null as unknown,
   emitState: () => {},
   specialists: [] as unknown[],
+  isOrchestrator: false,
 }));
+
+vi.mock('$store/renderer/slices/principal/principal-selectors', async (importOriginal) => {
+  const { readable } = await import('svelte/store');
+  const { createMockSelector } =
+    await import('$store/renderer/utils/test-helpers/selector-runtime');
+  return {
+    ...(await importOriginal<
+      typeof import('$store/renderer/slices/principal/principal-selectors')
+    >()),
+    selectIsOrchestratorBackend: createMockSelector(() => readable(mockStore.isOrchestrator)),
+  };
+});
 
 vi.mock('$store/renderer/slices/specialists/specialists-selectors', async (importOriginal) => {
   const { readable } = await import('svelte/store');
+  const { createMockSelector } =
+    await import('$store/renderer/utils/test-helpers/selector-runtime');
   return {
     ...(await importOriginal<
       typeof import('$store/renderer/slices/specialists/specialists-selectors')
     >()),
-    selectSpecialists: () => readable(mockStore.specialists),
+    selectSpecialists: createMockSelector(() => readable(mockStore.specialists)),
   };
 });
 
@@ -46,9 +61,8 @@ vi.mock('$store/renderer/store', async () => {
 });
 
 vi.mock('$features/external-editors/components/OpenComboButton.svelte', async () => ({
-  default: (
-    await import('$lib/components/workspace/initializer/__tests__/mocks/MockComponent.svelte')
-  ).default,
+  default: (await import('$features/layout/tab-types/__tests__/mocks/MockOpenComboButton.svelte'))
+    .default,
 }));
 
 vi.mock('svelte-fa', async () => ({
@@ -303,5 +317,92 @@ describe('WorkspaceSetupCard git vs plain-folder copy', () => {
     expect(text).not.toContain('isolated copy');
     expect(text).not.toContain('Branch created');
     expect(text).not.toContain('new branch');
+  });
+});
+
+describe('WorkspaceSetupCard orchestrator host path visibility', () => {
+  const hostRepoPath = '/root/intent/repos/caepg-lp';
+  const hostWorktreePath = '/root/intent/workspaces/vercel-build/caepg-lp';
+
+  beforeEach(() => {
+    setSliceState(initialState);
+    mockStore.specialists = [];
+    mockStore.isOrchestrator = false;
+  });
+
+  function renderReadyCard(overrides: Partial<Parameters<typeof WorkspaceSetupCard>[1]> = {}) {
+    return render(WorkspaceSetupCard, {
+      props: {
+        repoName: 'caepg_lp',
+        repoPath: hostRepoPath,
+        worktreePath: hostWorktreePath,
+        branch: 'vercel-build',
+        baseRef: 'origin/main',
+        repoStatus: 'done' as const,
+        branchStatus: 'done' as const,
+        agentStatus: 'done' as const,
+        ...overrides,
+      },
+    });
+  }
+
+  it('regular backend shows the worktree open button and copyable original-folder button', () => {
+    mockStore.isOrchestrator = false;
+    const result = renderReadyCard();
+    const openBtn = screen.getByTestId('open-combo-button');
+    expect(openBtn.getAttribute('data-file-path')).toBe(hostWorktreePath);
+    expect(screen.getByRole('button', { name: 'caepg_lp' })).toBeTruthy();
+    expect(result.container.textContent).toContain('We created an isolated copy of');
+    expect(result.container.textContent).toContain('vercel-build');
+  });
+
+  it('orchestrator backend hides host paths, open button, and copyable repo path for isolated copy', () => {
+    mockStore.isOrchestrator = true;
+    const result = renderReadyCard();
+    const text = (result.container.textContent ?? '').replace(/\s+/g, ' ');
+    expect(screen.queryByTestId('open-combo-button')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'caepg_lp' })).toBeNull();
+    expect(text).toContain('We created an isolated copy of caepg_lp.');
+    expect(text).not.toContain(hostWorktreePath);
+    expect(text).not.toContain(hostRepoPath);
+    expect(text).not.toContain(' at ');
+    expect(text).toContain('vercel-build');
+    expect(screen.getByRole('button', { name: /vercel-build/ })).toBeTruthy();
+  });
+
+  it('orchestrator backend hides copyable repo path while creating', () => {
+    mockStore.isOrchestrator = true;
+    const result = renderReadyCard({
+      repoStatus: 'active',
+      branchStatus: 'active',
+      agentStatus: 'pending',
+    });
+    const text = (result.container.textContent ?? '').replace(/\s+/g, ' ');
+    expect(screen.queryByRole('button', { name: 'caepg_lp' })).toBeNull();
+    expect(text).toContain('Creating an isolated copy of caepg_lp');
+    expect(text).not.toContain(hostRepoPath);
+  });
+
+  it('orchestrator backend hides host path and open button for skip-isolation', () => {
+    mockStore.isOrchestrator = true;
+    const result = renderReadyCard({ skipIsolation: true });
+    const text = (result.container.textContent ?? '').replace(/\s+/g, ' ');
+    expect(screen.queryByTestId('open-combo-button')).toBeNull();
+    expect(text).toContain('Working directly on main.');
+    expect(text).not.toContain(hostWorktreePath);
+    expect(text).not.toContain(' at ');
+  });
+
+  it('orchestrator backend hides host path and open button for plain-folder', () => {
+    mockStore.isOrchestrator = true;
+    renderReadyCard({ plainFolder: true });
+    const line = (screen.getByTestId('setup-card-plain-folder').textContent ?? '').replace(
+      /\s+/g,
+      ' ',
+    );
+    expect(screen.queryByTestId('open-combo-button')).toBeNull();
+    expect(line).toContain('Working directly in your folder caepg_lp.');
+    expect(line).not.toContain(hostWorktreePath);
+    expect(line).not.toContain(hostRepoPath);
   });
 });
