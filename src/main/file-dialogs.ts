@@ -38,6 +38,7 @@ import { z } from 'zod';
 
 import { IPC_CHANNELS } from '../shared/ipc-registry';
 import { isBackgroundBrowserHostWindow } from './background-browser-host';
+import { isPrintWindow } from './print-window';
 import {
   extensionsFromAccept,
   extensionsFromFilters,
@@ -178,7 +179,9 @@ function ownerFor(win: OwnerWindow): BrowserWindow | null {
     win && !win.isDestroyed()
       ? win
       : (BrowserWindow.getFocusedWindow() ??
-        BrowserWindow.getAllWindows().find((window) => !isBackgroundBrowserHostWindow(window)) ??
+        BrowserWindow.getAllWindows().find(
+          (window) => !isBackgroundBrowserHostWindow(window) && !isPrintWindow(window),
+        ) ??
         null);
   return candidate && !candidate.isDestroyed() ? candidate : null;
 }

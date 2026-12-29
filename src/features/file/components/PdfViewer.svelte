@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
+  import Fa from 'svelte-fa';
+  import { faPrint } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
   import { formatInteger, formatNumber } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
@@ -69,6 +71,8 @@
     gitRootId,
     assetId,
     fileName,
+    onPrint,
+    printing = false,
     readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
     loadTimeoutMs = DEFAULT_LOAD_TIMEOUT_MS,
     renderTimeoutMs = DEFAULT_RENDER_TIMEOUT_MS,
@@ -78,6 +82,8 @@
     gitRootId?: string;
     assetId?: string;
     fileName?: string;
+    onPrint?: () => void;
+    printing?: boolean;
     readTimeoutMs?: number;
     loadTimeoutMs?: number;
     renderTimeoutMs?: number;
@@ -513,6 +519,19 @@
       >
         {m.editor_fileViewer_zoomIn_tooltip()}
       </Button>
+      {#if onPrint}
+        <Button
+          variant="ghost"
+          size="compact"
+          disabled={printing}
+          onclick={onPrint}
+          title={m.editor_fileViewer_print_tooltip()}
+          aria-label={m.editor_fileViewer_print_tooltip()}
+        >
+          <Fa icon={faPrint} size="sm" />
+          <span>{m.editor_fileViewer_print_tooltip()}</span>
+        </Button>
+      {/if}
     </div>
     <div class="min-h-0 flex-1 overflow-auto p-4" aria-busy={rendering}>
       <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role (read-only rendered document image) -->

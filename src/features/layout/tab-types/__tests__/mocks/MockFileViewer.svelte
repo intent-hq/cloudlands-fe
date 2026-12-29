@@ -8,6 +8,9 @@
     onDownload,
     allowDownload = true,
     downloading = false,
+    onPrint,
+    allowPrint = false,
+    printing = false,
   } = $props();
 </script>
 
@@ -21,5 +24,8 @@
   {fileContent}
   {#if onDownload && allowDownload}
     <button onclick={onDownload} disabled={downloading}>Download original video</button>
+  {/if}
+  {#if onPrint}
+    <button onclick={onPrint} disabled={!allowPrint || printing}>Print viewer</button>
   {/if}
 </div>

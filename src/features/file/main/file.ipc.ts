@@ -37,8 +37,17 @@ import {
   FileDownloadSchema,
   FileDownloadAttachmentSchema,
   FileOpenInDefaultAppSchema,
+  FilePrintSchema,
   FileSaveMarkdownSchema,
 } from '../../../main/ipc-schemas';
+import {
+  buildHtmlPrintDocument,
+  buildImagePrintHtml,
+  buildPagesPrintHtml,
+  buildTextPrintHtml,
+  isPrintableImageExtension,
+  printHtmlFileInHiddenWindow,
+} from './print-file';
 import { execAsync } from '../../../shared/git/git-env';
 import { renameWithRetry } from '../../../shared/main/file-sync-utils';
 import { getWorkspaceRootPath } from '../../../shared/workspace-root-path';
@@ -1293,6 +1302,229 @@ export function setupFileIPC() {
         }
       },
       FILE_CHANNELS.OPEN_IN_DEFAULT_APP,
+    ),
+  );
+
+  ipcMain.handle(
+    FILE_CHANNELS.PRINT,
+    createValidatedHandler(
+      FilePrintSchema,
+      async (
+        event,
+        validated,
+      ): Promise<IpcResponse<FileIpc.PrintResponse> & { canceled?: boolean }> => {
+        const stagedDir = await fs.mkdtemp(path.join(tmpdir(), 'intent-print-'));
+        try {
+          const printHtmlPath = path.join(stagedDir, 'print.html');
+
+          if (validated.kind === 'file') {
+            const { workspaceId, path: sourcePath, assetId, gitRootId, fileName } = validated;
+            const safeName = buildSafeStagedFileName(fileName, assetId ?? sourcePath ?? '');
+            const ext = path.extname(safeName);
+            if (!isPrintableImageExtension(ext)) {
+              throw new Error(`Unsupported file type for direct print: ${ext || '(none)'}`);
+            }
+            const stagedAssetPath = path.join(stagedDir, safeName);
+            const { backendId, client } = getBackendClientForIpcEvent(event);
+            const config = client.getConfig();
+
+            const streamChunksToStaged = async (
+              readChunk: (offset: number) => Promise<FileIpc.ReadChunkResponse>,
+              methodLabel: string,
+            ) => {
+              const handle = await fs.open(stagedAssetPath, 'w');
+              try {
+                let offset = 0;
+                for (;;) {
+                  const chunk = await readChunk(offset);
+                  const buffer = Buffer.from(chunk.content, 'base64');
+                  if (buffer.length !== chunk.bytesRead) {
+                    throw new Error(
+                      `${methodLabel} content/bytesRead mismatch (${buffer.length} vs ${chunk.bytesRead})`,
+                    );
+                  }
+                  if (buffer.length > 0) {
+                    let written = 0;
+                    while (written < buffer.length) {
+                      const { bytesWritten } = await handle.write(buffer, written);
+                      written += bytesWritten;
+                    }
+                    offset += buffer.length;
+                  }
+                  if (buffer.length < DOWNLOAD_CHUNK_BYTES || offset >= chunk.size) break;
+                }
+              } finally {
+                await handle.close();
+              }
+            };
+
+            if (
+              sourcePath &&
+              !assetId &&
+              !gitRootId &&
+              !shouldUseTransferConnection('file.readChunk', config)
+            ) {
+              const response = await client.request<{
+                workspace?: { path?: string; worktreePath?: string; repositoryPath?: string };
+              }>('workspace.get', { workspaceId });
+              const workspacePath = getWorkspaceRootPath(response?.workspace);
+              if (!workspacePath) {
+                throw new Error(`workspace ${workspaceId} has no path`);
+              }
+              const root = path.resolve(workspacePath);
+              const rootPrefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+              const resolved = path.resolve(root, sourcePath);
+              if (resolved !== root && !resolved.startsWith(rootPrefix)) {
+                throw new Error(`path escapes workspace root: ${sourcePath}`);
+              }
+              const realRoot = await fs.realpath(root);
+              const realRootPrefix = realRoot.endsWith(path.sep)
+                ? realRoot
+                : `${realRoot}${path.sep}`;
+              const realTarget = await fs.realpath(resolved);
+              if (realTarget !== realRoot && !realTarget.startsWith(realRootPrefix)) {
+                throw new Error(`path escapes workspace root via symlink: ${sourcePath}`);
+              }
+              const stats = await fs.stat(realTarget);
+              if (stats.isDirectory()) {
+                throw new Error(`cannot print directory as file: ${sourcePath}`);
+              }
+              await fs.copyFile(realTarget, stagedAssetPath);
+            } else if (assetId) {
+              if (shouldUseTransferConnection('note.readAssetChunk', config)) {
+                await withTransferConnection(
+                  config,
+                  async (connection) => {
+                    await streamChunksToStaged(
+                      (offset) =>
+                        connection.request<FileIpc.ReadChunkResponse>('note.readAssetChunk', {
+                          workspaceId,
+                          asset: assetId,
+                          offset,
+                          length: DOWNLOAD_CHUNK_BYTES,
+                        }),
+                      'note.readAssetChunk',
+                    );
+                  },
+                  backendId,
+                );
+              } else {
+                await streamChunksToStaged(
+                  (offset) =>
+                    client.request<FileIpc.ReadChunkResponse>('note.readAssetChunk', {
+                      workspaceId,
+                      asset: assetId,
+                      offset,
+                      length: DOWNLOAD_CHUNK_BYTES,
+                    }),
+                  'note.readAssetChunk',
+                );
+              }
+            } else if (sourcePath) {
+              const params = {
+                workspaceId,
+                path: sourcePath,
+                ...(gitRootId ? { gitRootId } : {}),
+              };
+              if (shouldUseTransferConnection('file.readChunk', config)) {
+                await withTransferConnection(
+                  config,
+                  async (connection) => {
+                    if (gitRootId) {
+                      await connection.request('client.hello', {}, { timeoutMs: 5_000 });
+                    }
+                    await streamChunksToStaged(
+                      (offset) =>
+                        connection.request<FileIpc.ReadChunkResponse>('file.readChunk', {
+                          ...params,
+                          offset,
+                          length: DOWNLOAD_CHUNK_BYTES,
+                        }),
+                      'file.readChunk',
+                    );
+                  },
+                  backendId,
+                );
+              } else {
+                await streamChunksToStaged(
+                  (offset) =>
+                    client.request<FileIpc.ReadChunkResponse>('file.readChunk', {
+                      ...params,
+                      offset,
+                      length: DOWNLOAD_CHUNK_BYTES,
+                    }),
+                  'file.readChunk',
+                );
+              }
+            } else {
+              throw new Error('Print requires path or assetId');
+            }
+
+            const html = buildImagePrintHtml(fileName, `./${encodeURIComponent(safeName)}`);
+            await fs.writeFile(printHtmlPath, html, 'utf-8');
+          } else if (validated.kind === 'text') {
+            const html = buildTextPrintHtml(validated.fileName, validated.content);
+            await fs.writeFile(printHtmlPath, html, 'utf-8');
+          } else if (validated.kind === 'html') {
+            const html = buildHtmlPrintDocument(validated.fileName, validated.html);
+            await fs.writeFile(printHtmlPath, html, 'utf-8');
+          } else {
+            const pageEntries: Array<{ src: string; widthPt: number; heightPt: number }> = [];
+            for (let i = 0; i < validated.pages.length; i++) {
+              const page = validated.pages[i];
+              const pageName = `page-${i}.png`;
+              const bytes = Buffer.from(page.pngBase64, 'base64');
+              if (bytes.length === 0) {
+                throw new Error(`Page ${i + 1} image data is empty`);
+              }
+              await fs.writeFile(path.join(stagedDir, pageName), bytes);
+              pageEntries.push({
+                src: `./${pageName}`,
+                widthPt: page.widthPt,
+                heightPt: page.heightPt,
+              });
+            }
+            const html = buildPagesPrintHtml(validated.fileName, pageEntries);
+            await fs.writeFile(printHtmlPath, html, 'utf-8');
+          }
+
+          const result = await printHtmlFileInHiddenWindow(printHtmlPath, {
+            allowHttpsImages: validated.kind === 'html',
+          });
+          if (result.outcome === 'canceled') {
+            return { success: false, canceled: true };
+          }
+          if (result.outcome === 'failed') {
+            throw new Error(result.reason);
+          }
+
+          logger.info('File printed', {
+            kind: validated.kind,
+            fileName: validated.fileName,
+          });
+          return { success: true, data: { printed: true } };
+        } catch (error) {
+          logger.error('Failed to print file', error as Error, {
+            kind: validated.kind,
+            fileName: validated.fileName,
+            errorMsg: error instanceof Error ? error.message : String(error),
+          });
+          return {
+            success: false,
+            error: {
+              code: 'PRINT_FAILED',
+              message: m.file_ipc_printFailed_error({ path: validated.fileName }),
+            },
+          };
+        } finally {
+          try {
+            await fs.rm(stagedDir, { recursive: true, force: true });
+          } catch {
+            // Ignore temp cleanup errors
+          }
+        }
+      },
+      FILE_CHANNELS.PRINT,
     ),
   );
 }

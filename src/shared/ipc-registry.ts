@@ -119,6 +119,11 @@ const openInDefaultAppUnavailable = () => ({
     message: 'Opening files in the default app is not available in this build',
   },
 });
+// Browser builds fall back to window.print() when there is no desktop print window.
+const printFileUnavailable = () => ({
+  success: false,
+  unsupported: true,
+});
 
 export const IPC_CHANNELS = {
   ASSISTANT_VOICE: {
@@ -370,6 +375,7 @@ export const IPC_CHANNELS = {
     DOWNLOAD: 'file:download',
     DOWNLOAD_ATTACHMENT: 'file:download-attachment',
     OPEN_IN_DEFAULT_APP: forwarded('file:open-in-default-app', openInDefaultAppUnavailable),
+    PRINT: forwarded('file:print', printFileUnavailable),
     SAVE_MARKDOWN: forwarded('file:save-markdown', saveMarkdownUnavailable),
   },
 

@@ -40,13 +40,23 @@
     downloadWorkspaceAsset,
     downloadWorkspaceFile,
   } from '$features/file/services/download-workspace-file';
+  import { printWorkspaceFile } from '$features/file/services/print-workspace-file';
+  import { readWorkspaceAssetPreview } from '$features/file/services/read-asset-preview';
+  import {
+    buildFileTabPrintTarget,
+    resolveFileTabPrintState,
+  } from '$features/file/utils/file-tab-print';
   import { fileContentKey } from '$features/file/utils/file-content-key';
   import {
     HTML_FILE_PREVIEW_SANDBOX,
     HTML_FILE_PREVIEW_SHELL,
     requestHtmlFilePreview,
   } from '$features/file/utils/html-file-preview';
-  import { workspaceRelativeFilePath } from '$features/file/utils/workspace-file-path';
+  import {
+    rootMediaMimeForPath,
+    sanitizeDownloadName,
+    workspaceRelativeFilePath,
+  } from '$features/file/utils/workspace-file-path';
   import { notify } from '$lib/components/patterns/notify';
   import { gitReadRequested, releaseGitRead } from '$store/renderer/slices/git/git-slice';
   import { selectGitRead } from '$store/renderer/slices/git/git-selectors';
@@ -80,7 +90,13 @@
 
   import { openWorkspaceDiff } from '$store/renderer/slices/workspace-navigation/workspace-navigation-slice';
   import { untrack } from 'svelte';
-  import { faDownload, faFloppyDisk, faPencil, faTrash } from '@fortawesome/free-solid-svg-icons';
+  import {
+    faDownload,
+    faFloppyDisk,
+    faPencil,
+    faPrint,
+    faTrash,
+  } from '@fortawesome/free-solid-svg-icons';
   import { m } from '$shared/paraglide/messages.js';
   import { writable } from 'svelte/store';
   import { store as appStore } from '$store/renderer/store';
@@ -165,33 +181,11 @@
     $workspace?.worktreePath || $workspace?.repositoryPath || $workspace?.path || null,
   );
 
-  const MAX_ASSET_TEXT_PREVIEW_BYTES = 5 * 1024 * 1024;
-  const ASSET_CHUNK_BYTES = 1024 * 1024;
   let assetLoading = $state(false);
   let assetError = $state<string | null>(null);
   let assetTextContent = $state<string | null>(null);
   let assetIsBinary = $state(false);
   let assetOriginalName = $state<string | null>(null);
-  function sanitizeDownloadName(raw: string, fallbackId?: string): string {
-    const cleaned = raw
-      .replace(/[/\\]+/g, '-')
-      .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-      .trim();
-    if (!cleaned || cleaned === '.' || cleaned === '..') {
-      return fallbackId || 'artifact';
-    }
-    if (fallbackId) {
-      const extMatch = /\.([A-Za-z0-9]{1,12})$/.exec(fallbackId);
-      if (extMatch) {
-        const expectedExt = `.${extMatch[1]}`;
-        if (!cleaned.toLowerCase().endsWith(expectedExt.toLowerCase())) {
-          return `${cleaned}${expectedExt}`;
-        }
-      }
-    }
-    return cleaned;
-  }
-
   const assetDisplayName = $derived(
     assetOriginalName || tabAssetName || assetId || tab.filePath || '',
   );
@@ -200,17 +194,6 @@
       ? sanitizeDownloadName(assetOriginalName, assetId)
       : sanitizeDownloadName(tabAssetName || assetId || tab.filePath || 'artifact', assetId),
   );
-
-  function isTextPreviewableMime(mime?: string): boolean {
-    if (!mime) return true;
-    const normalized = mime.toLowerCase();
-    return (
-      normalized.startsWith('text/') ||
-      normalized === 'application/json' ||
-      normalized === 'application/xml' ||
-      normalized === 'image/svg+xml'
-    );
-  }
 
   const fileContent = $derived(externalText ? assetTextContent : $fileContentStore);
   // Workspace homes: once the file loaded, the home gate never remounts this
@@ -336,19 +319,7 @@
   );
   // Reuse the bounded preview Blob lease; scoped images/videos never use workspace-file URLs.
   const rootMediaMime = $derived(
-    gitRootId && isAllowlistedMediaPath
-      ? (
-          {
-            png: 'image/png',
-            jpg: 'image/jpeg',
-            jpeg: 'image/jpeg',
-            gif: 'image/gif',
-            webp: 'image/webp',
-            mp4: 'video/mp4',
-            webm: 'video/webm',
-          } as Record<string, string>
-        )[tab.filePath?.split('.').pop()?.toLowerCase() ?? '']
-      : undefined,
+    gitRootId && isAllowlistedMediaPath ? rootMediaMimeForPath(tab.filePath) : undefined,
   );
   $effect(() => {
     if (!isActive || !gitRootId || !rootRelativePath || !rootMediaMime) return;
@@ -362,6 +333,8 @@
     return () => appStore.dispatch(pdfPreviewReleased(rootMediaViewId, requestId));
   });
   let downloading = $state(false);
+  let printing = $state(false);
+  let markdownPreviewEl = $state<HTMLDivElement>();
   const downloadReady = $derived(
     !!workspaceFilePath &&
       !fileLoading &&
@@ -391,6 +364,36 @@
     isMarkdownFile || (isHtmlFile && !(htmlPreviewIsCurrent && htmlPreview?.document === null)),
   );
   const isPreviewing = $derived(hasPreview && previewEnabled);
+  const printContext = $derived({
+    workspaceId,
+    filePath: tab.filePath,
+    assetId,
+    assetDownloadName,
+    gitRootId,
+    rootRelativePath,
+    skillName,
+    repoPath,
+    workspaceFilePath,
+    workspaceMediaPath,
+    resolvedWorkspaceMediaPath,
+    workspaceMediaUrl,
+    rootMediaUrl: $rootMediaPreview?.url ?? null,
+    rootMediaError: $rootMediaPreview?.error ?? null,
+    isPdfPath,
+    isAllowlistedMediaPath,
+    isMarkdownFile,
+    isHtmlFile,
+    isPreviewing,
+    isFileBinary,
+    isOutsideWorkspace,
+    fileLoading,
+    fileContent,
+    fileError,
+    fileHomeError,
+    htmlPreviewDocument: htmlPreviewIsCurrent ? (htmlPreview?.document ?? null) : null,
+    fallbackFileName: m.layout_fileTab_file_fallback(),
+  });
+  const printState = $derived(resolveFileTabPrintState(printContext));
 
   $effect(() => {
     if (!isActive || !isHtmlFile || !isPreviewing || isFileBinary || fileError) return;
@@ -605,70 +608,11 @@
     assetLoading = true;
     void (async () => {
       try {
-        let offset = 0;
-        let total = 0;
-        let bytes: Uint8Array | undefined;
-        do {
-          const chunk = await backendRequest<{
-            content: string;
-            bytesRead: number;
-            size: number;
-            mimeType?: string;
-            originalName?: string;
-          }>('note.readAssetChunk', {
-            workspaceId: wsId,
-            asset: id,
-            offset,
-            length: ASSET_CHUNK_BYTES,
-          });
-          if (cancelled) return;
-          if (
-            !Number.isInteger(chunk?.size) ||
-            chunk.size < 0 ||
-            !Number.isInteger(chunk?.bytesRead) ||
-            chunk.bytesRead < 0 ||
-            typeof chunk?.content !== 'string'
-          ) {
-            throw new Error('Invalid asset chunk response');
-          }
-          if (offset === 0) {
-            if (typeof chunk.originalName === 'string' && chunk.originalName.trim()) {
-              assetOriginalName = chunk.originalName.trim();
-            }
-            total = chunk.size;
-            if (total > MAX_ASSET_TEXT_PREVIEW_BYTES || !isTextPreviewableMime(chunk.mimeType)) {
-              assetIsBinary = true;
-              return;
-            }
-            bytes = new Uint8Array(total);
-          } else if (chunk.size !== total) {
-            throw new Error('Asset size changed while reading');
-          }
-          const decoded = atob(chunk.content);
-          if (decoded.length !== chunk.bytesRead || offset + decoded.length > total) {
-            throw new Error('Asset chunk length mismatch');
-          }
-          for (let i = 0; i < decoded.length; i++) {
-            const code = decoded.charCodeAt(i);
-            if (code === 0) {
-              assetIsBinary = true;
-              return;
-            }
-            bytes![offset + i] = code;
-          }
-          offset += chunk.bytesRead;
-          if (chunk.bytesRead === 0 && offset < total) {
-            throw new Error('Unexpected end of asset stream');
-          }
-        } while (offset < total);
-        if (cancelled) return;
-        try {
-          assetTextContent = new TextDecoder('utf-8', { fatal: true }).decode(
-            bytes ?? new Uint8Array(0),
-          );
-        } catch {
-          assetIsBinary = true;
-        }
+        const preview = await readWorkspaceAssetPreview(wsId, id, () => cancelled);
+        if (!preview || cancelled) return;
+        if (preview.originalName) assetOriginalName = preview.originalName;
+        assetIsBinary = preview.isBinary;
+        assetTextContent = preview.textContent;
       } catch (err) {
         if (!cancelled) {
           assetError = err instanceof Error ? err.message : String(err);
@@ -879,6 +823,23 @@
     }
   }
 
+  async function handlePrintFile() {
+    if (printing) return;
+    const target = buildFileTabPrintTarget(printContext, markdownPreviewEl);
+    if (!target) return;
+    printing = true;
+    try {
+      const result = await printWorkspaceFile(target);
+      if (!result?.success && !result?.canceled) {
+        notify.error(result?.error?.message || m.layout_fileTab_printFailed_error());
+      }
+    } catch {
+      notify.error(m.layout_fileTab_printFailed_error());
+    } finally {
+      printing = false;
+    }
+  }
+
   function handleDeleteFile() {
     const absolutePath = fileAbsolutePath;
     if (isReadOnly || !tab.filePath || !workspaceId || !absolutePath) return;
@@ -959,6 +920,17 @@
   {/if}
 {/snippet}
 
+{#snippet printAction()}
+  {#if printState.canPrint}
+    <Menu.CommandItem
+      icon={faPrint}
+      label={m.layout_fileTab_printFile_label()}
+      onclick={handlePrintFile}
+      disabled={!printState.printReady || printing}
+    />
+  {/if}
+{/snippet}
+
 {#snippet fileActions()}
   {#if assetId}
     <Menu.CommandItem
@@ -967,6 +939,7 @@
       onclick={handleDownloadFile}
       disabled={downloading}
     />
+    {@render printAction()}
   {:else if tab.filePath && !isOutsideWorkspace && !isReadOnly}
     {#if fileHasChanges}
       <Menu.CommandItem
@@ -983,12 +956,15 @@
         disabled={!downloadReady || downloading}
       />
     {/if}
+    {@render printAction()}
     <Menu.CommandItem
       icon={faTrash}
       label={m.layout_fileTab_deleteFile_tooltip()}
       onclick={handleDeleteFile}
       destructive
     />
+  {:else}
+    {@render printAction()}
   {/if}
 {/snippet}
 
@@ -1005,9 +981,17 @@
           filePath={assetId}
           {assetId}
           fileName={assetDownloadName}
+          onPrint={handlePrintFile}
+          {printing}
         />{/if}
     {:else if gitRootId && isPdfPath && rootRelativePath}
-      {#if isActive}<PdfViewer {workspaceId} filePath={rootRelativePath} {gitRootId} />{/if}
+      {#if isActive}<PdfViewer
+          {workspaceId}
+          filePath={rootRelativePath}
+          {gitRootId}
+          onPrint={handlePrintFile}
+          {printing}
+        />{/if}
     {:else if gitRootId && isAllowlistedMediaPath}
       {#if $rootMediaPreview?.error}
         <div class="flex h-full items-center justify-center p-4 text-subtle">
@@ -1018,6 +1002,9 @@
           filePath={tab.filePath}
           sourceUrl={$rootMediaPreview.url}
           allowDownload={false}
+          onPrint={printState.canPrint ? handlePrintFile : undefined}
+          allowPrint={printState.canPrint && printState.printReady}
+          {printing}
         />
       {:else}
         <div class="flex h-full items-center justify-center text-subtle">
@@ -1026,7 +1013,12 @@
       {/if}
     {:else if isPdfPath && workspaceMediaPath}
       {#if isActive}
-        <PdfViewer {workspaceId} filePath={workspaceMediaPath} />
+        <PdfViewer
+          {workspaceId}
+          filePath={workspaceMediaPath}
+          onPrint={handlePrintFile}
+          {printing}
+        />
       {/if}
     {:else if isPdfPath}
       <div class="flex h-full items-center justify-center p-4 text-subtle">
@@ -1039,6 +1031,9 @@
         onDownload={handleDownloadFile}
         allowDownload={assetId ? !downloading : !isReadOnly && downloadReady}
         {downloading}
+        onPrint={printState.canPrint ? handlePrintFile : undefined}
+        allowPrint={printState.canPrint && printState.printReady}
+        {printing}
       />
     {:else if isAllowlistedMediaPath}
       <div class="flex items-center justify-center h-full text-subtle">
@@ -1108,9 +1103,12 @@
           onDownload={handleDownloadFile}
           allowDownload={assetId ? !downloading : !isReadOnly && downloadReady}
           {downloading}
+          onPrint={printState.canPrint ? handlePrintFile : undefined}
+          allowPrint={printState.canPrint && printState.printReady}
+          {printing}
         />
       {:else if isMarkdownFile && isPreviewing}
-        <div class="h-full overflow-auto p-4">
+        <div bind:this={markdownPreviewEl} class="h-full overflow-auto p-4">
           <MarkdownViewer
             content={fileContent}
             {workspaceId}

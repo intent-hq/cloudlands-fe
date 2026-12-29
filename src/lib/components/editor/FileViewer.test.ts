@@ -519,3 +519,47 @@ describe.each(['png', 'svg'])('FileViewer %s panning', (extension) => {
       expect(image.style.translate).toBe('40px 20px');
     });
 });
+
+describe('FileViewer print button', () => {
+  it.each(['png', 'svg'])(
+    'renders and triggers the print button for %s when onPrint is provided',
+    async (ext) => {
+      const onPrint = vi.fn();
+      render(FileViewer, {
+        props: {
+          filePath: `diagram.${ext}`,
+          fileContent:
+            ext === 'svg'
+              ? '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" />'
+              : 'AAAA',
+          onPrint,
+          allowPrint: true,
+        },
+      });
+
+      const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Print' });
+      expect(button.disabled).toBe(false);
+      await fireEvent.click(button);
+      expect(onPrint).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('omits the print button when onPrint is not provided and disables it while printing', () => {
+    const first = render(FileViewer, {
+      props: { filePath: 'shot.png', fileContent: 'AAAA' },
+    });
+    expect(screen.queryByRole('button', { name: 'Print' })).toBeNull();
+    first.unmount();
+
+    render(FileViewer, {
+      props: {
+        filePath: 'shot.png',
+        fileContent: 'AAAA',
+        onPrint: vi.fn(),
+        allowPrint: true,
+        printing: true,
+      },
+    });
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Print' }).disabled).toBe(true);
+  });
+});

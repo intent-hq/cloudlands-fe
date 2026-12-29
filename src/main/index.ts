@@ -165,6 +165,7 @@ import {
 } from './browser-website-dark-mode';
 import { setupBrowserChromeIdentity } from './browser-chrome-identity';
 import { getAppWindows, isOffscreenWindow } from './offscreen-window';
+import { isCreatingPrintWindow, isPrintWindow } from './print-window';
 import {
   destroyAllBackgroundBrowserHosts,
   getBackgroundBrowserHostBackendIds,
@@ -823,7 +824,9 @@ const bootFlow = app.whenReady().then(async () => {
     if (
       isOffscreenWindow(window) ||
       isBackgroundBrowserHostWindow(window) ||
-      isCreatingBackgroundBrowserHost()
+      isCreatingBackgroundBrowserHost() ||
+      isPrintWindow(window) ||
+      isCreatingPrintWindow()
     ) {
       return;
     }
@@ -1285,6 +1288,7 @@ const bootFlow = app.whenReady().then(async () => {
         !w.isDestroyed() &&
         !isOffscreenWindow(w) &&
         !isBackgroundBrowserHostWindow(w) &&
+        !isPrintWindow(w) &&
         !isWebviewPopupWindow(w) &&
         !isDockWindow(w) &&
         !isDockAnnotationWindow(w) &&
