@@ -4,6 +4,14 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.503.2](https://github.com/intent-hq/cloudlands-fe/compare/v2.503.1...v2.503.2) (2026-12-29)
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.569 ([#6271](https://github.com/intent-hq/cloudlands-fe/issues/6271)) ([f5a4870](https://github.com/intent-hq/cloudlands-fe/commit/f5a487033957f9b496f9956b90faffea04d82a52))
+* hide host folder paths on orchestrator and cloud backends ([#6264](https://github.com/intent-hq/cloudlands-fe/issues/6264)) ([55a91c9](https://github.com/intent-hq/cloudlands-fe/commit/55a91c957480f4bfa1003981a1b2023661ea181e))
+
 ## [2.503.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.503.0...v2.503.1) (2026-12-29)
 
 
