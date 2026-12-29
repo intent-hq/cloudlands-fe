@@ -1,6 +1,6 @@
 // @verify-changed-triggers: vitest.config.ts, .gitignore, playwright.config.ts, test/actions-status-visual.spec.ts
 // @verify-changed-triggers: scripts/check-i18n-completeness.mjs, scripts/check-i18n-completeness.test.ts
-// @verify-changed-triggers: .github/workflows/intent-pr.yml, package.json, eslint.config.js
+// @verify-changed-triggers: .github/workflows/intent-pr.yml, package.json, eslint.config.js, scripts/verify-main-runtime-imports.mjs
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
@@ -399,6 +399,8 @@ describe('verification planning', () => {
         'tsc-main',
         'generate-ipc-channels',
         'tsc-preload',
+        'build-main',
+        'verify-main-runtime-imports',
         'vitest-full',
       ]);
     });
@@ -2289,6 +2291,139 @@ describe('verification planning', () => {
     expect(ids).toEqual(expect.arrayContaining(['tsc-renderer', 'tsc-main', 'tsc-preload']));
   });
 
+  describe('main-process build and runtime-dependency scan', () => {
+    const mainBuildIds = ['build-main', 'verify-main-runtime-imports'];
+
+    it.each([
+      'src/main/index.ts',
+      'src/features/file/main/print-file.ts',
+      'src/store/main/state.ts',
+      'src/shared/protocol.ts',
+      'src/store/utils/store-guard-middleware.ts',
+      'src/features/ipc/ipc-validation.ts',
+      'src/features/mcp/server.ts',
+      'src/features/acp-official/utils/helper.ts',
+      'src/features/agent/agent-context.ipc.ts',
+      'src/features/file/print.service.ts',
+      'src/features/observability/event-storage.ts',
+      'src/features/agent/error-handler.ts',
+      'tsconfig.main.json',
+      'package.json',
+      'pnpm-lock.yaml',
+      'scripts/fix-esm-imports.ts',
+      'scripts/verify-main-runtime-imports.mjs',
+      'scripts/generate-build-config.cjs',
+    ])('schedules build:main before verify:main-runtime-imports for %s', (file) => {
+      const root = fixtureRoot({ [file]: file.endsWith('.json') ? '{}' : '' });
+      const plan = createVerificationPlan([file], { root, ctTests: [], declaredSuites: [] });
+      const ids = plan.checks.map((check) => check.id);
+      const buildIndex = ids.indexOf('build-main');
+      const verifyIndex = ids.indexOf('verify-main-runtime-imports');
+      expect(buildIndex, file).toBeGreaterThan(-1);
+      expect(verifyIndex, file).toBe(buildIndex + 1);
+      expect(plan.checks[buildIndex]).toMatchObject({
+        executable: 'pnpm',
+        args: ['run', 'build:main'],
+        lockKind: null,
+      });
+      expect(plan.checks[verifyIndex]).toMatchObject({
+        executable: 'pnpm',
+        args: ['run', 'verify:main-runtime-imports'],
+        lockKind: null,
+      });
+      const tscMainIndex = ids.indexOf('tsc-main');
+      if (tscMainIndex !== -1) expect(tscMainIndex, file).toBeLessThan(buildIndex);
+      const firstTestLane = ids.findIndex((id) => /^(?:vitest|ct|playwright)-/.test(id));
+      if (firstTestLane !== -1) expect(verifyIndex, file).toBeLessThan(firstTestLane);
+    });
+
+    it.each([
+      'src/lib/example.ts',
+      'src/lib/components/Button.svelte',
+      'src/store/renderer/slice.ts',
+      'src/features/file/browser/preview.ts',
+      'src/features/file/file.client.ts',
+      'src/features/file/file.store.svelte.ts',
+      'src/features/agent/agent.service.ts',
+      'src/preload/index.template.ts',
+      'docs/guide.md',
+    ])('skips main build and runtime-dependency scan for %s', (file) => {
+      const root = fixtureRoot({ [file]: '' });
+      const ids = createVerificationPlan([file], {
+        root,
+        ctTests: [],
+        declaredSuites: [],
+      }).checks.map((check) => check.id);
+      for (const id of mainBuildIds) expect(ids, file).not.toContain(id);
+    });
+
+    it.each(['src/main/index.ts', 'src/shared/protocol.ts', 'package.json'])(
+      'keeps --static skipping build-output checks for %s',
+      (file) => {
+        const root = fixtureRoot({ [file]: file.endsWith('.json') ? '{}' : '' });
+        const ids = createVerificationPlan([file], {
+          root,
+          ctTests: [],
+          declaredSuites: [],
+          static: true,
+        }).checks.map((check) => check.id);
+        for (const id of mainBuildIds) expect(ids, file).not.toContain(id);
+      },
+    );
+
+    it('fails affected execution when main-process code imports a devDependency and passes once moved to dependencies', async () => {
+      const manifest = (dependencies: Record<string, string>) =>
+        JSON.stringify({
+          type: 'module',
+          scripts: {
+            'build:main': 'node scripts/fake-build-main.mjs',
+            'verify:main-runtime-imports': 'node scripts/verify-main-runtime-imports.mjs',
+          },
+          dependencies,
+          devDependencies: { 'dev-only-pkg': '1.0.0' },
+        });
+      const root = fixtureRoot({
+        'src/main/index.ts': "import 'dev-only-pkg';\n",
+        'package.json': manifest({ 'runtime-pkg': '1.0.0' }),
+        'scripts/fake-build-main.mjs': [
+          "import { copyFileSync, mkdirSync } from 'node:fs';",
+          "mkdirSync('dist/main', { recursive: true });",
+          "copyFileSync('src/main/index.ts', 'dist/main/index.js');",
+        ].join('\n'),
+      });
+      symlinkSync(join(process.cwd(), 'node_modules'), join(root, 'node_modules'), 'dir');
+      copyFileSync(
+        join(process.cwd(), 'scripts/verify-main-runtime-imports.mjs'),
+        join(root, 'scripts/verify-main-runtime-imports.mjs'),
+      );
+      vi.stubEnv('NODE_COMPILE_CACHE', join(root, 'node-compile-cache'));
+      const options = {
+        log() {},
+        checkNode: () => ({ ok: true }),
+        checkDeps: () => ({ ok: true }),
+        ensureI18n: async () => ({ ok: true }),
+        runPlan: (plan: ReturnType<typeof createVerificationPlan>, cwd: string) =>
+          runVerificationPlan(
+            {
+              ...plan,
+              checks: plan.checks.filter((check) => mainBuildIds.includes(check.id)),
+            },
+            cwd,
+          ),
+      };
+
+      await expect(runCli(['src/main/index.ts'], root, options)).rejects.toThrow(
+        /dev-only-pkg is not in package\.json dependencies/,
+      );
+
+      writeFileSync(
+        join(root, 'package.json'),
+        manifest({ 'runtime-pkg': '1.0.0', 'dev-only-pkg': '1.0.0' }),
+      );
+      await expect(runCli(['src/main/index.ts'], root, options)).resolves.toBe(0);
+    });
+  });
+
   it('uses the conservative suite for an unknown high-risk change', () => {
     const root = fixtureRoot({ 'native/tool.bin': 'data' });
     const plan = createVerificationPlan(['native/tool.bin'], { root, ctTests: [] });
@@ -2301,6 +2436,8 @@ describe('verification planning', () => {
       'tsc-main',
       'generate-ipc-channels',
       'tsc-preload',
+      'build-main',
+      'verify-main-runtime-imports',
       'vitest-full',
     ]);
     expect(plan.checks.find((check) => check.id === 'vitest-full')?.lockKind).toBe('vitest-full');
@@ -4394,6 +4531,8 @@ describe('package.json lane selection', () => {
       expect(ids(plan)).not.toContain('vitest-full');
       expect(ids(plan)).not.toContain('ct-full');
       expect(ids(plan)).not.toContain('svelte-check');
+      expect(ids(plan)).not.toContain('build-main');
+      expect(ids(plan)).not.toContain('verify-main-runtime-imports');
       expect(ids(plan)).toEqual(
         expect.arrayContaining(['prettier', 'architecture', 'package-scripts', 'knip']),
       );
@@ -4424,6 +4563,10 @@ describe('package.json lane selection', () => {
     it.each([
       ['check', 'svelte-check'],
       ['generate:build-config', 'tsc-main'],
+      ['build:main', 'build-main'],
+      ['build:main', 'verify-main-runtime-imports'],
+      ['verify:main-runtime-imports', 'build-main'],
+      ['verify:main-runtime-imports', 'verify-main-runtime-imports'],
       ['generate:ipc-channels', 'tsc-preload'],
       ['type-check', 'type-check-wrapper'],
       ['lint:workflows', 'workflows'],
@@ -4478,7 +4621,14 @@ describe('package.json lane selection', () => {
       const plan = planFor(change);
       expect(plan.fallbackReasons).toEqual(['package.json']);
       expect(ids(plan)).toEqual(
-        expect.arrayContaining(['vitest-full', 'ct-full', 'architecture', 'package-scripts']),
+        expect.arrayContaining([
+          'build-main',
+          'verify-main-runtime-imports',
+          'vitest-full',
+          'ct-full',
+          'architecture',
+          'package-scripts',
+        ]),
       );
     });
 
