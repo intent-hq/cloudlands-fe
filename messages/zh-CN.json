@@ -6729,6 +6729,7 @@
   "ui_imageActionsMenu_pathCopied_label": "路径已复制到剪贴板",
   "ui_imageActionsMenu_trigger_ariaLabel": "图片选项",
   "ui_imageLightbox_close_ariaLabel": "关闭预览",
+  "ui_imageAnnotator_openFailed_error": "无法打开此图片进行批注",
   "ui_imageLightbox_image_alt": "图片",
   "ui_imageLightbox_preview_ariaLabel": "图片预览",
   "ui_linkHandler_agentNotFound_error": "未找到智能体",

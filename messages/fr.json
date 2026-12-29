@@ -6729,6 +6729,7 @@
   "ui_imageActionsMenu_pathCopied_label": "Chemin copié dans le presse-papiers",
   "ui_imageActionsMenu_trigger_ariaLabel": "Options de l'image",
   "ui_imageLightbox_close_ariaLabel": "Fermer l'aperçu",
+  "ui_imageAnnotator_openFailed_error": "Impossible d’ouvrir cette image pour l’annoter",
   "ui_imageLightbox_image_alt": "Image",
   "ui_imageLightbox_preview_ariaLabel": "Aperçu de l'image",
   "ui_linkHandler_agentNotFound_error": "Agent introuvable",

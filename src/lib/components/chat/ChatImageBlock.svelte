@@ -244,5 +244,6 @@
     imageName={alt}
     {openerElement}
     showActionsMenu={hasOriginal}
+    onAnnotate={hasOriginal ? undefined : null}
   />
 {/if}

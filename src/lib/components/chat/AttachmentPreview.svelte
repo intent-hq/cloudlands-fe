@@ -252,6 +252,7 @@
     imageUrl={thumbnailUrl ?? ''}
     imageName={name}
     openerElement={thumbnailButtonElement}
+    onAnnotate={onEdit && !disabled ? () => onEdit(id) : null}
   />
 {:else}
   <!-- Chip variant: small inline preview for all files -->

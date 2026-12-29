@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ToolScreenshot from './ToolScreenshot.svelte';
   import { openAssistantAgentFromEvent } from '$lib/utils/assistant-agent-link';
   import { truncatedTitle } from '$lib/actions/observe-overflow';
   import { commentAuthorLabel } from '$features/comments/comment-attribution';
@@ -974,10 +975,10 @@
               {#if parsedResult.figmaScreenshot}
                 <!-- Inline Figma screenshot -->
                 <div class="overflow-hidden rounded border border-border">
-                  <img
+                  <ToolScreenshot
                     src={`data:${parsedResult.figmaScreenshotMimeType || 'image/png'};base64,${parsedResult.figmaScreenshot}`}
                     alt={m.chat_toolDetails_figmaScreenshot_alt()}
-                    class="w-full h-auto max-h-96 object-contain bg-white"
+                    class="max-h-96 bg-white"
                     style="max-width: 600px"
                   />
                 </div>
@@ -1026,10 +1027,10 @@
               {#if browserScreenshotSource}
                 <!-- Inline screenshot -->
                 <div class="overflow-hidden rounded border border-border">
-                  <img
+                  <ToolScreenshot
                     src={browserScreenshotSource}
                     alt={m.chat_toolDetails_browserScreenshot_alt()}
-                    class="w-full h-auto max-h-96 object-contain bg-white"
+                    class="max-h-96 bg-white"
                     style={parsedResult.screenshotWidth
                       ? `max-width: ${Math.min(parsedResult.screenshotWidth, 600)}px`
                       : ''}

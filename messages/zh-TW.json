@@ -6729,6 +6729,7 @@
   "ui_imageActionsMenu_pathCopied_label": "路徑已複製到剪貼簿",
   "ui_imageActionsMenu_trigger_ariaLabel": "圖片選項",
   "ui_imageLightbox_close_ariaLabel": "關閉預覽",
+  "ui_imageAnnotator_openFailed_error": "無法開啟此圖片進行標註",
   "ui_imageLightbox_image_alt": "圖片",
   "ui_imageLightbox_preview_ariaLabel": "圖片預覽",
   "ui_linkHandler_agentNotFound_error": "未找到智慧體",

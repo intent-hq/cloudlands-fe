@@ -79,8 +79,19 @@
    * - onChatUpdate: Callback for chat state updates
    */
 
-  import { selectComposerContextItems } from '$store/renderer/slices/transient-ui/transient-ui-selectors';
-  import { setComposerContextItems } from '$store/renderer/slices/transient-ui/transient-ui-slice';
+  import {
+    selectComposerContextItems,
+    selectPendingComposerImages,
+  } from '$store/renderer/slices/transient-ui/transient-ui-selectors';
+  import {
+    admitImageItems,
+    INLINE_IMAGE_MAX_BYTES,
+    REFERENCE_IMAGE_MAX_BYTES,
+  } from './input/image-context-items';
+  import {
+    composerImageConsumed,
+    setComposerContextItems,
+  } from '$store/renderer/slices/transient-ui/transient-ui-slice';
   import { onMount, onDestroy, untrack, tick, type Snippet } from 'svelte';
   import { deepEqual, shallowEqual } from 'fast-equals';
   import { writable } from 'svelte/store';
@@ -754,6 +765,7 @@
   // Reactive subscription to all panel-layout tabs — triggers availablePanelContexts recompute on tab changes
   const allPanelLayoutTabs$ = selectPanelLayoutAllTabs(workspaceIdStore);
   const pendingBrowserElementCaptures$ = selectPendingBrowserElementCaptures(workspaceIdStore);
+  const pendingComposerImages$ = selectPendingComposerImages(workspaceIdStore);
 
   // Redux selectors for chat values — called at init time, reactive via Svelte store protocol
   // Broad selector rationale: ChatPanel passes the materialized session to
@@ -2945,6 +2957,39 @@
     for (const capture of targeted) {
       appStore.dispatch(clearBrowserElementCapture(workspaceId, capture.id));
     }
+    void tick().then(() => inputComponent?.focus?.());
+  });
+
+  // Annotated images wait for the draft restore, which would otherwise replace them.
+  $effect(() => {
+    const workspaceId = workspace?.id;
+    const images = $pendingComposerImages$.filter((image) => image.agentId === agentId);
+    if (
+      !workspaceId ||
+      !isActive ||
+      images.length === 0 ||
+      draftManager.gateActive ||
+      draftManager.restorePending ||
+      isRetiredSession
+    )
+      return;
+    untrack(() => {
+      const items = getContextItems();
+      const added = admitImageItems(
+        items,
+        images.map((image) => ({
+          id: image.id,
+          type: 'file',
+          label: image.name,
+          path: image.name,
+          imageData: image.data,
+          imageMimeType: image.mimeType,
+        })),
+        isChiefWorkspace ? INLINE_IMAGE_MAX_BYTES : REFERENCE_IMAGE_MAX_BYTES,
+      );
+      if (added.length > 0) setContextItems([...items, ...added]);
+      for (const image of images) appStore.dispatch(composerImageConsumed(workspaceId, image.id));
+    });
     void tick().then(() => inputComponent?.focus?.());
   });
 
@@ -9761,6 +9806,8 @@
   role="region"
   aria-label={agentName}
   data-agent-model={agentModel}
+  data-annotation-agent={isRetiredSession ? undefined : agentId}
+  data-annotation-workspace={isRetiredSession ? undefined : workspace?.id}
   onfocusin={() => {
     isInternallyFocused = true;
   }}

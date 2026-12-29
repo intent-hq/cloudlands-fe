@@ -48,6 +48,7 @@
     snapshot,
     onClose,
     onAttach,
+    attachLabel,
     onDelete,
     discardRequest = 0,
     onDirtyChange,
@@ -62,6 +63,7 @@
     snapshot: DockCaptureEditorSnapshot;
     onClose: () => void | boolean | Promise<void | boolean>;
     onAttach?: () => void | boolean | Promise<void | boolean>;
+    attachLabel?: string;
     onDelete?: () => Promise<boolean>;
     discardRequest?: number;
     onDirtyChange?: (dirty: boolean) => void;
@@ -567,6 +569,7 @@
         deleteLabel={m.dock_captureEditor_deleteScreenshot_label()}
         {deleting}
         onAttach={attach}
+        {attachLabel}
         onUndo={undo}
         onRedo={redo}
         {discardRequest}

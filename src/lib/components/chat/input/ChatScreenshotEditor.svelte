@@ -25,8 +25,10 @@
     maxBytes,
     name,
     onAttach,
+    attachLabel,
     onDelete,
     onClose,
+    onCancel,
     onFocusReturn,
   }: {
     id: string;
@@ -37,9 +39,12 @@
     /** File name of an attached image being edited again; a new capture omits it. */
     name?: string;
     onAttach: (file: File) => Promise<boolean>;
-    onDelete: () => void;
+    attachLabel?: string;
+    onDelete?: () => void;
     /** Re-editing only: finish without saved edits and keep the original image. */
     onClose?: () => void;
+    /** Editing a copy: closing drops it instead of attaching it. */
+    onCancel?: () => void;
     onFocusReturn: () => void;
   } = $props();
 
@@ -119,7 +124,7 @@
   open
   bind:contentRef={dialog}
   size="editor"
-  title={m.dock_screenshotEditor_title()}
+  title={onCancel ? m.browser_embedded_annotate_label() : m.dock_screenshotEditor_title()}
   showCloseButton={false}
   escapeKeydownBehavior="ignore"
   dismissOnInteractOutside={false}
@@ -132,12 +137,15 @@
     <DockScreenshotEditorWindow
       {snapshot}
       shortcutDialog={dialog}
-      onClose={attach}
+      onClose={onCancel ?? attach}
       onAttach={attach}
-      onDelete={async () => {
-        onDelete();
-        return true;
-      }}
+      {attachLabel}
+      onDelete={onDelete
+        ? async () => {
+            onDelete();
+            return true;
+          }
+        : undefined}
       onSave={save}
     />
   </div>

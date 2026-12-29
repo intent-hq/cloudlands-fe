@@ -6729,6 +6729,7 @@
   "ui_imageActionsMenu_pathCopied_label": "Pfad in die Zwischenablage kopiert",
   "ui_imageActionsMenu_trigger_ariaLabel": "Bildoptionen",
   "ui_imageLightbox_close_ariaLabel": "Vorschau schließen",
+  "ui_imageAnnotator_openFailed_error": "Dieses Bild konnte nicht zum Kommentieren geöffnet werden",
   "ui_imageLightbox_image_alt": "Bild",
   "ui_imageLightbox_preview_ariaLabel": "Bildvorschau",
   "ui_linkHandler_agentNotFound_error": "Agent nicht gefunden",

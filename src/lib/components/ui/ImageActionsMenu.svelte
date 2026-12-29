@@ -24,6 +24,7 @@
   import {
     base64ByteSize,
     base64ToBlob,
+    convertToPngBlob,
     imageDownloadFileName,
     isHttpsImageUrl,
     parseBase64DataUrl,
@@ -187,39 +188,6 @@
       notify.success(m.ui_imageActionsMenu_linkCopied_label());
     } catch {
       notify.error(m.ui_imageActionsMenu_copyFailed_error());
-    }
-  }
-
-  async function convertToPngBlob(blob: Blob): Promise<Blob> {
-    let bitmap: ImageBitmap | undefined;
-    let objectUrl: string | undefined;
-    try {
-      let image: ImageBitmap | HTMLImageElement;
-      if (blob.type.split(';')[0].trim() === 'image/svg+xml') {
-        // Chromium cannot decode SVG Blobs with createImageBitmap directly.
-        objectUrl = URL.createObjectURL(blob);
-        const element = new Image();
-        element.src = objectUrl;
-        await element.decode();
-        image = element;
-      } else {
-        image = bitmap = await createImageBitmap(blob);
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = image instanceof HTMLImageElement ? image.naturalWidth : image.width;
-      canvas.height = image instanceof HTMLImageElement ? image.naturalHeight : image.height;
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('2d canvas context unavailable');
-      context.drawImage(image, 0, 0);
-      return await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob(
-          (result) => (result ? resolve(result) : reject(new Error('canvas toBlob failed'))),
-          'image/png',
-        );
-      });
-    } finally {
-      bitmap?.close();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     }
   }
 

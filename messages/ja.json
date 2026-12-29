@@ -6729,6 +6729,7 @@
   "ui_imageActionsMenu_pathCopied_label": "パスをクリップボードにコピーしました",
   "ui_imageActionsMenu_trigger_ariaLabel": "画像オプション",
   "ui_imageLightbox_close_ariaLabel": "プレビューを閉じる",
+  "ui_imageAnnotator_openFailed_error": "この画像を注釈用に開けませんでした",
   "ui_imageLightbox_image_alt": "画像",
   "ui_imageLightbox_preview_ariaLabel": "画像プレビュー",
   "ui_linkHandler_agentNotFound_error": "エージェントが見つかりません",

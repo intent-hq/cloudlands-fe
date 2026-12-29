@@ -30,6 +30,7 @@
     onCancel,
     onSave,
     onAttach,
+    attachLabel,
     onUndo,
     onRedo,
     discardRequest = 0,
@@ -55,6 +56,8 @@
     onCancel: () => void;
     onSave?: () => void;
     onAttach?: () => void;
+    /** Names the primary action when it sends the capture on instead of keeping it. */
+    attachLabel?: string;
     onUndo?: () => void;
     onRedo?: () => void;
     /**
@@ -85,7 +88,8 @@
   } = $props();
   const busy = $derived(saving || deleting);
   const primaryLabel = $derived(
-    dirty ? m.dock_captureEditor_save_label() : m.dock_captureEditor_attach_label(),
+    attachLabel ??
+      (dirty ? m.dock_captureEditor_save_label() : m.dock_captureEditor_attach_label()),
   );
   const footerActions = $derived(actionsPlacement === 'sidebar' && !!sidebar);
 
@@ -217,7 +221,7 @@
       size="default"
       disabled={busy}
       aria-label={m.dock_captureEditor_close_label()}
-      tooltip={m.dock_captureEditor_close_tooltip()}
+      tooltip={attachLabel ? undefined : m.dock_captureEditor_close_tooltip()}
       tooltipShortcut="Esc"
       tooltipContentClass="dock-chrome-tooltip"
       onclick={requestClose}>{m.dock_captureEditor_close_label()}</Button

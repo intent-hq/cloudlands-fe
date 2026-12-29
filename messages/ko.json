@@ -6729,6 +6729,7 @@
   "ui_imageActionsMenu_pathCopied_label": "경로가 클립보드에 복사되었습니다",
   "ui_imageActionsMenu_trigger_ariaLabel": "이미지 옵션",
   "ui_imageLightbox_close_ariaLabel": "미리보기 닫기",
+  "ui_imageAnnotator_openFailed_error": "주석을 달 이미지를 열 수 없습니다",
   "ui_imageLightbox_image_alt": "이미지",
   "ui_imageLightbox_preview_ariaLabel": "이미지 미리보기",
   "ui_linkHandler_agentNotFound_error": "에이전트를 찾을 수 없음",
