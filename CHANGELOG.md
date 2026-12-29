@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.503.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.502.0...v2.503.0) (2026-12-29)
+
+
+### 🚀 Features
+
+* **file:** add print option for file tabs ([#6257](https://github.com/intent-hq/cloudlands-fe/issues/6257)) ([266f195](https://github.com/intent-hq/cloudlands-fe/commit/266f19520f112bb37f6cf8df31f6187158f47d62))
+
 ## [2.502.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.501.1...v2.502.0) (2026-12-29)
 
 
