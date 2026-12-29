@@ -290,7 +290,7 @@ describe('ToolCall collapsed browser screenshot preview', () => {
     input: { code: 'return ws.browser.exec([{ action: "screenshot" }])' },
   } as any;
 
-  it('shows an accessible asset image and keeps normal expansion available', async () => {
+  it('opens the asset image in the viewer and keeps normal expansion available', async () => {
     parseToolResultMock.mockReturnValue({
       type: 'browser',
       screenshotUrl: 'workspace-asset://workspace-1/screenshot-1',
@@ -304,12 +304,17 @@ describe('ToolCall collapsed browser screenshot preview', () => {
     const image = screen.getByRole('img', { name: 'Browser screenshot' });
     expect(image.getAttribute('src')).toBe('workspace-asset://workspace-1/screenshot-1');
 
-    const screenshotButton = screen.getByRole('button', { name: 'Browser screenshot' });
-    expect(screenshotButton.getAttribute('data-slot')).toBe('button');
-    await fireEvent.click(screenshotButton);
+    const disclosure = screen.getByTestId('tool-call-disclosure');
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'View Browser screenshot full size' }),
+    );
+    expect(document.querySelector('[data-media-lightbox-content]')).toBeTruthy();
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    await fireEvent.keyDown(document, { key: 'Escape' });
 
+    await fireEvent.click(disclosure);
     expect(screen.queryByRole('img', { name: 'Browser screenshot' })).toBeNull();
-    expect(screen.getByTestId('tool-call-disclosure').getAttribute('aria-expanded')).toBe('true');
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
     expect(container.querySelector('#tool-details-browser-screenshot')).toBeTruthy();
   });
 

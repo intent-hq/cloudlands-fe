@@ -108,5 +108,6 @@
     imageName={name}
     {openerElement}
     showActionsMenu={!image.block.dataTruncated}
+    onAnnotate={image.block.dataTruncated ? null : undefined}
   />
 {/if}

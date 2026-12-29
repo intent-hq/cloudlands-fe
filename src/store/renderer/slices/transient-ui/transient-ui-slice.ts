@@ -4,9 +4,11 @@ import { createWorkspaceScopedHelpers } from '../../utils/workspace-scoped';
 import { workspaceUnmounted } from '../workspace-lifecycle/workspace-lifecycle-slice';
 import {
   createCollection,
+  removeItem,
+  upsertItem,
   type Collection,
 } from '@themislib/themis/utils/collections/collection-utils';
-import type { ComposerContextItem } from './transient-ui-types';
+import type { ComposerContextItem, PendingComposerImage } from './transient-ui-types';
 
 export type SidebarTabId = 'notes' | 'changes' | 'files' | 'agents' | 'terminals' | 'browser';
 export type NoteViewMode = 'editor' | 'raw' | 'preview';
@@ -14,6 +16,7 @@ export type NoteViewMode = 'editor' | 'raw' | 'preview';
 export interface TransientUiWorkspaceState {
   chatDrafts: Record<string, string>;
   composerContextByAgentId: Record<string, Collection<ComposerContextItem, 'id'>>;
+  pendingComposerImages: Collection<PendingComposerImage, 'id'>;
   noteViewModeByNoteId: Partial<Record<string, Exclude<NoteViewMode, 'editor'>>>;
   sidebarActiveTab: SidebarTabId;
   viewedFiles: Record<string, string>;
@@ -28,6 +31,7 @@ function createEmptyWorkspaceTransientUiState(): TransientUiWorkspaceState {
   return {
     chatDrafts: {},
     composerContextByAgentId: {},
+    pendingComposerImages: createCollection<PendingComposerImage, 'id'>('id'),
     noteViewModeByNoteId: {},
     sidebarActiveTab: 'notes',
     viewedFiles: {},
@@ -70,6 +74,12 @@ export const clearChatDraft = createAction<[workspaceId: string, agentId: string
 export const setComposerContextItems = createAction<
   [workspaceId: string, agentId: string, items: ComposerContextItem[]]
 >('transientUi/setComposerContextItems');
+export const composerImageRequested = createAction<
+  [workspaceId: string, image: PendingComposerImage]
+>('transientUi/composerImageRequested');
+export const composerImageConsumed = createAction<[workspaceId: string, imageId: string]>(
+  'transientUi/composerImageConsumed',
+);
 
 export const transientUiReducer = createReducer<TransientUiState>(initialState);
 transientUiReducer.with(
@@ -87,6 +97,18 @@ transientUiReducer.with(
         );
       return { ...workspaceState, composerContextByAgentId };
     }),
+);
+transientUiReducer.with(composerImageRequested, (state, { payload: [workspaceId, image] }) =>
+  updateWorkspaceState(state, workspaceId, (workspaceState) => ({
+    ...workspaceState,
+    pendingComposerImages: upsertItem(workspaceState.pendingComposerImages, image),
+  })),
+);
+transientUiReducer.with(composerImageConsumed, (state, { payload: [workspaceId, imageId] }) =>
+  updateWorkspaceState(state, workspaceId, (workspaceState) => ({
+    ...workspaceState,
+    pendingComposerImages: removeItem(workspaceState.pendingComposerImages, imageId),
+  })),
 );
 transientUiReducer.with(setViewedFiles, (state, { payload: [workspaceId, viewedFiles] }) =>
   updateWorkspaceState(state, workspaceId, (workspaceState) => ({

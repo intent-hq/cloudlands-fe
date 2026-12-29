@@ -6730,6 +6730,7 @@
   "ui_imageActionsMenu_pathCopied_label": "Path copied to clipboard",
   "ui_imageActionsMenu_trigger_ariaLabel": "Image options",
   "ui_imageLightbox_close_ariaLabel": "Close preview",
+  "ui_imageAnnotator_openFailed_error": "Couldn't open this image to annotate",
   "ui_imageLightbox_image_alt": "Image",
   "ui_imageLightbox_preview_ariaLabel": "Image preview",
   "ui_linkHandler_agentNotFound_error": "Agent not found",

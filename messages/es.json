@@ -6729,6 +6729,7 @@
   "ui_imageActionsMenu_pathCopied_label": "Ruta copiada al portapapeles",
   "ui_imageActionsMenu_trigger_ariaLabel": "Opciones de imagen",
   "ui_imageLightbox_close_ariaLabel": "Cerrar vista previa",
+  "ui_imageAnnotator_openFailed_error": "No se pudo abrir esta imagen para anotarla",
   "ui_imageLightbox_image_alt": "Imagen",
   "ui_imageLightbox_preview_ariaLabel": "Vista previa de imagen",
   "ui_linkHandler_agentNotFound_error": "Agente no encontrado",

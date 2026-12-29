@@ -13,6 +13,9 @@
   } from '@fortawesome/free-solid-svg-icons';
   import CodeEditor from './CodeEditor.svelte';
   import FileVideoPreview from './FileVideoPreview.svelte';
+  import ImageAnnotator from '$lib/components/chat/ImageAnnotator.svelte';
+  import { imageAnnotationHost } from '$lib/components/chat/image-annotation';
+  import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
   import { createLogger } from '$lib/utils/client-logger';
   import { formatNumber } from '$lib/i18n/format';
   import { m } from '$shared/paraglide/messages.js';
@@ -109,6 +112,9 @@
   const fileName = $derived(filePath.split('/').pop() || m.editor_fileViewer_unknown_fallback());
 
   // Image viewer state
+  let rootElement = $state<HTMLElement | null>(null);
+  let annotateButton = $state<HTMLButtonElement | null>(null);
+  let annotator: ImageAnnotator | undefined = $state();
   let imageZoom = $state(100);
   let imageRotation = $state(0);
   const zoomPercent = $derived(
@@ -344,6 +350,29 @@
   };
 </script>
 
+{#snippet annotateControl()}
+  {#if imageAnnotationHost(rootElement)}
+    <Button
+      bind:ref={annotateButton}
+      size="icon"
+      variant="ghost"
+      class="h-7 w-7"
+      onclick={() => void annotator?.start(annotateButton)}
+      aria-label={m.browser_embedded_annotate_label()}
+      title={m.browser_embedded_annotate_label()}
+      data-image-annotate
+    >
+      <PencilSimpleIcon size={16} />
+    </Button>
+    <ImageAnnotator
+      bind:this={annotator}
+      imageUrl={fileType === 'svg' ? getSvgSrc() : getImageSrc()}
+      imageName={fileName}
+      onCancel={() => annotateButton?.focus()}
+    />
+  {/if}
+{/snippet}
+
 {#snippet zoomControls()}
   <Button
     size="icon"
@@ -369,7 +398,7 @@
 
 <svelte:window onblur={endImageDrag} />
 
-<div class="h-full flex flex-col">
+<div bind:this={rootElement} class="h-full flex flex-col">
   {#if fileType === 'image'}
     <!-- Image Viewer -->
     <div class="min-h-0 flex-1 flex flex-col">
@@ -422,6 +451,7 @@
             <Fa icon={faPrint} size="sm" />
           </Button>
         {/if}
+        {@render annotateControl()}
         <div class="ml-auto text-xs text-subtle">
           {fileName}
         </div>
@@ -478,6 +508,7 @@
             <Fa icon={faPrint} size="sm" />
           </Button>
         {/if}
+        {@render annotateControl()}
         <div class="ml-auto text-xs text-subtle">
           {fileName}
         </div>

@@ -29,6 +29,10 @@ export const selectWorkspaceComposerContext = store.createSelector(
     selectTransientUiWorkspaceState.select(state, workspaceId).composerContextByAgentId ?? {},
 );
 
+export const selectPendingComposerImages = store.createSelector((state, workspaceId: string) =>
+  getItems(selectTransientUiWorkspaceState.select(state, workspaceId).pendingComposerImages),
+);
+
 export const selectSidebarActiveTab = store.createSelector((state, workspaceId: string) => {
   return selectTransientUiWorkspaceState.select(state, workspaceId).sidebarActiveTab;
 });

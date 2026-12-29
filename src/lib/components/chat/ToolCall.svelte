@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ToolScreenshot from './ToolScreenshot.svelte';
   import type { ContentBlock, ToolUseBlock } from '$shared/types';
   import Fa from 'svelte-fa';
   import { faTerminal } from '@fortawesome/free-solid-svg-icons';
@@ -481,42 +482,32 @@
 
   <!-- Inline image preview for Figma screenshots (always visible, not just when expanded) -->
   {#if !expanded && parsedResult?.type === 'figma' && parsedResult.figmaScreenshot && toolState === 'completed'}
-    <Button
-      type="button"
-      variant="plain"
-      class="block w-full px-2 pb-1 cursor-pointer bg-transparent border-0 p-0 text-left"
-      onclick={toggleExpanded}
-    >
+    <div class="px-2 pb-1">
       <div class="overflow-hidden rounded border border-border">
-        <img
+        <ToolScreenshot
           src={`data:${parsedResult.figmaScreenshotMimeType || 'image/png'};base64,${parsedResult.figmaScreenshot}`}
           alt={m.chat_toolCall_figmaDesign_alt()}
-          class="w-full h-auto object-contain bg-white"
+          class="bg-white"
           style="max-height: 200px; max-width: 400px"
         />
       </div>
-    </Button>
+    </div>
   {/if}
 
   <!-- Browser screenshots use the same always-visible collapsed preview as Figma results. -->
   {#if !expanded && toolState === 'completed' && browserScreenshotSource && browserScreenshotSource !== failedBrowserScreenshotSource}
-    <Button
-      type="button"
-      variant="plain"
-      class="block h-auto w-full cursor-pointer border-0 bg-transparent p-0 px-2 pb-1 text-left"
-      onclick={toggleExpanded}
-    >
+    <div class="px-2 pb-1">
       <div class="overflow-hidden rounded border border-border">
-        <img
+        <ToolScreenshot
           src={browserScreenshotSource}
           alt={m.chat_toolDetails_browserScreenshot_alt()}
-          class="h-auto w-full bg-white object-contain"
+          class="bg-white"
           style="max-height: 200px; max-width: 400px"
           onerror={() => {
             failedBrowserScreenshotSource = browserScreenshotSource;
           }}
         />
       </div>
-    </Button>
+    </div>
   {/if}
 {/if}

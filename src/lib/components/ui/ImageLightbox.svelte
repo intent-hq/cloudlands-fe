@@ -16,7 +16,15 @@
   import { supportsImageActions } from '$lib/utils/image-actions';
   import type { Action } from 'svelte/action';
   import { adjacentLightboxOpener } from './lightbox-gallery';
-  import { MEDIA_ACTIONS_LIGHTBOX_TRIGGER_CLASS } from '$lib/components/ui/media-action-trigger';
+  import {
+    MEDIA_ACTIONS_LIGHTBOX_TRIGGER_CLASS,
+    MEDIA_ACTIONS_OVERLAY_TRIGGER_CLASS,
+  } from '$lib/components/ui/media-action-trigger';
+  import { cn } from '$lib/utils.js';
+  import { Button } from '$lib/components/ui/button';
+  import ImageAnnotator from '$lib/components/chat/ImageAnnotator.svelte';
+  import { imageAnnotationHost } from '$lib/components/chat/image-annotation';
+  import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
 
   interface Props {
     open?: boolean;
@@ -31,6 +39,8 @@
     showActionsMenu?: boolean;
     imageLoader?: Action<HTMLImageElement, string>;
     readImage?: (source: string, signal?: AbortSignal) => Promise<Blob>;
+    /** Replaces annotating a copy for chat; `null` when only a thumbnail is loaded. */
+    onAnnotate?: (() => void) | null;
   }
 
   let {
@@ -43,6 +53,7 @@
     showActionsMenu = false,
     imageLoader,
     readImage,
+    onAnnotate,
   }: Props = $props();
 
   let mediaLightbox: MediaLightbox | undefined = $state();
@@ -50,6 +61,24 @@
   let pannable = $state(false);
   let imageActionsMenu: ImageActionsMenu | undefined = $state();
   let imageActionsOpen = $state(false);
+  let annotator: ImageAnnotator | undefined = $state();
+  const annotatable = $derived(
+    open &&
+      onAnnotate !== null &&
+      supportsImageActions(imageUrl) &&
+      (!!onAnnotate || !!imageAnnotationHost(galleryOpener ?? openerElement)),
+  );
+
+  function annotate() {
+    if (!onAnnotate) return void annotator?.start(galleryOpener ?? openerElement);
+    open = false;
+    onAnnotate();
+  }
+
+  function restoreFocus() {
+    onClose?.({ handoff: false });
+    if (openerElement?.isConnected) openerElement.focus({ preventScroll: true });
+  }
 
   $effect(() => {
     if (!open) imageActionsOpen = false;
@@ -89,6 +118,21 @@
 </script>
 
 {#snippet actions()}
+  {#if annotatable}
+    <Button
+      variant="plain"
+      size="icon-sm"
+      wrapContent={false}
+      class={cn(MEDIA_ACTIONS_OVERLAY_TRIGGER_CLASS, MEDIA_ACTIONS_LIGHTBOX_TRIGGER_CLASS)}
+      aria-label={m.browser_embedded_annotate_label()}
+      tooltip={m.browser_embedded_annotate_label()}
+      tooltipContentClass="z-[calc(var(--layer-modal)+2)]"
+      data-image-annotate
+      onclick={annotate}
+    >
+      <PencilSimpleIcon size={18} />
+    </Button>
+  {/if}
   {#if showActionsMenu}
     <ImageActionsMenu
       bind:this={imageActionsMenu}
@@ -129,3 +173,12 @@
     </ZoomPanViewport>
   {/key}
 </MediaLightbox>
+
+<ImageAnnotator
+  bind:this={annotator}
+  {imageUrl}
+  {imageName}
+  {readImage}
+  onOpen={() => (open = false)}
+  onCancel={restoreFocus}
+/>
