@@ -1,6 +1,6 @@
 // @verify-changed-triggers: vitest.config.ts, .gitignore, playwright.config.ts, test/actions-status-visual.spec.ts
 // @verify-changed-triggers: scripts/check-i18n-completeness.mjs, scripts/check-i18n-completeness.test.ts
-// @verify-changed-triggers: .github/workflows/intent-pr.yml, package.json, eslint.config.js, scripts/verify-main-runtime-imports.mjs
+// @verify-changed-triggers: .github/workflows/intent-pr.yml, package.json, eslint.config.js, tsconfig.main.json, scripts/verify-main-runtime-imports.mjs
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { load } from 'js-yaml';
+import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   acquireVerificationLock,
@@ -45,6 +46,7 @@ import {
 } from './verify-changed.mjs';
 import { IMPORT_ALIASES, IMPORT_EXACT_ALIASES } from '../playwright/ct-import-aliases.mjs';
 import { SKIP_WORKFLOW_LINT_ENV } from './check-workflows.mjs';
+import { digest } from './verify-changed-receipts.mjs';
 import { TRIGGER_DETECTOR_FILES } from './verify-changed-triggers.mjs';
 import { HELD_LOCK_ENV, lockOwner, worktreeCtPort } from './verification-lock.mjs';
 import { createCtGateFixture } from './test-fixtures/ct-gate.mjs';
@@ -2421,6 +2423,171 @@ describe('verification planning', () => {
         manifest({ 'runtime-pkg': '1.0.0', 'dev-only-pkg': '1.0.0' }),
       );
       await expect(runCli(['src/main/index.ts'], root, options)).resolves.toBe(0);
+    });
+
+    it('detects transitive runtime imports reached from src/main/index.ts and ignores type-only imports', () => {
+      const root = fixtureRoot({
+        'src/main/index.ts': "import './boot';\n",
+        'src/main/boot.ts': [
+          "import { log } from '$lib/utils/logger';",
+          "import type { OnlyType } from '$lib/utils/only-type';",
+          "export const connect = () => import('../features/cdp/cdp-connection');",
+          'export type Keep = OnlyType;',
+          'void log;',
+        ].join('\n'),
+        'src/lib/utils/logger.ts': 'export const log = () => {};\n',
+        'src/lib/utils/only-type.ts': 'export type OnlyType = string;\n',
+        'src/features/cdp/cdp-connection.ts': 'export const open = () => {};\n',
+        'src/lib/utils/renderer-only.ts': 'export const ui = 1;\n',
+      });
+      const ids = (file: string) =>
+        createVerificationPlan([file], { root, ctTests: [], declaredSuites: [] }).checks.map(
+          (check) => check.id,
+        );
+
+      for (const file of ['src/lib/utils/logger.ts', 'src/features/cdp/cdp-connection.ts']) {
+        expect(ids(file), file).toEqual(
+          expect.arrayContaining(['tsc-renderer', 'tsc-main', ...mainBuildIds]),
+        );
+      }
+
+      // A deleted module that src/main/index.ts still imports must still trigger the main checks.
+      rmSync(join(root, 'src/lib/utils/logger.ts'));
+      expect(ids('src/lib/utils/logger.ts')).toEqual(
+        expect.arrayContaining(['tsc-main', ...mainBuildIds]),
+      );
+
+      for (const file of ['src/lib/utils/only-type.ts', 'src/lib/utils/renderer-only.ts']) {
+        for (const id of mainBuildIds) expect(ids(file), file).not.toContain(id);
+      }
+    });
+
+    it.each([
+      'src/features/deeplink/deep-link-handler.ts',
+      'src/features/cdp/cdp-connection.ts',
+      'src/features/export/content-renderer.ts',
+      'src/lib/utils/marked-strikethrough.ts',
+      'src/lib/utils/logger.ts',
+    ])('catches real transitive main-runtime module %s in the repository', (file) => {
+      const ids = createVerificationPlan([file], {
+        root: process.cwd(),
+        ctTests: [],
+        declaredSuites: [],
+      }).checks.map((check) => check.id);
+      expect(ids, file).toEqual(expect.arrayContaining(mainBuildIds));
+    });
+
+    it('covers every non-declaration include pattern in tsconfig.main.json', () => {
+      const configPath = join(process.cwd(), 'tsconfig.main.json');
+      const parsed = ts.parseConfigFileTextToJson(configPath, readFileSync(configPath, 'utf8'));
+      expect(parsed.error).toBeUndefined();
+      const includes: string[] = parsed.config.include ?? [];
+      for (const pattern of includes) {
+        if (pattern.startsWith('!') || pattern.endsWith('.d.ts')) continue;
+        const sample = pattern
+          .replaceAll('**/', 'nested/')
+          .replace(/\/\*(\/|$)/g, '/example$1')
+          .replace(/\*((?:\.[a-z]+)+)$/i, 'sample$1');
+        const root = fixtureRoot({ [sample]: '' });
+        const ids = createVerificationPlan([sample], {
+          root,
+          ctTests: [],
+          declaredSuites: [],
+        }).checks.map((check) => check.id);
+        expect(ids, `${pattern} -> ${sample}`).toEqual(expect.arrayContaining(mainBuildIds));
+      }
+    });
+
+    it('skips verify-main-runtime-imports under --keep-going when build-main fails and reruns both on --resume', async () => {
+      const root = gitRepository();
+      const plan = createVerificationPlan(['src/main/index.ts'], {
+        root: fixtureRoot({ 'src/main/index.ts': '' }),
+        ctTests: [],
+        declaredSuites: [],
+      });
+      const buildMain = plan.checks.find((check) => check.id === 'build-main')!;
+      const verifyMain = plan.checks.find((check) => check.id === 'verify-main-runtime-imports')!;
+      expect(verifyMain.requiresChecks).toEqual(['build-main']);
+
+      const subset = {
+        files: ['src/main/index.ts'],
+        prerequisites: [],
+        checks: [buildMain, verifyMain, testCheck('after', null)],
+        fallbackReasons: [],
+      };
+      const sourceFiles = { 'src/main/index.ts': 'hash-1' };
+      const fixedIdentities = {
+        source: { digest: digest(sourceFiles), files: sourceFiles },
+        configuration: { digest: 'config-1', parts: {} },
+        commands: [],
+        selections: [],
+      };
+
+      const firstRan: string[] = [];
+      const firstLines: string[] = [];
+      await expect(
+        runVerificationPlan(subset, root, {
+          keepGoing: true,
+          record: true,
+          identities: () => fixedIdentities,
+          sourceIdentity: () => fixedIdentities.source,
+          log: (line: string) => firstLines.push(line),
+          runCheck: async (check: { id: string; label: string }) => {
+            firstRan.push(check.id);
+            if (check.id === 'build-main') {
+              throw Object.assign(new Error(`${check.label} failed with exit code 1`), {
+                exitCode: 1,
+              });
+            }
+          },
+        }),
+      ).rejects.toThrow(/1 of 2 check\(s\) failed/);
+
+      expect(firstRan).toEqual(['build-main', 'after']);
+      expect(firstLines.some((line) => line.includes('skipped (build-main failed'))).toBe(true);
+
+      const firstRecord = firstLines.find((line) => line.startsWith('verify:changed: record: '))!;
+      const firstCoverage = JSON.parse(
+        readFileSync(
+          join(root, firstRecord.slice('verify:changed: record: '.length), 'coverage.json'),
+          'utf8',
+        ),
+      );
+      expect(firstCoverage.complete).toBe(false);
+      expect(
+        Object.fromEntries(
+          firstCoverage.checks.map((entry: { id: string; status: string }) => [
+            entry.id,
+            entry.status,
+          ]),
+        ),
+      ).toEqual({
+        'build-main': 'failed',
+        'verify-main-runtime-imports': 'unfinished',
+        after: 'executed-passed',
+      });
+
+      const secondRan: string[] = [];
+      const secondLines: string[] = [];
+      await runVerificationPlan(subset, root, {
+        resume: true,
+        record: true,
+        identities: () => fixedIdentities,
+        sourceIdentity: () => fixedIdentities.source,
+        log: (line: string) => secondLines.push(line),
+        runCheck: async (check: { id: string }) => {
+          secondRan.push(check.id);
+        },
+      });
+      expect(secondRan).toEqual(['build-main', 'verify-main-runtime-imports']);
+      const secondRecord = secondLines.find((line) => line.startsWith('verify:changed: record: '))!;
+      const secondCoverage = JSON.parse(
+        readFileSync(
+          join(root, secondRecord.slice('verify:changed: record: '.length), 'coverage.json'),
+          'utf8',
+        ),
+      );
+      expect(secondCoverage.complete).toBe(true);
     });
   });
 

@@ -583,6 +583,23 @@ function importGraph(entries, root, readText, stopAt = new Set()) {
 
 const defaultReadText = (root) => (file) => readFileSync(resolve(root, file), 'utf8');
 
+const MAIN_ENTRY_POINT = 'src/main/index.ts';
+
+function mainImportedChanges(files, options = {}) {
+  const root = options.root ?? REPO_ROOT;
+  const candidates = files.filter(
+    (file) =>
+      file.startsWith('src/') &&
+      CODE_EXTENSIONS.has(extname(file)) &&
+      !file.endsWith('.svelte') &&
+      !UNIT_TEST_RE.test(file),
+  );
+  if (!candidates.length || !isSourceFile(MAIN_ENTRY_POINT, root)) return [];
+  const readText = options.readText ?? defaultReadText(root);
+  const reached = importGraph([MAIN_ENTRY_POINT], root, readText);
+  return candidates.filter((file) => reached.has(file));
+}
+
 // Changed files the harness every spec imports reaches, such as the src/test
 // helpers ct-test.ts re-exports. Like the harness, they select the full suite:
 // the CT walk does not follow the harness, or every spec would match.
@@ -1026,10 +1043,14 @@ const deadCodeCheck = () =>
   command('knip', 'Dead code (knip, repo-wide)', ['run', 'lint:dead-code']);
 const mainRuntimeImportChecks = () => [
   command('build-main', 'Build main process', ['run', 'build:main']),
-  command('verify-main-runtime-imports', 'Verify main process imports only runtime dependencies', [
-    'run',
-    'verify:main-runtime-imports',
-  ]),
+  {
+    ...command(
+      'verify-main-runtime-imports',
+      'Verify main process imports only runtime dependencies',
+      ['run', 'verify:main-runtime-imports'],
+    ),
+    requiresChecks: ['build-main'],
+  },
 ];
 
 const uiInvariantsCheck = () =>
@@ -1300,6 +1321,12 @@ export function createVerificationPlan(files, options = {}) {
       boundaries.add('preload');
       svelteCheck = true;
     }
+  }
+  if (
+    !boundaries.has('main') &&
+    mainImportedChanges(files, { root, readText: options.readText }).length
+  ) {
+    boundaries.add('main');
   }
 
   // Runs first, even when a later Vitest lane covers it: it takes seconds, and the
@@ -2163,10 +2190,19 @@ export async function runVerificationPlan(plan, root, options = {}) {
   // With keepGoing a failed check is recorded and the remaining checks still run,
   // so one attempt reports (and records) every failure instead of the first.
   const failures = [];
+  const failedCheckIds = new Set();
   let executed = 0;
   try {
     for (const check of plan.checks) {
       if (terminating) throw new Error('verification interrupted');
+      const blockedBy = (check.requiresChecks ?? []).find((id) => failedCheckIds.has(id));
+      if (blockedBy) {
+        failedCheckIds.add(check.id);
+        log(
+          `\n[verify:changed] ${check.label}: skipped (${blockedBy} failed; output would be stale)`,
+        );
+        continue;
+      }
       const invocation = attempt?.nextInvocation(check.id) ?? null;
       const execution = executionFor(check, selections, credits, attempt, invocation);
       if (execution.skip) {
@@ -2262,6 +2298,7 @@ export async function runVerificationPlan(plan, root, options = {}) {
             error.message = `${error.message}\n${where.join('\n')}`;
           throw error;
         }
+        failedCheckIds.add(check.id);
         failures.push({ check, error });
         log(
           `[verify:changed] ${error instanceof Error ? error.message : error}\n[verify:changed] --keep-going: continuing with the remaining checks`,
