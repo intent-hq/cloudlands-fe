@@ -136,13 +136,13 @@ describe('isTransferMethod', () => {
 });
 
 describe('shouldUseTransferConnection', () => {
-  it('routes transfer methods on remote transports and routes note.readAssetChunk on local UDS too', () => {
+  it('routes transfer methods on remote transports and routes bulk chunk reads on local UDS too', () => {
     const udsConfig: BackendConnectionConfig = { transport: 'uds', socketPath: '/tmp/i.sock' };
     expect(shouldUseTransferConnection('file.placeAttachment', wssConfig)).toBe(true);
     expect(shouldUseTransferConnection('file.attachmentUpload.chunk', wssConfig)).toBe(true);
     expect(shouldUseTransferConnection('note.readAssetChunk', wssConfig)).toBe(true);
     expect(shouldUseTransferConnection('note.readAssetChunk', udsConfig)).toBe(true);
-    expect(shouldUseTransferConnection('file.readChunk', udsConfig)).toBe(false);
+    expect(shouldUseTransferConnection('file.readChunk', udsConfig)).toBe(true);
     expect(shouldUseTransferConnection('file.placeAttachment', udsConfig)).toBe(false);
     expect(shouldUseTransferConnection('file.attachmentUpload.chunk', udsConfig)).toBe(false);
     expect(shouldUseTransferConnection('host.status', wssConfig)).toBe(false);
@@ -178,7 +178,7 @@ describe('requestRouted', () => {
     expect(sockets).toHaveLength(1);
   });
 
-  it('routes note.readAssetChunk off the local UDS main socket while keeping other UDS reads local', async () => {
+  it('routes note.readAssetChunk and file.readChunk off the local UDS main socket while keeping other UDS reads local', async () => {
     const { sockets } = installFakeFactory();
     const main = {
       getConfig: (): BackendConnectionConfig => ({ transport: 'uds', socketPath: '/tmp/i.sock' }),
@@ -198,11 +198,25 @@ describe('requestRouted', () => {
     await expect(assetChunk).resolves.toEqual({ content: 'AA==', bytesRead: 1, size: 1 });
     expect(sockets[0].destroyed).toBe(true);
 
-    await expect(requestRouted(main as never, 'file.readChunk', {})).resolves.toEqual({
-      via: 'main',
-      method: 'file.readChunk',
+    const fileChunk = requestRouted(main as never, 'file.readChunk', {
+      workspaceId: 'ws-1',
+      path: 'clip.mp4',
+      offset: 0,
+      length: 1024,
     });
-    expect(sockets).toHaveLength(1);
+    await flush();
+    expect(sockets).toHaveLength(2);
+    expect(JSON.parse(sockets[1].writes[0]).method).toBe('file.readChunk');
+    expect(main.request).not.toHaveBeenCalled();
+    respondLast(sockets[1], { content: 'AQ==', bytesRead: 1, size: 1 });
+    await expect(fileChunk).resolves.toEqual({ content: 'AQ==', bytesRead: 1, size: 1 });
+    expect(sockets[1].destroyed).toBe(true);
+
+    await expect(requestRouted(main as never, 'file.read', {})).resolves.toEqual({
+      via: 'main',
+      method: 'file.read',
+    });
+    expect(sockets).toHaveLength(2);
   });
 });
 

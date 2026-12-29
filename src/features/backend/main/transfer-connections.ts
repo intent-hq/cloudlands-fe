@@ -20,11 +20,11 @@
  * disposes its socket and releases its slot.
  *
  * Remote transports route every method in `TRANSFER_METHODS` here, while
- * `LOCAL_UDS_TRANSFER_METHODS` (`note.readAssetChunk`) also ride per-transfer
- * connections on local UDS so parallel bursts of large note asset reads never
- * head-of-line-block the main local socket (intent-hq/intent#11371). Other
- * local UDS transfers keep the single UDS socket (and local disk-copy fast
- * paths such as `file.ipc.ts`).
+ * `LOCAL_UDS_TRANSFER_METHODS` (`note.readAssetChunk`, `file.readChunk`) also
+ * ride per-transfer connections on local UDS so parallel bursts of large reads
+ * never head-of-line-block the main local socket (intent-hq/intent#11371,
+ * intent-hq/intent#12029). Other local UDS transfers keep the single UDS socket
+ * (and local disk fast paths such as `file.ipc.ts` and local workspace videos).
  */
 import { isScopedFileRead } from '$shared/root-file-read-support';
 import { Logger } from '$shared/logger';
@@ -272,14 +272,12 @@ const TRANSFER_METHODS = new Set([
 
 /**
  * Bulk methods that also ride per-transfer connections over local UDS/named
- * pipes. Unlike `file.placeAttachment` and `file.readChunk` (which have
- * same-host filesystem fast paths on local UDS), `note.readAssetChunk` always
- * crosses the daemon socket and can fire in parallel bursts (e.g. embedded
- * note videos, intent-hq/intent#11371). Do not add `file.readChunk`: downloads
- * use {@link shouldUseTransferConnection} to pick the local disk copy, and
- * workspace video opts in through {@link openTransferStream}.
+ * pipes so large media or chunk reads never head-of-line-block the main local
+ * socket (intent-hq/intent#11371, intent-hq/intent#12029). Local disk fast
+ * paths (`file.ipc.ts`, local workspace videos) check `config.transport === 'uds'`
+ * directly rather than piggybacking on `shouldUseTransferConnection`.
  */
-const LOCAL_UDS_TRANSFER_METHODS = new Set(['note.readAssetChunk']);
+const LOCAL_UDS_TRANSFER_METHODS = new Set(['note.readAssetChunk', 'file.readChunk']);
 
 /** Whether `method` is a bulk-transfer call that should route here. */
 export function isTransferMethod(method: string): boolean {

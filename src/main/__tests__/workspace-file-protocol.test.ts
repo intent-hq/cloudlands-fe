@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as nodeFs from 'fs';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
@@ -129,15 +130,26 @@ vi.mock('../../features/backend/main/transfer-connections', async (importOrigina
     openTransferStream: (
       client: { request: (method: string, params?: unknown) => Promise<unknown> },
       backendId?: string,
-    ) => ({
-      request: (method: string, params?: unknown) => {
-        transfer.calls.push({ method, params, backendId });
-        return transfer.reply
-          ? Promise.resolve(transfer.reply(params))
-          : client.request(method, params);
-      },
-      close: () => {},
-    }),
+    ) => {
+      let opened = false;
+      let closed = false;
+      return {
+        request: (method: string, params?: unknown) => {
+          if (closed) return Promise.reject(new Error('transfer stream closed'));
+          if (!opened) {
+            opened = true;
+            transfer.connections += 1;
+          }
+          transfer.calls.push({ method, params, backendId });
+          return transfer.reply
+            ? Promise.resolve(transfer.reply(params))
+            : client.request(method, params);
+        },
+        close: () => {
+          closed = true;
+        },
+      };
+    },
     requestRouted: (
       client: {
         getConfig(): { transport: string };
@@ -1030,8 +1042,11 @@ describe('setupWorkspaceFileProtocolHandler', () => {
 
   it('converts only explicit previews from the owning backend and leaves downloads untouched', async () => {
     const original = Buffer.from('HEVC-original');
-    const remote = vi.fn(async (_method: string, params: { offset: number; length: number }) => {
-      const window = original.subarray(params.offset, params.offset + params.length);
+    const remote = vi.fn(async (method: string, params?: { offset?: number; length?: number }) => {
+      if (method === 'workspace.get') return {};
+      const offset = params?.offset ?? 0;
+      const length = params?.length ?? original.length;
+      const window = original.subarray(offset, offset + length);
       return chunk(window, window.length, original.length);
     });
     pooledRequests.set('remote', remote);
@@ -1227,27 +1242,36 @@ describe('setupWorkspaceFileProtocolHandler', () => {
 
   it('serves a bounded MP4 byte range with correct playback headers', async () => {
     const allBytes = Buffer.from('0123456789');
-    mockRequest
-      .mockResolvedValueOnce(chunk(allBytes.subarray(0, 1), 1, allBytes.length))
-      .mockResolvedValueOnce(chunk(allBytes.subarray(2, 6), 4, allBytes.length));
+    transfer.calls = [];
+    mockRequest.mockImplementation(
+      async (method: string, params?: { offset?: number; length?: number }) => {
+        if (method === 'workspace.get') return {};
+        const offset = params?.offset ?? 0;
+        const length = params?.length ?? allBytes.length;
+        const slice = allBytes.subarray(offset, offset + length);
+        return chunk(slice, slice.length, allBytes.length);
+      },
+    );
 
     const res = await getHandler()(
       appRequest('workspace-file://ws-1/artifacts/demo.mp4', { Range: 'bytes=2-5' }),
     );
     const body = Buffer.from(await res.arrayBuffer()).toString();
 
-    expect(mockRequest).toHaveBeenNthCalledWith(1, 'file.readChunk', {
-      workspaceId: 'ws-1',
-      path: 'artifacts/demo.mp4',
-      offset: 0,
-      length: 1,
-    });
-    expect(mockRequest).toHaveBeenNthCalledWith(2, 'file.readChunk', {
-      workspaceId: 'ws-1',
-      path: 'artifacts/demo.mp4',
-      offset: 2,
-      length: 4,
-    });
+    expect(transfer.calls.map((c) => c.params)).toEqual([
+      {
+        workspaceId: 'ws-1',
+        path: 'artifacts/demo.mp4',
+        offset: 0,
+        length: 1,
+      },
+      {
+        workspaceId: 'ws-1',
+        path: 'artifacts/demo.mp4',
+        offset: 2,
+        length: 4,
+      },
+    ]);
     expect(res.status).toBe(206);
     expect(res.headers.get('Content-Type')).toBe('video/mp4');
     expect(res.headers.get('Content-Range')).toBe('bytes 2-5/10');
@@ -1258,16 +1282,23 @@ describe('setupWorkspaceFileProtocolHandler', () => {
 
   it('supports WebM suffix ranges without reading outside the selected bytes', async () => {
     const allBytes = Buffer.from('0123456789');
-    mockRequest
-      .mockResolvedValueOnce(chunk(allBytes.subarray(0, 1), 1, allBytes.length))
-      .mockResolvedValueOnce(chunk(allBytes.subarray(7), 3, allBytes.length));
+    transfer.calls = [];
+    mockRequest.mockImplementation(
+      async (method: string, params?: { offset?: number; length?: number }) => {
+        if (method === 'workspace.get') return {};
+        const offset = params?.offset ?? 0;
+        const length = params?.length ?? allBytes.length;
+        const slice = allBytes.subarray(offset, offset + length);
+        return chunk(slice, slice.length, allBytes.length);
+      },
+    );
 
     const res = await getHandler()(
       appRequest('workspace-file://ws-1/artifacts/demo.webm', { Range: 'bytes=-3' }),
     );
     const body = Buffer.from(await res.arrayBuffer()).toString();
 
-    expect(mockRequest.mock.calls[1][1]).toMatchObject({ offset: 7, length: 3 });
+    expect(transfer.calls[1].params).toMatchObject({ offset: 7, length: 3 });
     expect(res.status).toBe(206);
     expect(res.headers.get('Content-Type')).toBe('video/webm');
     expect(res.headers.get('Content-Range')).toBe('bytes 7-9/10');
@@ -1282,12 +1313,433 @@ describe('setupWorkspaceFileProtocolHandler', () => {
     expect(invalid.status).toBe(416);
     expect(mockRequest).not.toHaveBeenCalled();
 
-    mockRequest.mockResolvedValueOnce(chunk(Buffer.from('x'), 1, 4));
+    mockRequest.mockImplementation(async (method: string) => {
+      if (method === 'workspace.get') return {};
+      return chunk(Buffer.from('x'), 1, 4);
+    });
     const unsatisfiable = await handler(
       appRequest('workspace-file://ws-1/demo.mp4', { Range: 'bytes=4-' }),
     );
     expect(unsatisfiable.status).toBe(416);
     expect(unsatisfiable.headers.get('Content-Range')).toBe('bytes */4');
+  });
+
+  describe('local disk video streaming fast path', () => {
+    let tempRoot: string;
+    let outsideRoot: string;
+
+    beforeEach(async () => {
+      tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'intent-local-video-ws-'));
+      outsideRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'intent-local-video-out-'));
+    });
+
+    afterEach(async () => {
+      await fs.rm(tempRoot, { recursive: true, force: true });
+      await fs.rm(outsideRoot, { recursive: true, force: true });
+    });
+
+    it('streams open-ended local disk video seeks in <= 512 KiB slices with zero file.readChunk RPCs', async () => {
+      const size = 1_300_000;
+      const bytes = Buffer.alloc(size);
+      for (let i = 0; i < size; i++) bytes[i] = i % 251;
+      await fs.mkdir(path.join(tempRoot, 'artifacts'), { recursive: true });
+      await fs.writeFile(path.join(tempRoot, 'artifacts', 'clip.mp4'), bytes);
+
+      transfer.calls = [];
+      mockRequest.mockImplementation(async (method: string) => {
+        if (method === 'workspace.get')
+          return { workspace: { id: 'ws-1', worktreePath: tempRoot } };
+        throw new Error(`unexpected RPC: ${method}`);
+      });
+
+      const closeSpies: ReturnType<typeof vi.spyOn>[] = [];
+      const realOpen = nodeFs.promises.open.bind(nodeFs.promises);
+      const openSpy = vi.spyOn(nodeFs.promises, 'open').mockImplementation(async (...args) => {
+        const fh = await realOpen(...args);
+        closeSpies.push(vi.spyOn(fh, 'close'));
+        return fh;
+      });
+
+      try {
+        const seekOffset = 600_000;
+        const res = await getHandler()(
+          appRequest('workspace-file://ws-1/artifacts/clip.mp4', { Range: `bytes=${seekOffset}-` }),
+        );
+
+        expect(res.status).toBe(206);
+        expect(res.headers.get('Content-Type')).toBe('video/mp4');
+        expect(res.headers.get('Accept-Ranges')).toBe('bytes');
+        expect(res.headers.get('Content-Range')).toBe(`bytes ${seekOffset}-${size - 1}/${size}`);
+        expect(res.headers.get('Content-Length')).toBe(String(size - seekOffset));
+
+        const reader = res.body!.getReader();
+        const first = await reader.read();
+        expect(first.done).toBe(false);
+        expect(first.value?.byteLength).toBe(512 * 1024);
+        expect(
+          Buffer.from(first.value!).equals(bytes.subarray(seekOffset, seekOffset + 512 * 1024)),
+        ).toBe(true);
+        await reader.cancel();
+
+        expect(mockRequest.mock.calls.map(([method]) => method)).toEqual(['workspace.get']);
+        expect(transfer.calls).toEqual([]);
+        expect(closeSpies).toHaveLength(1);
+        expect(closeSpies[0]).toHaveBeenCalledTimes(1);
+      } finally {
+        openSpy.mockRestore();
+      }
+    });
+
+    it('fails closed with 404 on symlink escape without falling back to file.readChunk RPC', async () => {
+      const secretPath = path.join(outsideRoot, 'secret.mp4');
+      await fs.writeFile(secretPath, Buffer.from('outside-secret'));
+      await fs.symlink(secretPath, path.join(tempRoot, 'escape.mp4'));
+
+      transfer.calls = [];
+      mockRequest.mockImplementation(async (method: string) => {
+        if (method === 'workspace.get')
+          return { workspace: { id: 'ws-1', worktreePath: tempRoot } };
+        throw new Error(`unexpected RPC fallback: ${method}`);
+      });
+
+      const res = await getHandler()(appRequest('workspace-file://ws-1/escape.mp4'));
+
+      expect(res.status).toBe(404);
+      expect(mockRequest.mock.calls.map(([method]) => method)).toEqual(['workspace.get']);
+      expect(transfer.calls).toEqual([]);
+    });
+
+    it('rejects non-regular files (directories/FIFOs) before opening the file descriptor', async () => {
+      await fs.mkdir(path.join(tempRoot, 'folder.mp4'));
+      const openSpy = vi.spyOn(nodeFs.promises, 'open');
+      transfer.calls = [];
+      mockRequest.mockImplementation(async (method: string) => {
+        if (method === 'workspace.get')
+          return { workspace: { id: 'ws-1', worktreePath: tempRoot } };
+        throw new Error(`unexpected RPC fallback: ${method}`);
+      });
+
+      try {
+        const res = await getHandler()(appRequest('workspace-file://ws-1/folder.mp4'));
+
+        expect(res.status).toBe(404);
+        expect(openSpy).not.toHaveBeenCalled();
+        expect(transfer.calls).toEqual([]);
+      } finally {
+        openSpy.mockRestore();
+      }
+    });
+
+    it.each([
+      [
+        'home.nodeId',
+        { home: { homeId: 'h-1', nodeId: 'node-remote', name: 'Linux', state: 'attached' } },
+      ],
+      [
+        'home.cloudMachineId',
+        { home: { homeId: 'h-2', cloudMachineId: 'cloud-e2b', name: 'E2B', state: 'attached' } },
+      ],
+      ['isRemote', { isRemote: true }],
+      ['environmentConfig.type=remote', { environmentConfig: { type: 'remote' } }],
+    ])(
+      'bypasses local disk mirror and streams via RPC when workspace has %s',
+      async (_label, extraWorkspaceFields) => {
+        await fs.writeFile(path.join(tempRoot, 'clip.mp4'), Buffer.from('STALE-LOCAL-MIRROR'));
+        const remoteBytes = Buffer.from('REMOTE-HOME-BYTES');
+
+        transfer.connections = 0;
+        transfer.calls = [];
+        transfer.reply = (params) => {
+          const { offset, length } = params as { offset: number; length: number };
+          const slice = remoteBytes.subarray(offset, offset + length);
+          return chunk(slice, slice.length, remoteBytes.length);
+        };
+        mockRequest.mockImplementation(async (method: string) => {
+          if (method === 'workspace.get') {
+            return {
+              workspace: {
+                id: 'ws-1',
+                worktreePath: tempRoot,
+                ...extraWorkspaceFields,
+              },
+            };
+          }
+          throw new Error(`unexpected main-connection call: ${method}`);
+        });
+
+        try {
+          const res = await getHandler()(appRequest('workspace-file://ws-1/clip.mp4'));
+          expect(res.status).toBe(200);
+          expect(await res.text()).toBe('REMOTE-HOME-BYTES');
+          expect(mockRequest.mock.calls.map(([method]) => method)).toEqual(['workspace.get']);
+          expect(transfer.connections).toBe(1);
+          expect(transfer.calls.map((c) => c.method)).toEqual(['file.readChunk', 'file.readChunk']);
+        } finally {
+          transfer.reply = null;
+        }
+      },
+    );
+
+    it('rejects cleanly without hanging when request.signal aborts mid-read on local disk even if FileHandle.read resolves', async () => {
+      const payload = Buffer.from('0123456789abcdef');
+      await fs.writeFile(path.join(tempRoot, 'clip.mp4'), payload);
+      mockRequest.mockImplementation(async (method: string) => {
+        if (method === 'workspace.get')
+          return { workspace: { id: 'ws-1', worktreePath: tempRoot } };
+        throw new Error(`unexpected RPC: ${method}`);
+      });
+
+      let notifyReadEntered!: () => void;
+      const readEntered = new Promise<void>((resolve) => {
+        notifyReadEntered = resolve;
+      });
+      let releaseRead!: () => void;
+      const holdRead = new Promise<void>((resolve) => {
+        releaseRead = resolve;
+      });
+      let closeSpy!: ReturnType<typeof vi.spyOn>;
+
+      const realOpen = nodeFs.promises.open.bind(nodeFs.promises);
+      const openSpy = vi.spyOn(nodeFs.promises, 'open').mockImplementation(async (...args) => {
+        const fh = await realOpen(...args);
+        const realRead = fh.read.bind(fh);
+        closeSpy = vi.spyOn(fh, 'close');
+        vi.spyOn(fh, 'read').mockImplementation(async (...readArgs: Parameters<typeof fh.read>) => {
+          const result = await realRead(...readArgs);
+          notifyReadEntered();
+          await holdRead;
+          // Resolve with bytes even though handle.close() already ran concurrently.
+          return result;
+        });
+        return fh;
+      });
+
+      try {
+        const controller = new AbortController();
+        const res = await getHandler()(
+          new Request('workspace-file://ws-1/clip.mp4', {
+            headers: { Origin: 'app://workspaces' },
+            signal: controller.signal,
+          }),
+        );
+        expect(res.status).toBe(200);
+
+        const reader = res.body!.getReader();
+        const pendingRead = reader.read();
+        await readEntered;
+
+        controller.abort(new DOMException('aborted mid-read', 'AbortError'));
+        expect(closeSpy).toHaveBeenCalledTimes(1);
+        releaseRead();
+
+        await expect(pendingRead).rejects.toThrow(/aborted mid-read/);
+      } finally {
+        openSpy.mockRestore();
+      }
+    });
+
+    it('rejects cleanly without hanging when request.signal aborts mid-read on RPC streaming even if read resolves', async () => {
+      const remoteBytes = Buffer.from('0123456789abcdef');
+      const remote = bindWorkspaceToBackend('ws-abort-rpc', 'conn-remote');
+      pooledConfigs.set('conn-remote', {
+        transport: 'wss',
+        host: 'remote.example',
+        port: 5181,
+        token: 't',
+      });
+
+      let notifyReadEntered!: () => void;
+      const readEntered = new Promise<void>((resolve) => {
+        notifyReadEntered = resolve;
+      });
+      let releaseRead!: () => void;
+      const holdRead = new Promise<void>((resolve) => {
+        releaseRead = resolve;
+      });
+
+      transfer.calls = [];
+      let callCount = 0;
+      transfer.reply = (params) => {
+        callCount += 1;
+        const { offset, length } = params as { offset: number; length: number };
+        const slice = remoteBytes.subarray(offset, offset + length);
+        const reply = chunk(slice, slice.length, remoteBytes.length);
+        if (callCount === 1) return reply;
+        notifyReadEntered();
+        return holdRead.then(() => reply);
+      };
+
+      try {
+        const controller = new AbortController();
+        const res = await getHandler()(
+          new Request('workspace-file://ws-abort-rpc/clip.mp4', {
+            headers: { Origin: 'app://workspaces' },
+            signal: controller.signal,
+          }),
+        );
+        expect(res.status).toBe(200);
+
+        const reader = res.body!.getReader();
+        const pendingRead = reader.read();
+        await readEntered;
+
+        controller.abort(new DOMException('rpc aborted mid-read', 'AbortError'));
+        releaseRead();
+
+        await expect(pendingRead).rejects.toThrow(/rpc aborted mid-read/);
+        expect(remote).not.toHaveBeenCalled();
+      } finally {
+        transfer.reply = null;
+        pooledConfigs.delete('conn-remote');
+      }
+    });
+
+    it('answers HEAD, 413, 416, and empty files on local disk and closes the file handle on every early return', async () => {
+      const videoPath = path.join(tempRoot, 'clip.mp4');
+      await fs.writeFile(videoPath, Buffer.from('0123456789'));
+      const emptyPath = path.join(tempRoot, 'empty.mp4');
+      await fs.writeFile(emptyPath, Buffer.alloc(0));
+      const hugePath = path.join(tempRoot, 'huge.mp4');
+      const hugeFh = await fs.open(hugePath, 'w');
+      await hugeFh.truncate(WORKSPACE_FILE_MAX_BYTES + 1);
+      await hugeFh.close();
+
+      transfer.calls = [];
+      mockRequest.mockImplementation(async (method: string) => {
+        if (method === 'workspace.get')
+          return { workspace: { id: 'ws-1', worktreePath: tempRoot } };
+        throw new Error(`unexpected RPC: ${method}`);
+      });
+
+      const closeSpies: ReturnType<typeof vi.spyOn>[] = [];
+      const realOpen = nodeFs.promises.open.bind(nodeFs.promises);
+      const openSpy = vi.spyOn(nodeFs.promises, 'open').mockImplementation(async (...args) => {
+        const fh = await realOpen(...args);
+        closeSpies.push(vi.spyOn(fh, 'close'));
+        return fh;
+      });
+
+      try {
+        const handler = getHandler();
+
+        const head = await handler(
+          new Request('workspace-file://ws-1/clip.mp4', {
+            method: 'HEAD',
+            headers: { Origin: 'app://workspaces' },
+          }),
+        );
+        expect(head.status).toBe(200);
+        expect(head.headers.get('Content-Type')).toBe('video/mp4');
+        expect(head.headers.get('Accept-Ranges')).toBe('bytes');
+        expect(head.headers.get('Content-Length')).toBe('10');
+        expect((await head.arrayBuffer()).byteLength).toBe(0);
+
+        const rangedHead = await handler(
+          new Request('workspace-file://ws-1/clip.mp4', {
+            method: 'HEAD',
+            headers: { Origin: 'app://workspaces', Range: 'bytes=2-5' },
+          }),
+        );
+        expect(rangedHead.status).toBe(206);
+        expect(rangedHead.headers.get('Content-Range')).toBe('bytes 2-5/10');
+        expect(rangedHead.headers.get('Content-Length')).toBe('4');
+        expect((await rangedHead.arrayBuffer()).byteLength).toBe(0);
+
+        const unsatisfiable = await handler(
+          appRequest('workspace-file://ws-1/clip.mp4', { Range: 'bytes=10-' }),
+        );
+        expect(unsatisfiable.status).toBe(416);
+        expect(unsatisfiable.headers.get('Content-Range')).toBe('bytes */10');
+
+        const empty = await handler(appRequest('workspace-file://ws-1/empty.mp4'));
+        expect(empty.status).toBe(200);
+        expect(empty.headers.get('Content-Length')).toBe('0');
+        expect((await empty.arrayBuffer()).byteLength).toBe(0);
+
+        const emptyRange = await handler(
+          appRequest('workspace-file://ws-1/empty.mp4', { Range: 'bytes=0-' }),
+        );
+        expect(emptyRange.status).toBe(416);
+        expect(emptyRange.headers.get('Content-Range')).toBe('bytes */0');
+
+        const oversized = await handler(appRequest('workspace-file://ws-1/huge.mp4'));
+        expect(oversized.status).toBe(413);
+
+        expect(transfer.calls).toEqual([]);
+        expect(closeSpies).toHaveLength(6);
+        for (const spy of closeSpies) {
+          expect(spy).toHaveBeenCalledTimes(1);
+        }
+      } finally {
+        openSpy.mockRestore();
+      }
+    });
+
+    it('answers HEAD for remote workspace-file videos without streaming body bytes', async () => {
+      const remote = bindWorkspaceToBackend('ws-head-rpc', 'conn-remote');
+      pooledConfigs.set('conn-remote', {
+        transport: 'wss',
+        host: 'remote.example',
+        port: 5181,
+        token: 't',
+      });
+      transfer.calls = [];
+      transfer.reply = () => chunk(Buffer.from('a'), 1, 12_345);
+      try {
+        const res = await getHandler()(
+          new Request('workspace-file://ws-head-rpc/clip.mp4', {
+            method: 'HEAD',
+            headers: { Origin: 'app://workspaces' },
+          }),
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get('Content-Type')).toBe('video/mp4');
+        expect(res.headers.get('Accept-Ranges')).toBe('bytes');
+        expect(res.headers.get('Content-Length')).toBe('12345');
+        expect((await res.arrayBuffer()).byteLength).toBe(0);
+        expect(remote).not.toHaveBeenCalled();
+        expect(transfer.calls).toHaveLength(1);
+        expect(transfer.calls[0].params).toMatchObject({ offset: 0, length: 1 });
+      } finally {
+        transfer.reply = null;
+        pooledConfigs.delete('conn-remote');
+      }
+    });
+
+    it('rescues a wrong-stamp unhinted video request when local workspace.get reports unknown workspace', async () => {
+      windowBackends.set(7, 'local');
+      workspaceWindows.set('ws-heal-video', [7]);
+      mockRequest.mockRejectedValueOnce(
+        new JsonRpcError({ code: -32602, message: 'workspace not found' }),
+      );
+      const videoBytes = Buffer.from('rescued-video-bytes');
+      const remoteRequest = vi.fn(
+        async (method: string, params?: { offset?: number; length?: number }) => {
+          if (method === 'workspace.get') return { workspace: { id: 'ws-heal-video' } };
+          const offset = params?.offset ?? 0;
+          const length = params?.length ?? videoBytes.length;
+          const slice = videoBytes.subarray(offset, offset + length);
+          return chunk(slice, slice.length, videoBytes.length);
+        },
+      );
+      pooledRequests.set('conn-remote', remoteRequest);
+      pooledConfigs.set('conn-remote', {
+        transport: 'wss',
+        host: 'remote.example',
+        port: 5181,
+        token: 't',
+      });
+      try {
+        const res = await getHandler()(appRequest('workspace-file://ws-heal-video/clip.mp4'));
+        expect(res.status).toBe(200);
+        expect(await res.text()).toBe('rescued-video-bytes');
+        expect(remoteRequest).toHaveBeenCalledWith('workspace.get', {
+          workspaceId: 'ws-heal-video',
+        });
+      } finally {
+        pooledConfigs.delete('conn-remote');
+      }
+    });
   });
 
   it('assembles multi-chunk reads by advancing offset until size is reached', async () => {

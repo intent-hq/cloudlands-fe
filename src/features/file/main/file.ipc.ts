@@ -955,7 +955,7 @@ export function setupFileIPC() {
                   'note.readAssetChunk',
                 );
               }
-            } else if (sourcePath && shouldUseTransferConnection('file.readChunk', config)) {
+            } else if (sourcePath && config.transport !== 'uds') {
               await withTransferConnection(
                 config,
                 async (connection) => {
@@ -1109,12 +1109,7 @@ export function setupFileIPC() {
           const config = client.getConfig();
 
           // Local primary-checkout workspace files can be opened directly in place.
-          if (
-            sourcePath &&
-            !assetId &&
-            !gitRootId &&
-            !shouldUseTransferConnection('file.readChunk', config)
-          ) {
+          if (sourcePath && !assetId && !gitRootId && config.transport === 'uds') {
             const response = await client.request<{
               workspace?: { path?: string; worktreePath?: string; repositoryPath?: string };
             }>('workspace.get', { workspaceId });

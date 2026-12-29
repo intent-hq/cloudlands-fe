@@ -216,6 +216,24 @@ describe('file:download-attachment IPC handler', () => {
     });
   });
 
+  it('local UDS: preserves the local disk copy fast path even when file.readChunk routes over transfer connections', async () => {
+    mocks.getConfig.mockReturnValue({ transport: 'uds', socketPath: '/tmp/intentd.sock' });
+    mocks.shouldUseTransferConnection.mockReturnValue(true);
+    mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/photo.png', canceled: false });
+    mocks.backendRequest.mockResolvedValue({
+      workspace: { worktreePath: '/home/u/worktrees/ws-1' },
+    });
+
+    const result = await getDownloadAttachmentHandler()({}, request);
+
+    expect(mocks.copyFile).toHaveBeenCalledWith(
+      '/home/u/worktrees/ws-1/.intent/attachments/photo.png',
+      expect.stringMatching(TEMP_PATH_RE),
+    );
+    expect(mocks.withTransferConnection).not.toHaveBeenCalled();
+    expect(result).toEqual({ success: true, data: { filePath: '/dest/photo.png' } });
+  });
+
   it('local backend: copies from the workspace root resolved via workspace.get', async () => {
     mocks.showSaveDialog.mockResolvedValue({ filePath: '/dest/photo.png', canceled: false });
     mocks.backendRequest.mockResolvedValue({ workspace: { path: '/home/u/proj' } });
@@ -768,7 +786,7 @@ describe('file:open-in-default-app IPC handler', () => {
     mocks.mkdtemp.mockResolvedValue('/tmp/intent-open-default-abc');
     mocks.rm.mockResolvedValue(undefined);
     mocks.shouldUseTransferConnection.mockReturnValue(false);
-    mocks.getConfig.mockReturnValue({ mode: 'local' });
+    mocks.getConfig.mockReturnValue({ transport: 'uds', socketPath: '/tmp/i.sock' });
     mocks.getBackendClientForIpcEvent.mockReturnValue({
       backendId: 'local',
       client: {
@@ -948,7 +966,27 @@ describe('file:open-in-default-app IPC handler', () => {
     },
   );
 
+  it('local UDS: still opens a primary workspace file directly in place when file.readChunk uses transfer connections', async () => {
+    mocks.shouldUseTransferConnection.mockReturnValue(true);
+    mocks.backendRequest.mockResolvedValue({
+      workspace: { worktreePath: '/repo/ws-1' },
+    });
+
+    const result = await getOpenInDefaultAppHandler()(
+      {},
+      { workspaceId: 'ws-1', path: 'output/pdf/report.pdf', fileName: 'report.pdf' },
+    );
+
+    expect(mocks.openPath).toHaveBeenCalledExactlyOnceWith('/repo/ws-1/output/pdf/report.pdf');
+    expect(mocks.withTransferConnection).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      success: true,
+      data: { filePath: '/repo/ws-1/output/pdf/report.pdf' },
+    });
+  });
+
   it('strips untrusted extensions when staging an extensionless trusted source', async () => {
+    mocks.getConfig.mockReturnValue({ transport: 'wss', url: 'wss://daemon.example' });
     mocks.shouldUseTransferConnection.mockReturnValue(true);
     mocks.open.mockResolvedValue({
       write: vi.fn(async (buf: Buffer) => ({ bytesWritten: buf.length })),
@@ -980,6 +1018,7 @@ describe('file:open-in-default-app IPC handler', () => {
   });
 
   it('negotiates client.hello before streaming a remote secondary gitRootId file', async () => {
+    mocks.getConfig.mockReturnValue({ transport: 'wss', url: 'wss://daemon.example' });
     mocks.shouldUseTransferConnection.mockReturnValue(true);
     mocks.open.mockResolvedValue({
       write: vi.fn(async (buf: Buffer) => ({ bytesWritten: buf.length })),
