@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.505.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.505.0...v2.505.1) (2026-12-30)
+
+
+### 🐛 Bug Fixes
+
+* **onboarding:** skip head tool probes on orchestrators and cloud tenants ([#6267](https://github.com/intent-hq/cloudlands-fe/issues/6267)) ([b276e5c](https://github.com/intent-hq/cloudlands-fe/commit/b276e5ce343b18f7db5e655fc61e3c4b5aaca12a))
+
 ## [2.505.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.504.0...v2.505.0) (2026-12-30)
 
 
