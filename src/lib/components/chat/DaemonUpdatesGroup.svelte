@@ -77,7 +77,7 @@
     onRequestHeaders: () => void;
     onLoadMoreHeaders: () => void;
     onRequestSectionMessages: (startSeq: number, endSeq: number, loadMore?: boolean) => void;
-    renderSectionMessages: Snippet<[CondensedUpdateHeader, AgentMessage[]]>;
+    renderSectionMessages: Snippet<[CondensedUpdateHeader, AgentMessage[], boolean]>;
     renderLivePreview?: Snippet<[AgentMessage, string]>;
   } = $props();
 
@@ -432,6 +432,11 @@
         {@const msgState = sectionMessagesByKey[rangeKey]}
         {@const sectionMessages = msgState?.messages ?? []}
         {@const isLive = item.liveSection?.id === section.id}
+        {@const liveMessage = isLive ? item.liveSection?.message : undefined}
+        {@const effectiveSectionMessages =
+          liveMessage && !sectionMessages.some((candidate) => candidate.id === liveMessage.id)
+            ? [...sectionMessages, liveMessage]
+            : sectionMessages}
         {@const sender = section.sender.label}
         {@const preview = section.preview}
         <section
@@ -553,6 +558,9 @@
                   <IntentMarkLoader size={12} />
                   <span>{m.chat_chatMessage_loading_label()}</span>
                 </div>
+                {#if liveMessage}
+                  {@render renderSectionMessages(section, [liveMessage], true)}
+                {/if}
               {:else if msgState?.status === 'error' && sectionMessages.length === 0}
                 <div
                   class="flex items-center gap-2 py-1 text-xs text-muted-foreground"
@@ -569,8 +577,11 @@
                     {m.chat_shared_retry_label()}
                   </Button>
                 </div>
-              {:else if sectionMessages.length > 0}
-                {@render renderSectionMessages(section, sectionMessages)}
+                {#if liveMessage}
+                  {@render renderSectionMessages(section, [liveMessage], true)}
+                {/if}
+              {:else if effectiveSectionMessages.length > 0}
+                {@render renderSectionMessages(section, effectiveSectionMessages, isLive)}
                 {#if msgState?.status === 'error'}
                   <div
                     class="flex items-center gap-2 py-1 text-xs text-muted-foreground"

@@ -504,7 +504,7 @@
       onRequestSectionMessages={(startSeq, endSeq, loadMore) =>
         onRequestGroupMessages?.(startSeq, endSeq, loadMore)}
     >
-      {#snippet renderSectionMessages(section, sectionMessages)}
+      {#snippet renderSectionMessages(section, sectionMessages, isLive)}
         {@const inputMsg =
           (section.inputMessageId
             ? sectionMessages.find((msg) => msg.id === section.inputMessageId)
@@ -512,7 +512,7 @@
           sectionMessages.find((msg) => msg.role === 'user') ??
           null}
         {@const replyMsgs = sectionMessages.filter((msg) => msg !== inputMsg)}
-        {#if replyMsgs.length === 0 && inputMsg}
+        {#if replyMsgs.length === 0 && inputMsg && !isLive}
           <div data-message-id={inputMsg.id} data-message-role={inputMsg.role} class="min-w-0">
             {@render messageContent(inputMsg, false, null)}
           </div>
@@ -524,6 +524,8 @@
             hideTraceOnlyControl
             messages={replyMsgs}
             input={inputMsg}
+            isStreaming={isLive}
+            {streamingStartedAt}
             {agentId}
             {workspaceId}
             {messageContent}

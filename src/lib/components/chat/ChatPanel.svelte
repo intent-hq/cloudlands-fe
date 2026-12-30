@@ -312,6 +312,7 @@
   import { m } from '$shared/paraglide/messages.js';
   import { isDelegatedBackgroundTaskSession } from '$shared/utils/agent-session-metadata';
   import { agentDelegationParentOf } from '$shared/utils/agent-scope';
+  import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
   import { getAgentStopReasonTimestamp } from '$shared/utils/agent-attention';
   import { createAppMessageId } from '$shared/utils/app-message-id';
   import { projectFailureTranscript } from './failure-transcript';
@@ -6003,6 +6004,7 @@
         isTimelineRequestMessage(trailingBoundaryMessage, {
           parentAgentId: liveParentAgentId,
           promotedMessageIds: livePromotedMessageIds,
+          isInitialMessage: false,
         })
       ),
   );
@@ -6038,6 +6040,7 @@
       {
         promotedMessageIds: livePromotedMessageIds,
         parentAgentId: liveParentAgentId,
+        hasOlder: !conversationStartLoaded,
         previousEntryKeys:
           previousLiveTimelineOwner === agentId ? previousLiveTimelineKeys : undefined,
       },
@@ -10920,6 +10923,11 @@
                           estimatedHeight={USER_ROW_ESTIMATED_HEIGHT}
                         >
                           {#snippet children()}
+                            {@const isInitialAgentRequest =
+                              (message.seq !== undefined
+                                ? message.seq === 0
+                                : conversationStartLoaded && globalIndex === 0) &&
+                              getAgentMessageAttribution(message.metadata) !== null}
                             <ChatMessage
                               {message}
                               {agentId}
@@ -10927,7 +10935,8 @@
                               ownsMessageIdentity={false}
                               {workspace}
                               ownPrincipalId={$presenceOwnPrincipalId$}
-                              onEditSubmit={isRetiredSession
+                              agentRequest={isInitialAgentRequest}
+                              onEditSubmit={isRetiredSession || isAutomaticMessage(message)
                                 ? undefined
                                 : (newText, model, blocks) =>
                                     handleEditMessage(message.id, newText, model, blocks)}
