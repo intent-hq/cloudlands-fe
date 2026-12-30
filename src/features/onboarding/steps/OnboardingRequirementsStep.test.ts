@@ -49,9 +49,15 @@ import OnboardingRequirementsStep from './OnboardingRequirementsStep.svelte';
 import { withBackendDaemonMode, withLegacyPrincipal } from '../../../test/fixtures/principal-state';
 import type { StoreState } from '$store/renderer/types';
 
-/** An admitted orchestrator backend, keeping the scene's daemon-host stats. */
-function orchestratorState(): Partial<StoreState> {
-  const state = withBackendDaemonMode(withLegacyPrincipal({}), 'orchestrator');
+/** An admitted orchestrator or cloud backend, keeping the scene's daemon-host stats. */
+function backendState(options: {
+  daemonMode?: 'orchestrator' | 'regular';
+  backendId?: string;
+}): Partial<StoreState> {
+  const base = withLegacyPrincipal(
+    options.backendId ? { connections: { windowBackendId: options.backendId } } : {},
+  );
+  const state = options.daemonMode ? withBackendDaemonMode(base, options.daemonMode) : base;
   return {
     principal: state.principal,
     connections: state.connections,
@@ -272,15 +278,35 @@ describe('OnboardingRequirementsStep', () => {
     });
   });
 
-  // An orchestrator runs no providers, so it never needs Node.js (machine-facts.ts).
-  describe('on an orchestrator', () => {
-    it('asks for git only', async () => {
-      mocks.extraState.value = orchestratorState();
-      const { container } = render(OnboardingRequirementsStep);
+  describe('on orchestrators and cloud tenants', () => {
+    it.each([
+      {
+        label: 'orchestrator',
+        options: { daemonMode: 'orchestrator' as const, backendId: 'orch-host' },
+      },
+      {
+        label: 'cloud tenant',
+        options: { daemonMode: 'regular' as const, backendId: 'cloud:tenant-1' },
+      },
+    ])(
+      'skips head tool cards and checking copy on a $label while still settling the check',
+      async ({ options }) => {
+        mocks.extraState.value = backendState(options);
+        const { container } = render(OnboardingRequirementsStep);
 
-      expect(container.querySelector('[data-testid="requirement-git"]')).toBeTruthy();
-      expect(container.querySelector('[data-testid="requirement-node"]')).toBeNull();
-      expect(findButton(container, 'Install Node.js')).toBeUndefined();
-    });
+        await waitFor(() =>
+          expect(mocks.dispatch).toHaveBeenCalledWith(
+            expect.objectContaining({ type: 'hostRequirements/ensureHostRequirementsChecked' }),
+          ),
+        );
+        expect(container.querySelector('[data-testid="requirements-step-checking"]')).toBeNull();
+        expect(container.querySelector('[data-testid="requirements-step-results"]')).toBeNull();
+        expect(container.querySelector('[data-testid="requirement-git"]')).toBeNull();
+        expect(container.querySelector('[data-testid="requirement-node"]')).toBeNull();
+        expect(container.querySelector('[data-testid="requirement-gh"]')).toBeNull();
+        expect(findButton(container, 'Install git')).toBeUndefined();
+        expect(findButton(container, 'Install Node.js')).toBeUndefined();
+      },
+    );
   });
 });

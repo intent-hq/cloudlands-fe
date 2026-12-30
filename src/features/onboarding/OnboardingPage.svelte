@@ -92,6 +92,7 @@
     selectAllRequirementsMet,
     selectGitRequirement,
     selectHostRequirementsHasCheckedOnce,
+    selectSkipsHeadToolChecks,
   } from '$store/renderer/slices/host-requirements/host-requirements-selectors';
   import {
     checkSingleProviderRequested,
@@ -202,6 +203,7 @@
   const workspaceInitializerHydrated$ = selectWorkspaceInitializerHydrated();
   const allRequirementsMet$ = selectAllRequirementsMet();
   const requirementsCheckedOnce$ = selectHostRequirementsHasCheckedOnce();
+  const skipsHeadToolChecks$ = selectSkipsHeadToolChecks();
   const gitRequirement$ = selectGitRequirement();
   const hostRole$ = selectHostRole();
   const providerCatalogEntries$ = selectProviderCatalogEntries();
@@ -941,8 +943,11 @@
   const gitlabConfigured$ = selectGitLabAuthIsConfigured();
   const forgeCopy = $derived(onboardingForgeCopy($gitlabSupported$ || $gitlabConfigured$));
   // Git may be skipped at the requirements gate (Labs, no forge); a git
-  // project then prompts to install it instead of advancing.
-  const projectNeedsGit = $derived(needsGitInstallForProject(projectSelection, $gitRequirement$));
+  // project then prompts to install it instead of advancing. Orchestrators and
+  // cloud tenants run workspaces on attached runners, so head Git is never needed.
+  const projectNeedsGit = $derived(
+    !$skipsHeadToolChecks$ && needsGitInstallForProject(projectSelection, $gitRequirement$),
+  );
   const canAdvanceFromProject = $derived(!!projectSelection?.isValid && !projectNeedsGit);
   const isProjectStep = $derived($onboardingStep$ === 'project');
   const isConfiguringStep = $derived(
@@ -1635,7 +1640,7 @@
                       {#if isRequirementsStep}
                         <div in:fly={{ tier: 'slow', distance: 10 }} style="order: 1">
                           <div class="space-y-3">
-                            {#if !$requirementsCheckedOnce$}
+                            {#if !$requirementsCheckedOnce$ || $skipsHeadToolChecks$}
                               <h1 class="text-5xl font-semibold tracking-tight leading-tight">
                                 {m.onboarding_page_checkingSetup_title()}
                               </h1>

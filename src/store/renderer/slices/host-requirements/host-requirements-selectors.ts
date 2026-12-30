@@ -5,6 +5,7 @@
 import { getItems } from '@themislib/themis/utils/collections/collection-utils';
 import { isGitOptionalWithoutForge } from '$lib/components/workspace/initializer/plain-folder-create';
 import { store } from '../../store';
+import { selectCurrentConnectionIsCloud } from '../connections/connections-selectors';
 import { selectIsOrchestratorBackend } from '../principal/principal-selectors';
 import type { StoreState } from '../../types';
 
@@ -45,19 +46,32 @@ function gitOptional(state: StoreState): boolean {
 export const selectGitOptional = store.createSelector(gitOptional);
 
 /**
- * Node.js is needed only where providers run. An orchestrator runs none
- * (agents run on its machines), so there it needs git only (PROTOCOL
- * `methods/nodes.md` → "Orchestrator mode").
+ * Orchestrators and cloud tenants run workspaces and agents on attached
+ * runners rather than on the head host, and refuse head tool probes
+ * (`host.checkGit`, `host.checkNode`, `host.checkGh`, `host.toolAvailability`).
+ * Reads raw connection state so partial stores in tests keep probes enabled.
  */
-export const selectNodeRequired = store.createSelector(
-  (state) => !selectIsOrchestratorBackend.select(state),
+export const selectSkipsHeadToolChecks = store.createSelector(
+  (state) =>
+    selectIsOrchestratorBackend.select(state) ||
+    (Boolean(state.connections?.windowBackendId) && selectCurrentConnectionIsCloud.select(state)),
 );
 
-/** Terminal gate: node meets the minimum version (where required) AND git is available (unless optional). */
+/**
+ * Node.js is needed only where providers run locally. Orchestrators and cloud
+ * tenants run workspaces and agents on attached runners rather than on the head
+ * host, so neither Node.js nor Git is required on the head there.
+ */
+export const selectNodeRequired = store.createSelector(
+  (state) => !selectSkipsHeadToolChecks.select(state),
+);
+
+/** Terminal gate: head tool checks are skipped on orchestrators/cloud; otherwise node meets the minimum version AND git is available (unless optional). */
 export const selectAllRequirementsMet = store.createSelector(
   (state) =>
-    (state.hostRequirements.node.ok || !selectNodeRequired.select(state)) &&
-    (state.hostRequirements.git.available || gitOptional(state)),
+    selectSkipsHeadToolChecks.select(state) ||
+    ((state.hostRequirements.node.ok || !selectNodeRequired.select(state)) &&
+      (state.hostRequirements.git.available || gitOptional(state))),
 );
 
 export const selectProviderCliRequirements = store.createSelector((state) => {

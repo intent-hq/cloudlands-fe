@@ -53,7 +53,7 @@ vi.mock('$lib/components/patterns/notify', () => ({
   notify: { warning: mocks.toastWarning },
 }));
 
-import { withLegacyPrincipal } from '../../test/fixtures/principal-state';
+import { withBackendDaemonMode, withLegacyPrincipal } from '../../test/fixtures/principal-state';
 import NodeVersionToast, { resetNodeVersionToastSessionLatch } from './NodeVersionToast.svelte';
 import { store as mockStore } from '$store/renderer/store';
 
@@ -217,4 +217,34 @@ describe('NodeVersionToast', () => {
     await settleProbe({ checked: true, ok: true, version: '22.4.0' });
     expect(mocks.toastWarning).not.toHaveBeenCalled();
   });
+
+  it.each([
+    {
+      label: 'orchestrator',
+      setup: () => withBackendDaemonMode(withLegacyPrincipal({}), 'orchestrator'),
+    },
+    {
+      label: 'cloud tenant',
+      setup: () => withLegacyPrincipal({ connections: { windowBackendId: 'cloud:tenant-1' } }),
+    },
+  ])(
+    'skips probing and never warns on a $label, then probes after switching to a regular host',
+    async ({ setup }) => {
+      authority.state = setup();
+      render(NodeVersionToast);
+      await settleProbe({ checked: true, ok: false, version: '18.19.0' });
+      expect(mocks.dispatch).not.toHaveBeenCalled();
+      expect(mocks.toastWarning).not.toHaveBeenCalled();
+
+      authority.state = withLegacyPrincipal({ connections: { windowBackendId: 'regular-host' } });
+      emitState();
+      await waitFor(() =>
+        expect(mocks.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'hostRequirements/checkHostRequirementsRequested' }),
+        ),
+      );
+      await settleProbe({ checked: true, ok: false, version: '18.19.0' });
+      await waitFor(() => expect(mocks.toastWarning).toHaveBeenCalledTimes(1));
+    },
+  );
 });

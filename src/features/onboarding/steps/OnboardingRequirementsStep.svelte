@@ -43,6 +43,7 @@
     selectHostRequirementsHasCheckedOnce,
     selectNodeRequired,
     selectNodeRequirement,
+    selectSkipsHeadToolChecks,
   } from '$store/renderer/slices/host-requirements/host-requirements-selectors';
   import { selectDaemonHealthStats } from '$store/renderer/slices/daemon-health/daemon-health-selectors';
   import { MINIMUM_NODE_VERSION } from '$shared/constants/auggie';
@@ -50,7 +51,8 @@
 
   const git$ = selectGitRequirement();
   const node$ = selectNodeRequirement();
-  // An orchestrator runs no providers, so it never needs Node.js.
+  // Orchestrators and cloud tenants run workspaces and agents on attached runners.
+  const skipsHeadToolChecks$ = selectSkipsHeadToolChecks();
   const nodeRequired$ = selectNodeRequired();
   const gh$ = selectGhRequirement();
   // Labs, no forge connected: Git is needed only for git workspaces.
@@ -164,7 +166,10 @@
   }
 </script>
 
-{#if !$hasCheckedOnce$}
+{#if $skipsHeadToolChecks$}
+  <!-- Orchestrators and cloud tenants run workspaces and agents on attached
+       runners; head tools are not probed and the page gate advances past this step. -->
+{:else if !$hasCheckedOnce$}
   <!-- First check group still in flight — quiet loading posture. -->
   <div
     class="flex items-center gap-3 text-muted-foreground"
@@ -240,7 +245,7 @@
       {/if}
     </div>
 
-    <!-- Node.js (not on an orchestrator: its machines run the providers) -->
+    <!-- Node.js (not required on orchestrators or cloud tenants) -->
     {#if $nodeRequired$}
       <div class="requirement-card" data-testid="requirement-node">
         <div class="flex items-center gap-3">
