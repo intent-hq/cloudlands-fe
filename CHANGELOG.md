@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.505.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.504.0...v2.505.0) (2026-12-30)
+
+
+### 🚀 Features
+
+* **verify-changed:** scan main runtime imports locally ([#6269](https://github.com/intent-hq/cloudlands-fe/issues/6269)) ([9ec7fba](https://github.com/intent-hq/cloudlands-fe/commit/9ec7fbafad283536838b0fbf7cd9b18c42c35594))
+
 ## [2.504.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.503.2...v2.504.0) (2026-12-29)
 
 
