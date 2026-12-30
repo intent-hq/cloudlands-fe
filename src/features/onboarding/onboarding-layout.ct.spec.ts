@@ -1,6 +1,11 @@
 import type { Locator } from '@playwright/experimental-ct-svelte';
 import { expect, test } from '../../test/ct-test';
+import { MOCK_PROVIDER_CATALOG } from '../../test/fixtures/provider-catalog.fixture';
 import Preview from './onboarding-layout.preview.svelte';
+
+const VISIBLE_PROVIDER_COUNT = MOCK_PROVIDER_CATALOG.providers.filter(
+  (provider) => provider.visible,
+).length;
 
 for (const width of [360, 960]) {
   for (const supported of [false, true]) {
@@ -361,7 +366,7 @@ test.describe('welcome provider strip', () => {
       await page.setViewportSize({ width, height: 900 });
       const component = await mount(Preview, { props: { step: 'welcome', allProviders: true } });
       const strip = component.locator('#onboarding-provider-strip');
-      await expect(strip.locator('[data-provider-id]')).toHaveCount(10);
+      await expect(strip.locator('[data-provider-id]')).toHaveCount(VISIBLE_PROVIDER_COUNT);
       const back = component.getByRole('button', { name: 'Previous providers', exact: true });
       const next = component.getByRole('button', { name: 'Next providers', exact: true });
       const letsGo = component.getByRole('button', { name: /Let's go/ });
@@ -459,7 +464,7 @@ test.describe('welcome provider strip', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const component = await mount(Preview, { props: { step: 'welcome', allProviders: true } });
     const strip = component.locator('#onboarding-provider-strip');
-    await expect(strip.locator('[data-provider-id]')).toHaveCount(10);
+    await expect(strip.locator('[data-provider-id]')).toHaveCount(VISIBLE_PROVIDER_COUNT);
     const start = await readStrip(strip);
     const hidden = start.cards.find((card) => !start.visible.includes(card.id))!;
     await strip.locator(`[data-provider-id="${hidden.id}"] [role=button]`).first().focus();
