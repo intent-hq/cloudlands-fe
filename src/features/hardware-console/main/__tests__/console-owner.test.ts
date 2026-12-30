@@ -25,6 +25,7 @@ import {
   markBackgroundBrowserHostWindow,
   runWhileCreatingBackgroundBrowserHost,
 } from '../../../../main/background-browser-host';
+import { markPrintWindow, runWhileCreatingPrintWindow } from '../../../../main/print-window';
 
 interface MockWindow extends ConsoleOwnerWindow {
   webContents: ConsoleOwnerWindow['webContents'] & {
@@ -437,5 +438,35 @@ describe('setupConsoleOwnerTracking', () => {
       isOwner: false,
     });
     __resetBackgroundBrowserHostForTesting();
+  });
+
+  it('ignores hidden print and offscreen windows during creation and focus', () => {
+    const { created, focused, getOwnerStatus } = setup();
+    const printWin = makeWindow();
+    const offscreen = makeWindow();
+    offscreen.webContents.isOffscreen = () => true;
+    const visible = makeWindow();
+
+    runWhileCreatingPrintWindow(() => {
+      created({}, printWin);
+    });
+    markPrintWindow(printWin as never);
+    created({}, offscreen);
+
+    expect(getOwnerStatus({ sender: { id: printWin.webContents.id } })).toEqual({ isOwner: false });
+    expect(getOwnerStatus({ sender: { id: offscreen.webContents.id } })).toEqual({
+      isOwner: false,
+    });
+
+    created({}, visible);
+    expect(getOwnerStatus({ sender: { id: visible.webContents.id } })).toEqual({ isOwner: true });
+
+    focused({}, printWin);
+    focused({}, offscreen);
+    expect(getOwnerStatus({ sender: { id: visible.webContents.id } })).toEqual({ isOwner: true });
+    expect(getOwnerStatus({ sender: { id: printWin.webContents.id } })).toEqual({ isOwner: false });
+    expect(getOwnerStatus({ sender: { id: offscreen.webContents.id } })).toEqual({
+      isOwner: false,
+    });
   });
 });

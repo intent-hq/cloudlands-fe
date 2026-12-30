@@ -16,6 +16,7 @@ import { BrowserWindow, ipcMain, webContents } from 'electron';
 import { showOpenDialog as showFileOpenDialog } from '../../../main/file-dialogs';
 import { Logger } from '$shared/logger';
 import { IPC_CHANNELS } from '$shared/ipc-registry';
+import { getAppWindows } from '../../../main/offscreen-window';
 import { getRendererWebContents } from '../../../main/window-backend';
 import type {
   ImportProgressEvent,
@@ -38,7 +39,7 @@ let handlersRegistered = false;
 let relay: WorkspaceImportRelay | null = null;
 
 function broadcastProgress(event: ImportProgressEvent): void {
-  for (const win of BrowserWindow.getAllWindows()) {
+  for (const win of getAppWindows()) {
     for (const renderer of getRendererWebContents(win)) {
       try {
         renderer.send(TRANSFER.IMPORT_PROGRESS, event);

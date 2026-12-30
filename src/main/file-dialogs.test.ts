@@ -4,20 +4,40 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+const electronMocks = vi.hoisted(() => ({
+  getFocusedWindow: vi.fn<() => unknown>(() => null),
+  getAllWindows: vi.fn<() => unknown[]>(() => []),
+}));
+
+const windowBackendMocks = vi.hoisted(() => ({
+  getShownRendererWebContents: vi.fn(),
+}));
+
 vi.mock('electron', () => ({
   app: { getPath: (name: string) => path.join(os.tmpdir(), `no-such-${name}`) },
-  BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] },
+  BrowserWindow: {
+    getFocusedWindow: electronMocks.getFocusedWindow,
+    getAllWindows: electronMocks.getAllWindows,
+  },
   dialog: {},
   ipcMain: { handle: vi.fn() },
 }));
-vi.mock('./window-backend', () => ({ getShownRendererWebContents: vi.fn() }));
+vi.mock('./window-backend', () => ({
+  getShownRendererWebContents: windowBackendMocks.getShownRendererWebContents,
+}));
 
+import {
+  __resetBackgroundBrowserHostForTesting,
+  markBackgroundBrowserHostWindow,
+} from './background-browser-host';
+import { markPrintWindow } from './print-window';
 import {
   createFileDialogs,
   inAppFileDialogsEnabled,
   listLocalDirectory,
   openRequestFromOptions,
   saveRequestFromOptions,
+  showOpenDialog,
   type FileDialogDeps,
 } from './file-dialogs';
 
@@ -172,5 +192,68 @@ describe('listLocalDirectory', () => {
   it('expands ~ against home', async () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'file-dialogs-'));
     await expect(listLocalDirectory('~', root)).resolves.toMatchObject({ path: root });
+  });
+});
+
+describe('in-app owner window fallback', () => {
+  const prevInAppPicker = process.env.INTENT_IN_APP_PICKER;
+
+  afterEach(() => {
+    __resetBackgroundBrowserHostForTesting();
+    electronMocks.getFocusedWindow.mockReset().mockReturnValue(null);
+    electronMocks.getAllWindows.mockReset().mockReturnValue([]);
+    windowBackendMocks.getShownRendererWebContents.mockReset();
+    if (prevInAppPicker === undefined) delete process.env.INTENT_IN_APP_PICKER;
+    else process.env.INTENT_IN_APP_PICKER = prevInAppPicker;
+  });
+
+  function makeWindow(opts: { offscreen?: boolean; destroyed?: boolean } = {}) {
+    const destroyed = opts.destroyed ?? false;
+    return {
+      isDestroyed: () => destroyed,
+      isMinimized: () => false,
+      restore: vi.fn(),
+      focus: vi.fn(),
+      once: vi.fn(),
+      webContents: {
+        isDestroyed: () => destroyed,
+        isOffscreen: () => opts.offscreen ?? false,
+      },
+    };
+  }
+
+  it('skips offscreen, background browser host, and hidden print windows when picking a fallback owner', async () => {
+    process.env.INTENT_IN_APP_PICKER = '1';
+    const offscreen = makeWindow({ offscreen: true });
+    const bgHost = makeWindow();
+    const printWin = makeWindow();
+    const appWin = makeWindow();
+    markBackgroundBrowserHostWindow(bgHost as never, 'local');
+    markPrintWindow(printWin as never);
+    electronMocks.getAllWindows.mockReturnValue([offscreen, bgHost, printWin, appWin]);
+    windowBackendMocks.getShownRendererWebContents.mockReturnValue({ isDestroyed: () => true });
+
+    await expect(showOpenDialog(null, {})).resolves.toEqual({ canceled: true, filePaths: [] });
+    expect(appWin.focus).toHaveBeenCalledOnce();
+    expect(offscreen.focus).not.toHaveBeenCalled();
+    expect(bgHost.focus).not.toHaveBeenCalled();
+    expect(printWin.focus).not.toHaveBeenCalled();
+    expect(windowBackendMocks.getShownRendererWebContents).toHaveBeenCalledWith(appWin);
+  });
+
+  it('cancels without focusing when only non-app helper windows exist', async () => {
+    process.env.INTENT_IN_APP_PICKER = '1';
+    const offscreen = makeWindow({ offscreen: true });
+    const bgHost = makeWindow();
+    const printWin = makeWindow();
+    markBackgroundBrowserHostWindow(bgHost as never, 'local');
+    markPrintWindow(printWin as never);
+    electronMocks.getAllWindows.mockReturnValue([offscreen, bgHost, printWin]);
+
+    await expect(showOpenDialog(null, {})).resolves.toEqual({ canceled: true, filePaths: [] });
+    expect(offscreen.focus).not.toHaveBeenCalled();
+    expect(bgHost.focus).not.toHaveBeenCalled();
+    expect(printWin.focus).not.toHaveBeenCalled();
+    expect(windowBackendMocks.getShownRendererWebContents).not.toHaveBeenCalled();
   });
 });

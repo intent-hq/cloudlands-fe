@@ -9,7 +9,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { app, BrowserWindow } from 'electron';
+import { app } from 'electron';
+import { getAppWindows } from '../../../main/offscreen-window';
 import {
   dockWindowIdFromMediaSourceId,
   type DockAnnotationRect,
@@ -321,7 +322,7 @@ export function createDockElementPicker(
     spawn: (helper) => spawn(helper, [], { stdio: ['pipe', 'pipe', 'ignore'] }),
     pid: process.pid,
     seeThroughWindowIds: () =>
-      BrowserWindow.getAllWindows().flatMap((window) => {
+      getAppWindows().flatMap((window) => {
         if (window.isDestroyed() || (!isDockAnnotationWindow(window) && window !== getDockWindow()))
           return [];
         const id = dockWindowIdFromMediaSourceId(window.getMediaSourceId());

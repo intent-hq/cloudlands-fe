@@ -1,8 +1,9 @@
-import { BrowserWindow, ipcMain, type WebContents } from 'electron';
+import { ipcMain, type WebContents } from 'electron';
 import { WINDOW_CHANNELS } from '../shared/ipc/channels';
 import { EmptySchema, WindowSetDockLabSchema } from './ipc-schemas';
 import { createValidatedHandler } from './ipc-validation-middleware';
 import { getDockLabEnabledLocalPref, setDockLabEnabledLocalPref } from './local-prefs';
+import { getAppWindows } from './offscreen-window';
 import { getRendererWebContents } from './window-backend';
 import { isIntentOs } from '../shared/intent-os';
 
@@ -44,7 +45,7 @@ export type DockLabEffects = {
 };
 
 function broadcast(): void {
-  for (const window of BrowserWindow.getAllWindows()) {
+  for (const window of getAppWindows()) {
     for (const renderer of getRendererWebContents(window)) {
       if (!renderer.isDestroyed()) renderer.send(WINDOW_CHANNELS.DOCK_LAB_CHANGED, { enabled });
     }

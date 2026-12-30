@@ -13,11 +13,12 @@
  * `powerMonitor`, `app` and `ipcMain`.
  */
 
-import { app, BrowserWindow, ipcMain, powerMonitor } from 'electron';
+import { app, ipcMain, powerMonitor } from 'electron';
 
 import { createValidatedHandler } from '../../../main/ipc-validation-middleware';
 import { EmptySchema } from '../../../main/ipc-schemas';
 import { IPC_CHANNELS } from '../../../shared/ipc-registry';
+import { getAppWindows, isNonAppWindow } from '../../../main/offscreen-window';
 import { getRendererTargets } from '../../../main/window-backend';
 import { Logger } from '../../../shared/logger';
 
@@ -89,9 +90,13 @@ export class PowerStateBroadcaster<W extends PowerStateWindow = PowerStateWindow
 export function setupPowerStateIPC(): PowerStateBroadcaster {
   // Every app renderer: a frame's machine views, not its frame page.
   const broadcaster = new PowerStateBroadcaster(powerMonitor, () =>
-    getRendererTargets(BrowserWindow.getAllWindows()),
+    getRendererTargets(getAppWindows()),
   );
-  app.on('browser-window-created', (_event, window) => broadcaster.registerWindow(window));
+  app.on('browser-window-created', (_event, window) => {
+    if (!isNonAppWindow(window, { duringCreation: true })) {
+      broadcaster.registerWindow(window);
+    }
+  });
   ipcMain.handle(
     GET_BATTERY_STATE_CHANNEL,
     createValidatedHandler(

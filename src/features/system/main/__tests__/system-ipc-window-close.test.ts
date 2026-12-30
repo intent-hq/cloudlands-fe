@@ -64,6 +64,11 @@ vi.mock('../../../../main/frames', () => ({
 
 import { setupSystemIPC } from '../system.ipc';
 import { WINDOW_CHANNELS } from '../../../../shared/ipc/channels';
+import {
+  __resetBackgroundBrowserHostForTesting,
+  markBackgroundBrowserHostWindow,
+} from '../../../../main/background-browser-host';
+import { markPrintWindow } from '../../../../main/print-window';
 
 function handlerFor(channel: string): Handler {
   const call = electronMocks.handle.mock.calls.find(([registered]) => registered === channel);
@@ -71,13 +76,17 @@ function handlerFor(channel: string): Handler {
   return call[1] as Handler;
 }
 
-function makeWindow(opts: { machines?: string[]; destroyed?: boolean } = {}) {
+function makeWindow(opts: { machines?: string[]; destroyed?: boolean; offscreen?: boolean } = {}) {
   return {
     machines: opts.machines ?? ['local'],
     isDestroyed: () => opts.destroyed ?? false,
     close: vi.fn(),
     on: vi.fn(),
-    webContents: { isDestroyed: () => false },
+    once: vi.fn(),
+    webContents: {
+      isDestroyed: () => false,
+      isOffscreen: () => opts.offscreen ?? false,
+    },
   };
 }
 
@@ -156,5 +165,24 @@ describe('WINDOW_CHANNELS.CLOSE', () => {
 
     expect(result).toEqual({ success: true });
     expect(windowModuleMocks.openLocalFrameBeforeClosingLast).not.toHaveBeenCalled();
+  });
+
+  it('ignores hidden print, background browser host, and offscreen windows as survivors', async () => {
+    const guest = makeWindow({ machines: ['guest-1'] });
+    const printWin = makeWindow({ machines: ['local'] });
+    const bgHost = makeWindow({ machines: ['local'] });
+    const offscreen = makeWindow({ machines: ['local'], offscreen: true });
+    markPrintWindow(printWin as never);
+    markBackgroundBrowserHostWindow(bgHost as never, 'local');
+    electronMocks.getAllWindows.mockReturnValue([guest, printWin, bgHost, offscreen]);
+
+    try {
+      await closeFrom(guest);
+
+      expect(windowModuleMocks.openLocalFrameBeforeClosingLast).toHaveBeenCalledOnce();
+      expect(guest.close).toHaveBeenCalledOnce();
+    } finally {
+      __resetBackgroundBrowserHostForTesting();
+    }
   });
 });

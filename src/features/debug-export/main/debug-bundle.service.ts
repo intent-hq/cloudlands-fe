@@ -4,7 +4,8 @@
  * Creates a zip file containing all debug logs and system information.
  */
 
-import { app, BrowserWindow } from 'electron';
+import { app } from 'electron';
+import { getAppWindows } from '../../../main/offscreen-window';
 import { getRendererTargets } from '../../../main/window-backend';
 import { promises as fs } from 'fs';
 import path from 'path';
@@ -17,7 +18,7 @@ const logger = new Logger('DebugBundleService');
 
 async function collectPanels() {
   return Promise.all(
-    getRendererTargets(BrowserWindow.getAllWindows()).map(async ({ webContents }) => {
+    getRendererTargets(getAppWindows()).map(async ({ webContents }) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const panels = await Promise.race([

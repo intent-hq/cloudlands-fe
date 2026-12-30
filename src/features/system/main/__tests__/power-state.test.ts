@@ -23,6 +23,12 @@ import {
   type PowerMonitorLike,
   type PowerStateWindow,
 } from '../power-state';
+import {
+  __resetBackgroundBrowserHostForTesting,
+  markBackgroundBrowserHostWindow,
+  runWhileCreatingBackgroundBrowserHost,
+} from '../../../../main/background-browser-host';
+import { markPrintWindow, runWhileCreatingPrintWindow } from '../../../../main/print-window';
 
 interface MockWindow extends PowerStateWindow {
   send: ReturnType<typeof vi.fn>;
@@ -197,5 +203,44 @@ describe('setupPowerStateIPC', () => {
     created(undefined, fresh);
     fresh._finishLoad();
     expect(batteryPayloads(fresh)).toEqual([{ onBattery: false }]);
+  });
+
+  it('skips non-app helper windows during creation and power transitions', () => {
+    electronMocks.isOnBatteryPower.mockReturnValue(false);
+    const appWin = makeWindow();
+    const bgHost = Object.assign(makeWindow(), { once: vi.fn() });
+    const printWin = makeWindow();
+    const offscreen = makeWindow();
+    (offscreen.webContents as unknown as { isOffscreen: () => boolean }).isOffscreen = () => true;
+
+    const { created, powerHandlers } = setup();
+    try {
+      runWhileCreatingBackgroundBrowserHost(() => created(undefined, bgHost));
+      markBackgroundBrowserHostWindow(bgHost as never, 'local');
+      runWhileCreatingPrintWindow(() => created(undefined, printWin));
+      markPrintWindow(printWin as never);
+      created(undefined, offscreen);
+      created(undefined, appWin);
+
+      bgHost._finishLoad();
+      printWin._finishLoad();
+      offscreen._finishLoad();
+      appWin._finishLoad();
+
+      expect(batteryPayloads(appWin)).toEqual([{ onBattery: false }]);
+      expect(batteryPayloads(bgHost)).toEqual([]);
+      expect(batteryPayloads(printWin)).toEqual([]);
+      expect(batteryPayloads(offscreen)).toEqual([]);
+
+      electronMocks.getAllWindows.mockReturnValue([appWin, bgHost, printWin, offscreen]);
+      powerHandlers.get('on-battery')!();
+
+      expect(batteryPayloads(appWin)).toEqual([{ onBattery: false }, { onBattery: true }]);
+      expect(batteryPayloads(bgHost)).toEqual([]);
+      expect(batteryPayloads(printWin)).toEqual([]);
+      expect(batteryPayloads(offscreen)).toEqual([]);
+    } finally {
+      __resetBackgroundBrowserHostForTesting();
+    }
   });
 });

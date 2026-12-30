@@ -1,4 +1,5 @@
-import { BrowserWindow, Menu } from 'electron';
+import { Menu } from 'electron';
+import { getAppWindows } from './offscreen-window';
 import { IPC_CHANNELS } from '../shared/ipc-registry';
 import {
   dockShortcutBindings,
@@ -75,7 +76,7 @@ const preferences = createDockShortcutPreferences({
       admissionSettings = admission;
       generation++;
     }
-    for (const window of BrowserWindow.getAllWindows())
+    for (const window of getAppWindows())
       if (!window.isDestroyed() && !window.webContents.isDestroyed())
         window.webContents.send(IPC_CHANNELS.DOCK_SHORTCUTS.CHANGED, snapshot);
     mainEvents.emit('dock-window-state-changed');

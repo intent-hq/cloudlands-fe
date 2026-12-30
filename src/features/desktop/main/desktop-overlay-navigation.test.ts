@@ -10,7 +10,6 @@ const mocks = vi.hoisted(() => ({
   dockAnnotationWindows: new WeakSet<object>(),
   dockCaptureEditorWindows: new WeakSet<object>(),
   intentAppWindows: new WeakSet<object>(),
-  offscreenWindows: new WeakSet<object>(),
 }));
 vi.mock('electron', () => ({
   app: { focus: mocks.focus, show: mocks.show },
@@ -40,9 +39,11 @@ vi.mock('../../../main/dock-capture-editor-identity', () => ({
 vi.mock('../../../main/intent-app-windows', () => ({
   isIntentAppWindow: (window: any) => mocks.intentAppWindows.has(window),
 }));
-vi.mock('../../../main/offscreen-window', () => ({
-  isOffscreenWindow: (window: any) => mocks.offscreenWindows.has(window),
-}));
+import {
+  __resetBackgroundBrowserHostForTesting,
+  markBackgroundBrowserHostWindow,
+} from '../../../main/background-browser-host';
+import { markPrintWindow } from '../../../main/print-window';
 import {
   focusDesktopOwningWindow,
   hideIntentWindowsForDesktopControl,
@@ -53,7 +54,13 @@ import {
 function window(
   backend: string,
   path: string,
-  opts: { visible?: boolean; minimized?: boolean; fullScreen?: boolean; destroyed?: boolean } = {},
+  opts: {
+    visible?: boolean;
+    minimized?: boolean;
+    fullScreen?: boolean;
+    destroyed?: boolean;
+    offscreen?: boolean;
+  } = {},
 ) {
   let visible = opts.visible ?? true;
   let destroyed = opts.destroyed ?? false;
@@ -64,6 +71,7 @@ function window(
     isVisible: () => visible,
     isMinimized: () => opts.minimized ?? true,
     isFullScreen: () => opts.fullScreen ?? false,
+    once: vi.fn(),
     restore: vi.fn(),
     hide: vi.fn(() => {
       visible = false;
@@ -82,6 +90,7 @@ function window(
       getURL: () => `app://workspaces${path}`,
       isDestroyed: () => destroyed,
       isLoadingMainFrame: () => false,
+      isOffscreen: () => opts.offscreen ?? false,
       send: vi.fn(),
     },
   };
@@ -281,7 +290,13 @@ it('hides only visible non-minimized non-fullscreen app windows and skips overla
   });
   const dockCapture = window('remote-a', '/dock-capture', { visible: true, minimized: false });
   const intentApp = window('remote-a', '/intent-app', { visible: true, minimized: false });
-  const offscreen = window('remote-a', '/offscreen', { visible: true, minimized: false });
+  const offscreen = window('remote-a', '/offscreen', {
+    visible: true,
+    minimized: false,
+    offscreen: true,
+  });
+  const bgHost = window('remote-a', '/', { visible: true, minimized: false });
+  const printWin = window('remote-a', '/', { visible: true, minimized: false });
   const throwing = window('remote-a', '/workspace/throws', { visible: true, minimized: false });
   throwing.hide.mockImplementation(() => {
     throw new Error('cannot hide');
@@ -291,7 +306,8 @@ it('hides only visible non-minimized non-fullscreen app windows and skips overla
   mocks.dockAnnotationWindows.add(dockAnnotation);
   mocks.dockCaptureEditorWindows.add(dockCapture);
   mocks.intentAppWindows.add(intentApp);
-  mocks.offscreenWindows.add(offscreen);
+  markBackgroundBrowserHostWindow(bgHost as never, 'remote-a');
+  markPrintWindow(printWin as never);
   mocks.windows.push(
     main,
     throwing,
@@ -306,31 +322,39 @@ it('hides only visible non-minimized non-fullscreen app windows and skips overla
     dockCapture,
     intentApp,
     offscreen,
+    bgHost,
+    printWin,
   );
 
-  const hidden = hideIntentWindowsForDesktopControl('darwin');
-  expect(hidden).toEqual([main, secondary]);
-  expect(main.hide).toHaveBeenCalledOnce();
-  expect(secondary.hide).toHaveBeenCalledOnce();
-  for (const skipped of [
-    alreadyHidden,
-    minimized,
-    destroyed,
-    fullScreen,
-    overlay,
-    dock,
-    dockAnnotation,
-    dockCapture,
-    intentApp,
-    offscreen,
-  ]) {
-    expect(skipped.hide).not.toHaveBeenCalled();
-  }
+  try {
+    const hidden = hideIntentWindowsForDesktopControl('darwin');
+    expect(hidden).toEqual([main, secondary]);
+    expect(main.hide).toHaveBeenCalledOnce();
+    expect(secondary.hide).toHaveBeenCalledOnce();
+    for (const skipped of [
+      alreadyHidden,
+      minimized,
+      destroyed,
+      fullScreen,
+      overlay,
+      dock,
+      dockAnnotation,
+      dockCapture,
+      intentApp,
+      offscreen,
+      bgHost,
+      printWin,
+    ]) {
+      expect(skipped.hide).not.toHaveBeenCalled();
+    }
 
-  // On Windows, borderless fullscreen windows are hidden as normal windows.
-  const winHidden = hideIntentWindowsForDesktopControl('win32');
-  expect(winHidden).toEqual([fullScreen]);
-  expect(fullScreen.hide).toHaveBeenCalledOnce();
+    // On Windows, borderless fullscreen windows are hidden as normal windows.
+    const winHidden = hideIntentWindowsForDesktopControl('win32');
+    expect(winHidden).toEqual([fullScreen]);
+    expect(fullScreen.hide).toHaveBeenCalledOnce();
+  } finally {
+    __resetBackgroundBrowserHostForTesting();
+  }
 });
 
 it('unhides still-hidden windows with showInactive, skips destroyed or already-visible ones, and tolerates per-window errors', () => {
