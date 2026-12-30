@@ -144,6 +144,9 @@
     if (single && item.singleSection) return [item.singleSection];
     return headers?.sections ?? [];
   });
+  const liveSectionListed = $derived(
+    !!item.liveSection && listedHeaders.some((section) => section.id === item.liveSection?.id),
+  );
 
   // Ensure an open group or expanded section fetches whenever its range changes
   // (e.g. a timeline_delta grows [startSeq, endSeq], transitions 1 -> 2, or
@@ -619,6 +622,17 @@
                 {/if}
               {/if}
             </div>
+          {:else if isLive && liveMessage && renderLivePreview}
+            <div
+              class="min-w-0 pt-1 pb-3 pr-3 {summaryMarked ? 'pl-8' : 'pl-10'}"
+              data-operational-preview-content
+              data-testid="request-background-streaming-preview"
+            >
+              {@render renderLivePreview(
+                liveMessage,
+                section.sender.label || item.liveSection?.sender.label || '',
+              )}
+            </div>
           {/if}
         </section>
       {/each}
@@ -653,6 +667,17 @@
               ? m.chat_chatMessage_loading_label()
               : m.chat_chatMessage_showMore_label()}
           </Button>
+        </div>
+      {/if}
+      {#if !single && hasLiveSection && item.liveSection && renderLivePreview && !liveSectionListed}
+        <div class={CHAT_OPERATIONAL_CONTAINER_CLASS}>
+          <div
+            class="min-w-0 pt-2.5 empty:hidden"
+            data-operational-preview-content
+            data-testid="request-background-streaming-preview"
+          >
+            {@render renderLivePreview(item.liveSection.message, item.liveSection.sender.label)}
+          </div>
         </div>
       {/if}
     </div>

@@ -10926,7 +10926,8 @@
                             {@const isInitialAgentRequest =
                               (message.seq !== undefined
                                 ? message.seq === 0
-                                : conversationStartLoaded && globalIndex === 0) &&
+                                : conversationStartLoaded &&
+                                  groupedMessages[0]?.messages[0]?.id === message.id) &&
                               getAgentMessageAttribution(message.metadata) !== null}
                             <ChatMessage
                               {message}

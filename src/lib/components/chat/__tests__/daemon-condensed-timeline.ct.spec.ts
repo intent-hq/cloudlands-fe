@@ -255,7 +255,7 @@ test('shows initial agent request alongside live reply and keeps live reply visi
     'u-initial',
     0,
     'user',
-    'Implement Engine v1.1: benchmark-relative scoring for future challenges.',
+    'Implement the scoring engine: benchmark-relative scoring for future challenges.',
     {
       metadata: {
         type: 'agent_message',
@@ -268,7 +268,7 @@ test('shows initial agent request alongside live reply and keeps live reply visi
     'a-initial',
     1,
     'assistant',
-    'Starting Engine v1.1 implementation with benchmark-relative scoring.',
+    'Starting scoring engine implementation with benchmark-relative scoring.',
   );
   const laterUpdateInput = makeMsg(
     'u-followup',
@@ -359,10 +359,12 @@ test('shows initial agent request alongside live reply and keeps live reply visi
   // 1. Initial agent brief and its reply are both visible without expanding anything.
   await expect(component.getByTestId('request-agent-sender')).toContainText('Spec PM');
   await expect(
-    component.getByText('Implement Engine v1.1: benchmark-relative scoring for future challenges.'),
+    component.getByText(
+      'Implement the scoring engine: benchmark-relative scoring for future challenges.',
+    ),
   ).toBeVisible();
   await expect(
-    component.getByText('Starting Engine v1.1 implementation with benchmark-relative scoring.'),
+    component.getByText('Starting scoring engine implementation with benchmark-relative scoring.'),
   ).toBeVisible();
 
   // 2. Collapsed later live update shows the live streaming preview below the 1 update pill.
@@ -391,4 +393,102 @@ test('shows initial agent request alongside live reply and keeps live reply visi
     body: await component.screenshot(),
     contentType: 'image/png',
   });
+});
+
+test('multi-update DaemonUpdatesGroup keeps live reply visible when opened before and after expanding the live row', async ({
+  mount,
+}) => {
+  const earlierInput = makeMsg('u-prev', 2, 'user', 'Earlier check completed.');
+  const liveInput = makeMsg('u-live', 4, 'user', 'Verify the scoring diagnostics.');
+  const liveReply = makeMsg(
+    'a-live',
+    5,
+    'assistant',
+    'Running scoring diagnostics across all buckets now.',
+    { isStreaming: true },
+  );
+
+  const items: CondensedTimelineItem[] = [
+    {
+      kind: 'updates',
+      id: 'updates-multi-live',
+      startSeq: 2,
+      endSeq: 4,
+      totalSectionCount: 2,
+      visibleUpdateCount: 2,
+      failureCount: 0,
+      recentSenders: [{ kind: 'agent', label: 'Spec PM', agentId: 'agent-spec-pm', count: 2 }],
+      otherSenderCount: 0,
+      firstTimestamp: '2026-12-15T07:00:02Z',
+      lastTimestamp: '2026-12-15T07:00:04Z',
+      liveSection: {
+        id: 'update-u-live',
+        inputMessageId: 'u-live',
+        startSeq: 4,
+        endSeq: 5,
+        sender: { kind: 'agent', label: 'Spec PM', agentId: 'agent-spec-pm' },
+        message: liveReply,
+      },
+    },
+  ];
+
+  const component = await mount(DaemonCondensedTimelineHost, {
+    props: {
+      customItems: items,
+      customGroupHeaders: {
+        '2:4': [
+          {
+            id: 'update-u-prev',
+            inputMessageId: 'u-prev',
+            startSeq: 2,
+            endSeq: 3,
+            kind: 'agent',
+            sender: { kind: 'agent', label: 'Spec PM', agentId: 'agent-spec-pm' },
+            preview: 'Earlier check completed.',
+            timestamp: '2026-12-15T07:00:02Z',
+            hasFailure: false,
+            hasReply: true,
+            replySurfaced: false,
+            isBookkeeping: false,
+            messageCount: 2,
+          },
+          {
+            id: 'update-u-live',
+            inputMessageId: 'u-live',
+            startSeq: 4,
+            endSeq: 4,
+            kind: 'agent',
+            sender: { kind: 'agent', label: 'Spec PM', agentId: 'agent-spec-pm' },
+            preview: 'Verify the scoring diagnostics.',
+            timestamp: '2026-12-15T07:00:04Z',
+            hasFailure: false,
+            hasReply: false,
+            replySurfaced: false,
+            isBookkeeping: false,
+            messageCount: 1,
+          },
+        ],
+      },
+      customGroupMessages: {
+        '2:3': [earlierInput],
+        '4:4': [liveInput],
+      },
+      isStreaming: true,
+    },
+  });
+
+  // 1. Open the 2-updates group: live reply stays visible under the collapsed live row.
+  await component.getByTestId('request-background-more-toggle').click();
+  await expect(
+    component.getByText('Running scoring diagnostics across all buckets now.'),
+  ).toBeVisible();
+
+  // 2. Expand the live row: both the trigger message and the live reply are visible together.
+  await component.getByTestId('request-background-toggle').nth(1).click();
+  await expect(
+    component.getByTestId('user-message-surface').getByText('Verify the scoring diagnostics.'),
+  ).toBeVisible();
+  await expect(
+    component.getByText('Running scoring diagnostics across all buckets now.'),
+  ).toBeVisible();
 });

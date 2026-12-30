@@ -25,11 +25,13 @@
 
   let {
     customItems,
+    customGroupHeaders,
     customGroupMessages,
     dividerAnchorId = null,
     isStreaming = false,
   }: {
     customItems?: CondensedTimelineItem[];
+    customGroupHeaders?: Record<string, CondensedGroupHeadersPage['sections']>;
     customGroupMessages?: Record<string, AgentMessage[]>;
     dividerAnchorId?: string | null;
     isStreaming?: boolean;
@@ -142,6 +144,18 @@
       options,
     ): Promise<CondensedGroupHeadersPage> => {
       headerCalls = [...headerCalls, { startSeq, endSeq, nextToken: options?.nextToken }];
+      const customKey = `${startSeq}:${endSeq}`;
+      if (customGroupHeaders?.[customKey]) {
+        return {
+          agentId,
+          startSeq,
+          endSeq,
+          sections: customGroupHeaders[customKey],
+          totalSections: customGroupHeaders[customKey].length,
+          nextToken: null,
+          prevToken: null,
+        };
+      }
       if (options?.nextToken === 'headers-page-2') {
         return {
           agentId,
