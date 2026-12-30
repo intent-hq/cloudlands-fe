@@ -15,14 +15,15 @@ async function openStatusPanel(page: Page) {
   return panel;
 }
 
-test('Shows host 1m / 5m / 15m load averages directly below CPU', async ({
-  mount,
-  page,
-}, testInfo) => {
+test('Shows Host CPU, Daemon CPU, and Load average in order', async ({ mount, page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await mount(DaemonStatusIndicator, scene('healthy'));
   const panel = await openStatusPanel(page);
 
+  const hostCpuRow = panel.getByText('Host CPU', { exact: true }).locator('..');
+  await expect(hostCpuRow).toContainText('24.6%');
+  const daemonCpuRow = panel.getByText('Daemon CPU', { exact: true }).locator('..');
+  await expect(daemonCpuRow).toContainText('3.2%');
   const loadRow = panel.getByText('Load average', { exact: true }).locator('..');
   await expect(loadRow).toContainText('1.42, 1.18, 0.95');
 
@@ -37,10 +38,12 @@ test('Shows host 1m / 5m / 15m load averages directly below CPU', async ({
     };
   });
   expect(geometry.overflowsX).toBe(false);
-  const cpuIndex = geometry.labels.indexOf('CPU');
+  const hostCpuIndex = geometry.labels.indexOf('Host CPU');
+  const daemonCpuIndex = geometry.labels.indexOf('Daemon CPU');
   const loadIndex = geometry.labels.indexOf('Load average');
-  expect(cpuIndex).toBeGreaterThanOrEqual(0);
-  expect(loadIndex).toBe(cpuIndex + 1);
+  expect(hostCpuIndex).toBeGreaterThanOrEqual(0);
+  expect(daemonCpuIndex).toBe(hostCpuIndex + 1);
+  expect(loadIndex).toBe(daemonCpuIndex + 1);
 
   await testInfo.attach('status-panel-load-average.png', {
     body: await panel.screenshot(),
@@ -48,7 +51,7 @@ test('Shows host 1m / 5m / 15m load averages directly below CPU', async ({
   });
 });
 
-test('Formats multi-digit load averages cleanly without overflow', async ({
+test('Formats saturated Host CPU and multi-digit load averages cleanly without overflow', async ({
   mount,
   page,
 }, testInfo) => {
@@ -56,6 +59,10 @@ test('Formats multi-digit load averages cleanly without overflow', async ({
   await mount(DaemonStatusIndicator, scene('high-load-average'));
   const panel = await openStatusPanel(page);
 
+  const hostCpuRow = panel.getByText('Host CPU', { exact: true }).locator('..');
+  await expect(hostCpuRow).toContainText('100.0%');
+  const daemonCpuRow = panel.getByText('Daemon CPU', { exact: true }).locator('..');
+  await expect(daemonCpuRow).toContainText('3.2%');
   const loadRow = panel.getByText('Load average', { exact: true }).locator('..');
   await expect(loadRow).toContainText('14.85, 12.40, 10.05');
   const overflowsX = await panel.evaluate((section) => section.scrollWidth > section.clientWidth);
@@ -67,7 +74,7 @@ test('Formats multi-digit load averages cleanly without overflow', async ({
   });
 });
 
-test('Hides Load average when the daemon omits it (Windows or older daemon)', async ({
+test('Hides Host CPU and Load average when the daemon omits them (older daemon)', async ({
   mount,
   page,
 }) => {
@@ -75,6 +82,7 @@ test('Hides Load average when the daemon omits it (Windows or older daemon)', as
   await mount(DaemonStatusIndicator, scene('agent-memory'));
   const panel = await openStatusPanel(page);
 
-  await expect(panel.getByText('CPU', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Daemon CPU', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Host CPU', { exact: true })).toHaveCount(0);
   await expect(panel.getByText('Load average', { exact: true })).toHaveCount(0);
 });

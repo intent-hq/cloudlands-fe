@@ -776,10 +776,20 @@
                     </div>
                   {/if}
 
-                  <!-- CPU (only when the daemon reports it) -->
+                  <!-- Whole-host CPU (0-100% across all cores; omitted until sampled or on older daemons) -->
+                  {#if $stats$.hostCpuPercent !== undefined}
+                    <div class="flex justify-between gap-2 text-xs whitespace-nowrap">
+                      <span class="text-subtle">{m.layout_daemonStatus_hostCpu_label()}</span>
+                      <span class="tabular-nums text-xs" aria-live="off"
+                        >{formatCpu($stats$.hostCpuPercent)}</span
+                      >
+                    </div>
+                  {/if}
+
+                  <!-- Daemon process CPU (only when the daemon reports it) -->
                   {#if $stats$.cpuPercent !== undefined}
                     <div class="flex justify-between gap-2 text-xs whitespace-nowrap">
-                      <span class="text-subtle">{m.layout_daemonStatus_cpu_label()}</span>
+                      <span class="text-subtle">{m.layout_daemonStatus_daemonCpu_label()}</span>
                       <span class="tabular-nums text-xs" aria-live="off"
                         >{formatCpu($stats$.cpuPercent)}</span
                       >
