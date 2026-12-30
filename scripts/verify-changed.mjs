@@ -163,6 +163,8 @@ const FULL_RISK_FILES = new Set([
 const SCRIPT_LANES = Object.freeze({
   check: 'svelte-check',
   'generate:build-config': 'main',
+  'build:main': 'main-runtime-imports',
+  'verify:main-runtime-imports': 'main-runtime-imports',
   'generate:ipc-channels': 'preload',
   'type-check': 'type-check-wrapper',
   'lint:workflows': 'workflows',
@@ -581,6 +583,23 @@ function importGraph(entries, root, readText, stopAt = new Set()) {
 
 const defaultReadText = (root) => (file) => readFileSync(resolve(root, file), 'utf8');
 
+const MAIN_ENTRY_POINT = 'src/main/index.ts';
+
+function mainImportedChanges(files, options = {}) {
+  const root = options.root ?? REPO_ROOT;
+  const candidates = files.filter(
+    (file) =>
+      file.startsWith('src/') &&
+      CODE_EXTENSIONS.has(extname(file)) &&
+      !file.endsWith('.svelte') &&
+      !UNIT_TEST_RE.test(file),
+  );
+  if (!candidates.length || !isSourceFile(MAIN_ENTRY_POINT, root)) return [];
+  const readText = options.readText ?? defaultReadText(root);
+  const reached = importGraph([MAIN_ENTRY_POINT], root, readText);
+  return candidates.filter((file) => reached.has(file));
+}
+
 // Changed files the harness every spec imports reaches, such as the src/test
 // helpers ct-test.ts re-exports. Like the harness, they select the full suite:
 // the CT walk does not follow the harness, or every spec would match.
@@ -815,6 +834,49 @@ function isRendererSource(file) {
   );
 }
 
+const MAIN_SHARED_EXACT_FILES = new Set([
+  'src/features/observability/event-storage.ts',
+  'src/features/observability/event-collector.ts',
+  'src/features/line-changes/line-changes.store.ts',
+  'src/features/agent/agent-context-registry.ts',
+  'src/features/agent/error-handler.ts',
+]);
+
+const MAIN_EXCLUDED_SERVICE_FILES = new Set([
+  'src/features/agent/agent.service.ts',
+  'src/features/accept-changes/background-git-actions.service.ts',
+  'src/features/agent/services/unified-agent-creator.ts',
+  'src/features/agent/services/batch-operations.service.ts',
+]);
+
+const MAIN_RUNTIME_IMPORT_INPUTS = new Set([
+  'scripts/fix-esm-imports.ts',
+  'scripts/verify-main-runtime-imports.mjs',
+  'scripts/generate-build-config.cjs',
+]);
+
+function isMainCompiledSharedSource(file) {
+  if (
+    file.endsWith('.svelte') ||
+    UNIT_TEST_RE.test(file) ||
+    file.includes('/__tests__/') ||
+    /^src\/features\/.*\/browser\//.test(file) ||
+    /^src\/features\/.*\.(?:client|store\.svelte)\.ts$/.test(file)
+  ) {
+    return false;
+  }
+  return (
+    file.startsWith('src/store/utils/') ||
+    file.startsWith('src/features/ipc/') ||
+    file.startsWith('src/features/mcp/') ||
+    file.startsWith('src/features/acp-official/') ||
+    file.startsWith('src/features/agent/agent-providers/') ||
+    (/^src\/features\/.*\.(?:ipc|service)\.ts$/.test(file) &&
+      !MAIN_EXCLUDED_SERVICE_FILES.has(file)) ||
+    MAIN_SHARED_EXACT_FILES.has(file)
+  );
+}
+
 function addBoundary(boundaries, file) {
   if (!file.startsWith('src/')) return;
   if (file.startsWith('src/shared/')) {
@@ -822,9 +884,16 @@ function addBoundary(boundaries, file) {
     boundaries.add('main');
     boundaries.add('preload');
   } else if (file.startsWith('src/preload/')) boundaries.add('preload');
-  else if (file.startsWith('src/main/') || /^src\/features\/[^/]+\/main\//.test(file)) {
+  else if (
+    file.startsWith('src/main/') ||
+    file.startsWith('src/store/main/') ||
+    /^src\/features\/[^/]+\/main\//.test(file)
+  ) {
     boundaries.add('main');
-  } else boundaries.add('renderer');
+  } else {
+    boundaries.add('renderer');
+    if (isMainCompiledSharedSource(file)) boundaries.add('main');
+  }
 }
 
 function command(id, label, args, lockKind = null) {
@@ -972,6 +1041,18 @@ const i18nStringsCheck = () =>
   ]);
 const deadCodeCheck = () =>
   command('knip', 'Dead code (knip, repo-wide)', ['run', 'lint:dead-code']);
+const mainRuntimeImportChecks = () => [
+  command('build-main', 'Build main process', ['run', 'build:main']),
+  {
+    ...command(
+      'verify-main-runtime-imports',
+      'Verify main process imports only runtime dependencies',
+      ['run', 'verify:main-runtime-imports'],
+    ),
+    requiresChecks: ['build-main'],
+  },
+];
+
 const uiInvariantsCheck = () =>
   command('vitest-ui-invariants', 'Vitest UI invariants (repo-wide ratchets)', [
     'run',
@@ -1134,7 +1215,7 @@ export const STATIC_CI_PARITY = Object.freeze({
       note: 'type-checks tsconfig.main.json without emitting dist/main',
     },
     'Verify main process imports only runtime dependencies': {
-      skip: 'reads the dist/main bundle that build:main emits; verify:static writes no build output',
+      skip: 'reads the dist/main bundle that build:main emits; verify:static writes no build output (run in verify:changed)',
     },
   }),
 });
@@ -1241,6 +1322,12 @@ export function createVerificationPlan(files, options = {}) {
       svelteCheck = true;
     }
   }
+  if (
+    !boundaries.has('main') &&
+    mainImportedChanges(files, { root, readText: options.readText }).length
+  ) {
+    boundaries.add('main');
+  }
 
   // Runs first, even when a later Vitest lane covers it: it takes seconds, and the
   // suite lane reported a stale allowlist entry ~29 minutes in (cloudlands-fe#5048).
@@ -1281,6 +1368,13 @@ export function createVerificationPlan(files, options = {}) {
   // failure, so a load-sensitive test timeout would otherwise hide a real type
   // error until it passed (cloudlands-fe#4115 needed three runs to see one).
   checks.push(...typeChecks(boundaries, svelteCheck));
+  if (
+    boundaries.has('main') ||
+    scriptLanes.has('main-runtime-imports') ||
+    files.some((file) => MAIN_RUNTIME_IMPORT_INPUTS.has(file))
+  ) {
+    checks.push(...mainRuntimeImportChecks());
+  }
   if (fullUnit)
     checks.push(
       command(
@@ -2096,10 +2190,19 @@ export async function runVerificationPlan(plan, root, options = {}) {
   // With keepGoing a failed check is recorded and the remaining checks still run,
   // so one attempt reports (and records) every failure instead of the first.
   const failures = [];
+  const failedCheckIds = new Set();
   let executed = 0;
   try {
     for (const check of plan.checks) {
       if (terminating) throw new Error('verification interrupted');
+      const blockedBy = (check.requiresChecks ?? []).find((id) => failedCheckIds.has(id));
+      if (blockedBy) {
+        failedCheckIds.add(check.id);
+        log(
+          `\n[verify:changed] ${check.label}: skipped (${blockedBy} failed; output would be stale)`,
+        );
+        continue;
+      }
       const invocation = attempt?.nextInvocation(check.id) ?? null;
       const execution = executionFor(check, selections, credits, attempt, invocation);
       if (execution.skip) {
@@ -2195,6 +2298,7 @@ export async function runVerificationPlan(plan, root, options = {}) {
             error.message = `${error.message}\n${where.join('\n')}`;
           throw error;
         }
+        failedCheckIds.add(check.id);
         failures.push({ check, error });
         log(
           `[verify:changed] ${error instanceof Error ? error.message : error}\n[verify:changed] --keep-going: continuing with the remaining checks`,
