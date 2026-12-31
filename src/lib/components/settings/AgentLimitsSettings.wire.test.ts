@@ -92,11 +92,9 @@ function listResponse() {
         description: '',
         category: 'agentFeatures',
         type: 'boolean',
-        // secretRequests (historic mock) and crossWorkspaceSearch default off.
-        defaultValue:
-          path !== 'agentFeatures.secretRequests' && path !== 'agentFeatures.crossWorkspaceSearch',
-        value:
-          path !== 'agentFeatures.secretRequests' && path !== 'agentFeatures.crossWorkspaceSearch',
+        // crossWorkspaceSearch defaults off; all other agentFeatures default on.
+        defaultValue: path !== 'agentFeatures.crossWorkspaceSearch',
+        value: path !== 'agentFeatures.crossWorkspaceSearch',
         origin: 'default',
       })),
       {

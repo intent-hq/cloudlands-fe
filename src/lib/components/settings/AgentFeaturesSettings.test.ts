@@ -208,11 +208,32 @@ describe('AgentFeaturesSettings', () => {
     expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
   });
 
+  it('defaults registered secret requests on and cross-workspace search off when values are null', async () => {
+    mocks.mockSettingsList.mockResolvedValue(
+      FEATURE_PATHS.map((path) =>
+        path === 'agentFeatures.secretRequests' || path === 'agentFeatures.crossWorkspaceSearch'
+          ? { path, value: null }
+          : { path, value: true },
+      ),
+    );
+
+    await renderReady();
+
+    const secretRequests = await screen.findByRole('switch', { name: 'Secret requests' });
+    const crossWorkspaceSearch = await screen.findByRole('switch', {
+      name: 'Cross-workspace search',
+    });
+    await waitFor(() => expect(secretRequests.getAttribute('aria-checked')).toBe('true'));
+    expect((secretRequests as HTMLButtonElement).disabled).toBe(false);
+    expect(crossWorkspaceSearch.getAttribute('aria-checked')).toBe('false');
+    expect((crossWorkspaceSearch as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('keeps secret requests unavailable while host command execution is off', async () => {
     mocks.mockSettingsList.mockResolvedValue(
       FEATURE_PATHS.map((path) => ({
         path,
-        value: path !== 'agentFeatures.hostExec' && path !== 'agentFeatures.secretRequests',
+        value: path !== 'agentFeatures.hostExec',
       })),
     );
 
@@ -221,6 +242,7 @@ describe('AgentFeaturesSettings', () => {
     const toggle = await screen.findByRole('switch', { name: 'Secret requests' });
     const hostExec = screen.getByRole('switch', { name: 'Host command execution' });
     await waitFor(() => expect(hostExec.getAttribute('aria-checked')).toBe('false'));
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
     expect((toggle as HTMLButtonElement).disabled).toBe(true);
     await fireEvent.click(toggle);
     expect(mocks.mockSettingsUpdate).not.toHaveBeenCalled();
@@ -230,6 +252,7 @@ describe('AgentFeaturesSettings', () => {
     ]);
     await fireEvent.click(hostExec);
     await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
   });
 
   it.each([true, false])('renders secret requests with daemon value %s', async (enabled) => {
