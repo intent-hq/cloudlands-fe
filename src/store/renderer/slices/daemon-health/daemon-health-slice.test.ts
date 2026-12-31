@@ -674,6 +674,7 @@ describe('daemonHealthReducer', () => {
         buildCommit: '0123456789abcdef',
         uptimeSeconds: 120,
         cpuPercent: 12.34,
+        hostCpuPercent: 74.5,
         loadAverage: { one: 1.42, five: 1.18, fifteen: 0.95 },
         memoryBytes: 104857600,
         workspacesDiskAvailableBytes: 453316378624,
@@ -710,6 +711,7 @@ describe('daemonHealthReducer', () => {
         protocolVersionText: CURRENT_PROTOCOL_VERSION,
         uptimeSeconds: 120,
         cpuPercent: 12.34,
+        hostCpuPercent: 74.5,
         loadAverage: { one: 1.42, five: 1.18, fifteen: 0.95 },
         memoryBytes: 104857600,
         workspacesDiskAvailableBytes: 453316378624,
@@ -743,6 +745,28 @@ describe('daemonHealthReducer', () => {
         machines: 2,
       });
       expect(poll({})?.remoteLinks).toBeUndefined();
+    });
+
+    it('copies valid hostCpuPercent and drops absent or malformed values', () => {
+      const poll = (extra: Record<string, unknown>) =>
+        daemonHealthReducer(
+          { ...initialState, polling: true },
+          systemStatusSuccess(
+            { ...collaboratorSystemStatusProjection, ...extra } as SystemStatusWirePayload,
+            '2026-12-30T09:30:00.000Z',
+            0,
+          ),
+        ).stats;
+      expect(poll({ hostCpuPercent: 0 })?.hostCpuPercent).toBe(0);
+      expect(Object.is(poll({ hostCpuPercent: -0 })?.hostCpuPercent, 0)).toBe(true);
+      expect(poll({ hostCpuPercent: 64.5 })?.hostCpuPercent).toBe(64.5);
+      expect(poll({ hostCpuPercent: 100 })?.hostCpuPercent).toBe(100);
+      expect(poll({})?.hostCpuPercent).toBeUndefined();
+      expect(poll({ hostCpuPercent: null })?.hostCpuPercent).toBeUndefined();
+      expect(poll({ hostCpuPercent: -0.1 })?.hostCpuPercent).toBeUndefined();
+      expect(poll({ hostCpuPercent: 100.1 })?.hostCpuPercent).toBeUndefined();
+      expect(poll({ hostCpuPercent: Number.NaN })?.hostCpuPercent).toBeUndefined();
+      expect(poll({ hostCpuPercent: Number.POSITIVE_INFINITY })?.hostCpuPercent).toBeUndefined();
     });
 
     it('copies valid loadAverage and drops absent or malformed values', () => {
@@ -847,6 +871,7 @@ describe('daemonHealthReducer', () => {
       expect(next.stats?.maxAgents).toBeUndefined();
       expect(next.stats?.uptimeSeconds).toBeUndefined();
       expect(next.stats?.cpuPercent).toBeUndefined();
+      expect(next.stats?.hostCpuPercent).toBeUndefined();
       expect(next.stats?.loadAverage).toBeUndefined();
       expect(next.stats?.memoryBytes).toBeUndefined();
       expect(next.stats?.workspacesDiskAvailableBytes).toBeUndefined();

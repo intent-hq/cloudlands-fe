@@ -26,6 +26,13 @@ function isValidLoadValue(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
+function parseHostCpuPercent(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) {
+    return undefined;
+  }
+  return value === 0 ? 0 : value;
+}
+
 function parseLoadAverage(value: unknown): DaemonLoadAverage | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const { one, five, fifteen } = value as Partial<DaemonLoadAverage>;
@@ -433,6 +440,7 @@ daemonHealthReducer.with(
       protocolVersionText: wirePayload.protocolVersion,
       uptimeSeconds: wirePayload.uptimeSeconds,
       cpuPercent: wirePayload.cpuPercent,
+      hostCpuPercent: parseHostCpuPercent(wirePayload.hostCpuPercent),
       loadAverage: parseLoadAverage(wirePayload.loadAverage),
       memoryBytes: wirePayload.memoryBytes,
       workspacesDiskAvailableBytes: wirePayload.workspacesDiskAvailableBytes,

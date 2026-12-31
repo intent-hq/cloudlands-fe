@@ -77,6 +77,8 @@ export interface SystemStatusWirePayload {
   uptimeSeconds?: number;
   /** Daemon process CPU usage in percent (sysinfo convention, may exceed 100%). May be missing on older daemons. */
   cpuPercent?: number;
+  /** Whole-host CPU usage across all cores in [0, 100]; omitted until sampled, on older daemons, and on collaborator projections. */
+  hostCpuPercent?: number;
   /** Host 1-, 5-, and 15-minute load averages; omitted on Windows, older daemons, and collaborator projections. */
   loadAverage?: DaemonLoadAverage;
   /** Daemon process resident memory (RSS) in bytes. May be missing on older daemons. */
@@ -302,6 +304,8 @@ export interface DaemonHealthStats {
   uptimeSeconds?: number;
   /** Daemon process CPU usage in percent (sysinfo convention, may exceed 100%). Optional for older daemons. */
   cpuPercent?: number;
+  /** Whole-host CPU usage across all cores in [0, 100]; omitted until sampled, on older daemons, and on collaborator projections. */
+  hostCpuPercent?: number;
   /** Host 1-, 5-, and 15-minute load averages; omitted on Windows, older daemons, and collaborator projections. */
   loadAverage?: DaemonLoadAverage;
   /** Daemon process resident memory (RSS) in bytes. Optional for older daemons. */

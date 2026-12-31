@@ -255,6 +255,8 @@ interface Scenario {
   remoteAgents?: boolean | 'labeled';
   /** `system.status.remoteLinks`; omitted models an older daemon. */
   remoteLinks?: { backends: number; machines: number };
+  /** `system.status.hostCpuPercent`; omitted models an older daemon or pre-delta sample. */
+  hostCpuPercent?: number;
   /** `system.status.loadAverage`; omitted models Windows or an older daemon. */
   loadAverage?: DaemonLoadAverage;
   /** Seed saved machines so the menu shows its Machines list. */
@@ -321,6 +323,7 @@ function setup({
   agentMemory = false,
   remoteAgents = false,
   remoteLinks,
+  hostCpuPercent,
   loadAverage,
   failures,
   machines = false,
@@ -353,6 +356,7 @@ function setup({
           {
             ...(agentMemory ? agentMemoryStatusPayload : statusPayload),
             ...(remoteLinks ? { remoteLinks } : {}),
+            ...(hostCpuPercent !== undefined ? { hostCpuPercent } : {}),
             ...(loadAverage ? { loadAverage } : {}),
           },
           lastSuccessAt(),
@@ -451,12 +455,16 @@ export const preview = definePreview<Record<string, never>>({
   states: {
     healthy: {
       props: {},
-      setup: setup({ loadAverage: { one: 1.42, five: 1.18, fifteen: 0.95 } }),
+      setup: setup({
+        hostCpuPercent: 24.6,
+        loadAverage: { one: 1.42, five: 1.18, fifteen: 0.95 },
+      }),
     },
     'high-load-average': {
       props: {},
       setup: setup({
         agentMemory: true,
+        hostCpuPercent: 100,
         loadAverage: { one: 14.85, five: 12.4, fifteen: 10.05 },
       }),
     },
