@@ -4,6 +4,19 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.507.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.506.1...v2.507.0) (2026-12-31)
+
+
+### 🚀 Features
+
+* **mcp:** add MCP 2026-07-28 OAuth hardening, event subscriptions UI, and elicitation prompts ([#6290](https://github.com/intent-hq/cloudlands-fe/issues/6290)) ([41d02de](https://github.com/intent-hq/cloudlands-fe/commit/41d02de3d6e7f442aa66ecf2e5a13028e71d1c1b))
+
+
+### 🐛 Bug Fixes
+
+* bump intentd sidecar to v0.11.576 ([#6296](https://github.com/intent-hq/cloudlands-fe/issues/6296)) ([e86a7e4](https://github.com/intent-hq/cloudlands-fe/commit/e86a7e4a750afdf8131eb30b869c68722a02ff64))
+* **settings:** default agentFeatures.secretRequests to on ([#6292](https://github.com/intent-hq/cloudlands-fe/issues/6292)) ([a141f9b](https://github.com/intent-hq/cloudlands-fe/commit/a141f9bc39e0b0887b6d9b8a3304b9d704fea6d6))
+
 ## [2.506.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.506.0...v2.506.1) (2026-12-31)
 
 
