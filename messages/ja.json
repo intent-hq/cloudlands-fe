@@ -10350,5 +10350,6 @@
   "chat_mcpElicitation_cancel_button": "キャンセル",
   "chat_mcpElicitation_selectOption_placeholder": "選択肢を選ぶ",
   "chat_mcpElicitation_requiredField_error": "必須項目をすべて入力してください。",
-  "chat_mcpElicitation_invalidNumber_error": "有効な数値を入力してください。"
+  "chat_mcpElicitation_invalidNumber_error": "有効な数値を入力してください。",
+  "chat_mcpElicitation_respondFailed_error": "応答を送信できませんでした。もう一度お試しください。"
 }

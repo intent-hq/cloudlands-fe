@@ -18,9 +18,15 @@ import type {
 
 export type McpEventsSnapshotStatus = 'loading' | 'ready' | 'failed';
 
+export interface McpElicitationResponseState {
+  status: 'submitting' | 'failed';
+  error?: string;
+}
+
 interface McpEventsWorkspaceState {
   subscriptions: Collection<McpEventSubscription, 'subscriptionId'>;
   elicitations: Collection<McpElicitationRequest, 'requestId'>;
+  elicitationResponses: Record<string, McpElicitationResponseState>;
   stale: boolean;
   snapshotStatus: McpEventsSnapshotStatus;
 }
@@ -32,6 +38,7 @@ export interface McpEventsState {
 const emptyMcpEventsWorkspaceState: McpEventsWorkspaceState = {
   subscriptions: createCollection<McpEventSubscription, 'subscriptionId'>('subscriptionId'),
   elicitations: createCollection<McpElicitationRequest, 'requestId'>('requestId'),
+  elicitationResponses: {},
   stale: false,
   snapshotStatus: 'loading',
 };
@@ -88,25 +95,66 @@ export const respondMcpElicitationRequested = createAction<
   ]
 >('mcpEvents/respondElicitationRequested');
 
+export const respondMcpElicitationFailed = createAction<
+  [workspaceId: string, requestId: string, error?: string]
+>('mcpEvents/respondElicitationFailed');
+
 // ── Reducer ──
 
 export const mcpEventsReducer = createReducer<McpEventsState>(initialState);
 
 mcpEventsReducer.with(
   mcpEventsUpdated,
-  (state, { payload: [workspaceId, subscriptions, elicitations, provisional] }) =>
-    setWorkspaceState(state, workspaceId, {
+  (state, { payload: [workspaceId, subscriptions, elicitations, provisional] }) => {
+    const prev = state.byWorkspaceId[workspaceId];
+    const activeIds = new Set(elicitations.map((req) => req.requestId));
+    const elicitationResponses: Record<string, McpElicitationResponseState> = {};
+    if (prev) {
+      for (const [requestId, responseState] of Object.entries(prev.elicitationResponses)) {
+        if (activeIds.has(requestId)) {
+          elicitationResponses[requestId] = responseState;
+        }
+      }
+    }
+    return setWorkspaceState(state, workspaceId, {
       subscriptions: createCollection<McpEventSubscription, 'subscriptionId'>(
         'subscriptionId',
         subscriptions,
       ),
       elicitations: createCollection<McpElicitationRequest, 'requestId'>('requestId', elicitations),
-      stale: provisional === true ? (state.byWorkspaceId[workspaceId]?.stale ?? false) : false,
-      snapshotStatus:
-        provisional === true
-          ? (state.byWorkspaceId[workspaceId]?.snapshotStatus ?? 'loading')
-          : 'ready',
-    }),
+      elicitationResponses,
+      stale: provisional === true ? (prev?.stale ?? false) : false,
+      snapshotStatus: provisional === true ? (prev?.snapshotStatus ?? 'loading') : 'ready',
+    });
+  },
+);
+
+mcpEventsReducer.with(
+  respondMcpElicitationRequested,
+  (state, { payload: [workspaceId, requestId] }) => {
+    const entry = state.byWorkspaceId[workspaceId] ?? emptyMcpEventsWorkspaceState;
+    return setWorkspaceState(state, workspaceId, {
+      ...entry,
+      elicitationResponses: {
+        ...entry.elicitationResponses,
+        [requestId]: { status: 'submitting' },
+      },
+    });
+  },
+);
+
+mcpEventsReducer.with(
+  respondMcpElicitationFailed,
+  (state, { payload: [workspaceId, requestId, error] }) => {
+    const entry = state.byWorkspaceId[workspaceId] ?? emptyMcpEventsWorkspaceState;
+    return setWorkspaceState(state, workspaceId, {
+      ...entry,
+      elicitationResponses: {
+        ...entry.elicitationResponses,
+        [requestId]: { status: 'failed', error },
+      },
+    });
+  },
 );
 
 mcpEventsReducer.with(mcpEventsSnapshotFailed, (state, { payload: [workspaceId] }) => {

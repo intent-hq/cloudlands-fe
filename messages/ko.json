@@ -10350,5 +10350,6 @@
   "chat_mcpElicitation_cancel_button": "취소",
   "chat_mcpElicitation_selectOption_placeholder": "옵션 선택",
   "chat_mcpElicitation_requiredField_error": "필수 항목을 모두 입력해 주세요.",
-  "chat_mcpElicitation_invalidNumber_error": "올바른 숫자를 입력해 주세요."
+  "chat_mcpElicitation_invalidNumber_error": "올바른 숫자를 입력해 주세요.",
+  "chat_mcpElicitation_respondFailed_error": "응답을 보낼 수 없습니다. 다시 시도해 주세요."
 }

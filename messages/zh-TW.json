@@ -10350,5 +10350,6 @@
   "chat_mcpElicitation_cancel_button": "取消",
   "chat_mcpElicitation_selectOption_placeholder": "請選擇一項",
   "chat_mcpElicitation_requiredField_error": "請填寫所有必填項目。",
-  "chat_mcpElicitation_invalidNumber_error": "請輸入有效的數字。"
+  "chat_mcpElicitation_invalidNumber_error": "請輸入有效的數字。",
+  "chat_mcpElicitation_respondFailed_error": "無法傳送您的回覆。請重試。"
 }

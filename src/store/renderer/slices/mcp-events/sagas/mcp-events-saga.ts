@@ -32,6 +32,7 @@ import {
   mcpEventsSubscribeRequested,
   mcpEventsUnsubscribeRequested,
   mcpEventsUpdated,
+  respondMcpElicitationFailed,
   respondMcpElicitationRequested,
 } from '../mcp-events-slice';
 import { takeSingleFlightInContext } from '../../../utils/context-saga-effects';
@@ -66,12 +67,42 @@ interface SubscriptionLease {
   cancelled: boolean;
 }
 
+interface BufferedLiveEvent {
+  type: string;
+  data: unknown;
+}
+
 interface ActiveWorkspace {
   count: number;
   generation: number;
   lease?: SubscriptionLease;
   subscriptions: McpEventSubscription[];
   elicitations: McpElicitationRequest[];
+  refetchInFlight: boolean;
+  pendingEvents: BufferedLiveEvent[];
+}
+
+function applyLiveEvent(
+  target: { subscriptions: McpEventSubscription[]; elicitations: McpElicitationRequest[] },
+  eventType: string,
+  data: unknown,
+): void {
+  if (eventType === 'mcp.events:subscription-changed') {
+    target.subscriptions = foldMcpEventSubscriptionChanged(
+      target.subscriptions,
+      (data ?? {}) as McpEventChangedData,
+    );
+  } else if (eventType === 'mcp.elicitation:requested') {
+    target.elicitations = foldMcpElicitationRequested(
+      target.elicitations,
+      (data ?? {}) as McpElicitationRequestedData,
+    );
+  } else if (eventType === 'mcp.elicitation:resolved') {
+    target.elicitations = foldMcpElicitationResolved(
+      target.elicitations,
+      (data ?? {}) as McpElicitationResolvedData,
+    );
+  }
 }
 
 interface TransportRuntime {
@@ -188,11 +219,20 @@ function* refetchWorkspace(
   const entry = active.get(workspaceId);
   if (!entry) return;
   const generation = entry.generation;
+  entry.pendingEvents = [];
+  entry.refetchInFlight = true;
   try {
     const snapshot = yield* call(fetchWorkspaceSnapshot, workspaceId);
     if (active.get(workspaceId) === entry && entry.generation === generation) {
-      entry.subscriptions = snapshot.subscriptions;
-      entry.elicitations = snapshot.elicitations;
+      const merged = {
+        subscriptions: snapshot.subscriptions,
+        elicitations: snapshot.elicitations,
+      };
+      for (const buffered of entry.pendingEvents) {
+        applyLiveEvent(merged, buffered.type, buffered.data);
+      }
+      entry.subscriptions = merged.subscriptions;
+      entry.elicitations = merged.elicitations;
       yield* put(mcpEventsUpdated(workspaceId, entry.subscriptions, entry.elicitations));
     }
   } catch (error) {
@@ -200,6 +240,11 @@ function* refetchWorkspace(
     if (active.get(workspaceId) === entry && entry.generation === generation) {
       yield* put(mcpEventsUpdated(workspaceId, entry.subscriptions, entry.elicitations, true));
       yield* put(mcpEventsSnapshotFailed(workspaceId));
+    }
+  } finally {
+    if (entry.generation === generation) {
+      entry.refetchInFlight = false;
+      entry.pendingEvents = [];
     }
   }
 }
@@ -254,6 +299,8 @@ function* handleSubscribe(
     generation: 0,
     subscriptions: retainedSubs,
     elicitations: retainedElicitations,
+    refetchInFlight: false,
+    pendingEvents: [],
   };
   active.set(workspaceId, entry);
   yield* call(subscribeActiveWorkspace, active, workspaceId, entry);
@@ -287,21 +334,9 @@ function* handleNotification(
   const subscriptionId = entry.lease?.subscriptionId;
   if (subscriptionId && params?.subscriptionId && params.subscriptionId !== subscriptionId) return;
 
-  if (event.type === 'mcp.events:subscription-changed') {
-    entry.subscriptions = foldMcpEventSubscriptionChanged(
-      entry.subscriptions,
-      (event.data ?? {}) as McpEventChangedData,
-    );
-  } else if (event.type === 'mcp.elicitation:requested') {
-    entry.elicitations = foldMcpElicitationRequested(
-      entry.elicitations,
-      (event.data ?? {}) as McpElicitationRequestedData,
-    );
-  } else if (event.type === 'mcp.elicitation:resolved') {
-    entry.elicitations = foldMcpElicitationResolved(
-      entry.elicitations,
-      (event.data ?? {}) as McpElicitationResolvedData,
-    );
+  applyLiveEvent(entry, event.type, event.data);
+  if (entry.refetchInFlight) {
+    entry.pendingEvents.push({ type: event.type, data: event.data });
   }
   yield* put(mcpEventsUpdated(event.workspaceId, entry.subscriptions, entry.elicitations, true));
 }
@@ -325,6 +360,8 @@ function* respondElicitationWorker(
     yield* call(respondToMcpElicitation, workspaceId, requestId, elicitationAction, content);
   } catch (error) {
     logger.error('mcp.elicitation.respond failed', { workspaceId, requestId, error });
+    const message = error instanceof Error && error.message ? error.message : undefined;
+    yield* put(respondMcpElicitationFailed(workspaceId, requestId, message));
   }
 }
 

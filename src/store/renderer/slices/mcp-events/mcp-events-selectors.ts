@@ -7,7 +7,7 @@ import type {
   McpElicitationRequest,
   McpEventSubscription,
 } from '$features/mcp-events/mcp-events-service';
-import type { McpEventsSnapshotStatus } from './mcp-events-slice';
+import type { McpElicitationResponseState, McpEventsSnapshotStatus } from './mcp-events-slice';
 
 export const selectMcpEventSubscriptions = store.createSelector(
   (state, workspaceId: string): McpEventSubscription[] => {
@@ -42,4 +42,11 @@ export const selectAgentMcpElicitations = store.createSelector(
     selectWorkspaceMcpElicitations
       .select(state, workspaceId)
       .filter((row) => row.agentId === agentId),
+);
+
+export const selectMcpElicitationResponseState = store.createSelector(
+  (state, workspaceId: string, requestId: string): McpElicitationResponseState | null => {
+    if (!workspaceId || !requestId) return null;
+    return state.mcpEvents?.byWorkspaceId?.[workspaceId]?.elicitationResponses?.[requestId] ?? null;
+  },
 );

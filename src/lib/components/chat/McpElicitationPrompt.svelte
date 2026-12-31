@@ -15,7 +15,10 @@
     McpElicitationRequest,
     McpElicitationSchemaProperty,
   } from '$features/mcp-events/mcp-events-service';
-  import { selectAgentMcpElicitations } from '$store/renderer/slices/mcp-events/mcp-events-selectors';
+  import {
+    selectAgentMcpElicitations,
+    selectMcpElicitationResponseState,
+  } from '$store/renderer/slices/mcp-events/mcp-events-selectors';
   import {
     mcpEventsSubscribeRequested,
     mcpEventsUnsubscribeRequested,
@@ -64,10 +67,26 @@
     previewElicitation !== undefined ? previewElicitation : ($liveElicitations$[0] ?? null),
   );
 
+  const activeRequestIdStore = writable('');
+  $effect(() => {
+    activeRequestIdStore.set(activeElicitation?.requestId ?? '');
+  });
+  const responseState$ = selectMcpElicitationResponseState(workspaceIdStore, activeRequestIdStore);
+
+  const isSubmitting = $derived(
+    previewElicitation !== undefined ? false : $responseState$?.status === 'submitting',
+  );
+  const responseError = $derived.by((): string | null => {
+    if (previewElicitation !== undefined) return null;
+    if ($responseState$?.status !== 'failed') return null;
+    return $responseState$.error || m.chat_mcpElicitation_respondFailed_error();
+  });
+
   let formValues = $state<Record<string, string | boolean>>({});
   let validationError = $state<string | null>(null);
-  let submittingRequestId = $state<string | null>(null);
   let initializedRequestId = $state<string | null>(null);
+
+  const displayError = $derived(validationError ?? responseError);
 
   const schemaEntries = $derived.by((): Array<[string, McpElicitationSchemaProperty]> => {
     const props = activeElicitation?.requestedSchema?.properties;
@@ -81,13 +100,11 @@
     const req = activeElicitation;
     if (!req) {
       initializedRequestId = null;
-      submittingRequestId = null;
       validationError = null;
       return;
     }
     if (req.requestId === initializedRequestId) return;
     initializedRequestId = req.requestId;
-    submittingRequestId = null;
     validationError = null;
     const next: Record<string, string | boolean> = {};
     for (const [key, prop] of Object.entries(req.requestedSchema?.properties ?? {})) {
@@ -131,12 +148,10 @@
 
   function sendResponse(action: McpElicitationAction, content?: Record<string, unknown>) {
     const req = activeElicitation;
-    if (!req || submittingRequestId === req.requestId) return;
-    submittingRequestId = req.requestId;
+    if (!req || isSubmitting) return;
     validationError = null;
     if (onPreviewRespond) {
       onPreviewRespond(action, content);
-      submittingRequestId = null;
       return;
     }
     appStore.dispatch(
@@ -189,7 +204,6 @@
 </script>
 
 {#if activeElicitation}
-  {@const isSubmitting = submittingRequestId === activeElicitation.requestId}
   <section
     class="mb-2 min-w-0 max-w-full rounded-lg border border-border bg-card px-4 py-3 shadow-sm"
     aria-label={m.chat_mcpElicitation_region_ariaLabel()}
@@ -289,9 +303,9 @@
           {/if}
         {/each}
 
-        {#if validationError}
+        {#if displayError}
           <p class="type-caption text-danger" role="alert" data-testid="mcp-elicitation-error">
-            {validationError}
+            {displayError}
           </p>
         {/if}
 
@@ -349,6 +363,11 @@
               {m.chat_mcpElicitation_openLink_button()}
             </Button>
           </div>
+        {/if}
+        {#if displayError}
+          <p class="type-caption text-danger" role="alert" data-testid="mcp-elicitation-error">
+            {displayError}
+          </p>
         {/if}
         <div class="flex flex-wrap items-center justify-end gap-2">
           <Button

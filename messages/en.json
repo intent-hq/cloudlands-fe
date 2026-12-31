@@ -10350,5 +10350,6 @@
   "chat_mcpElicitation_cancel_button": "Cancel",
   "chat_mcpElicitation_selectOption_placeholder": "Select an option",
   "chat_mcpElicitation_requiredField_error": "Fill in all required fields.",
-  "chat_mcpElicitation_invalidNumber_error": "Enter a valid number."
+  "chat_mcpElicitation_invalidNumber_error": "Enter a valid number.",
+  "chat_mcpElicitation_respondFailed_error": "Could not send your response. Try again."
 }

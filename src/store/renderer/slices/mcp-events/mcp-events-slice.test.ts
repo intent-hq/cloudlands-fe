@@ -14,10 +14,13 @@ import {
   mcpEventsReducer,
   mcpEventsSnapshotFailed,
   mcpEventsUpdated,
+  respondMcpElicitationFailed,
+  respondMcpElicitationRequested,
 } from './mcp-events-slice';
 import {
   selectAgentMcpElicitations,
   selectAgentMcpEventSubscriptions,
+  selectMcpElicitationResponseState,
   selectMcpEventsSnapshotStatus,
 } from './mcp-events-selectors';
 import { removeWorkspaceEntity } from '../workspace/workspace-slice';
@@ -120,5 +123,34 @@ describe('mcpEventsReducer & folds', () => {
     await expect(listMcpEventSubscriptions('ws-1')).resolves.toEqual([]);
     backendRequestMock.mockRejectedValueOnce({ code: -32601, message: 'Method not found' });
     await expect(listMcpElicitations('ws-1')).resolves.toEqual([]);
+  });
+
+  it('tracks elicitation response submitting, failure, retry, and cleanup on resolution', () => {
+    const req = makeElicitation({ requestId: 'req-1' });
+    let state = mcpEventsReducer(initialState, mcpEventsUpdated('ws-1', [], [req]));
+    const asRoot = (s: typeof state) =>
+      ({ mcpEvents: s }) as Parameters<typeof selectMcpElicitationResponseState.select>[0];
+
+    state = mcpEventsReducer(state, respondMcpElicitationRequested('ws-1', 'req-1', 'accept'));
+    expect(selectMcpElicitationResponseState.select(asRoot(state), 'ws-1', 'req-1')).toEqual({
+      status: 'submitting',
+    });
+
+    state = mcpEventsReducer(state, respondMcpElicitationFailed('ws-1', 'req-1', 'network lost'));
+    expect(selectMcpElicitationResponseState.select(asRoot(state), 'ws-1', 'req-1')).toEqual({
+      status: 'failed',
+      error: 'network lost',
+    });
+
+    // A refetch returning the same still-pending request keeps the retryable failure state.
+    state = mcpEventsReducer(state, mcpEventsUpdated('ws-1', [], [req]));
+    expect(selectMcpElicitationResponseState.select(asRoot(state), 'ws-1', 'req-1')).toEqual({
+      status: 'failed',
+      error: 'network lost',
+    });
+
+    // Once resolved and removed from the active list, its response state is pruned.
+    state = mcpEventsReducer(state, mcpEventsUpdated('ws-1', [], []));
+    expect(selectMcpElicitationResponseState.select(asRoot(state), 'ws-1', 'req-1')).toBeNull();
   });
 });
