@@ -51,6 +51,7 @@ export const inputMetadata = parseUiComponentMetadata({
     'src/lib/components/chat/AgentCard.svelte',
     'src/lib/components/chat/AssistantThreadTitle.svelte',
     'src/lib/components/chat/ChatMessageNavigator.svelte',
+    'src/lib/components/chat/McpElicitationPrompt.svelte',
     'src/lib/components/chat/TaskProgressControl.svelte',
     'src/lib/components/chat/input/ContextPickerButton.svelte',
     'src/lib/components/chat/input/SimpleRichInput.svelte',

@@ -242,6 +242,10 @@ function mockBackendMethodResult(method: string, params?: Record<string, unknown
   // Other empty-safe reads hit during workspace open (audit, monorepo#2605).
   if (method === 'agent.listActive') return { streams: [] };
   if (method === 'prMonitor.list') return { monitors: [] };
+  if (method === 'mcp.events.list') return { subscriptions: [] };
+  if (method === 'mcp.events.cancel') return { cancelled: true };
+  if (method === 'mcp.elicitation.list') return { elicitations: [] };
+  if (method === 'mcp.elicitation.respond') return { ok: true };
   if (method === 'gitRoot.list') return { gitRoots: [] };
   // §5.9 file.tree returns a bare array.
   if (method === 'file.tree') return [];

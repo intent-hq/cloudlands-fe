@@ -118,6 +118,7 @@ describe('B2 caller metadata regression', () => {
         'src/lib/component-catalog/ChatPolishGeometryControls.svelte',
         'src/lib/component-catalog/renderers/BasicCatalogPreview.svelte',
         'src/lib/component-catalog/renderers/FieldPreviewCell.svelte',
+        'src/lib/components/chat/McpElicitationPrompt.svelte',
         'src/lib/components/debug/DebugPanel.svelte',
         'src/lib/components/patterns/settings/SettingsControl.svelte',
         'src/lib/components/patterns/settings/custom-controls.ts',

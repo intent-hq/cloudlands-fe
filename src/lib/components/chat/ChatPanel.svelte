@@ -456,6 +456,7 @@
   import { selectGitRead } from '$store/renderer/slices/git/git-selectors';
   import QueuedMessageList from './QueuedMessageList.svelte';
   import EventSubscriptionsCard from './EventSubscriptionsCard.svelte';
+  import McpElicitationPrompt from './McpElicitationPrompt.svelte';
   import {
     deriveTaskProgressFromNativePlan,
     selectNativeExecutionPlan,
@@ -11566,6 +11567,13 @@
                   onRevealQuestions={revealTrayQuestions}
                   bind:visible={hasVisibleTranscriptUtility}
                 />
+              </div>
+            {/key}
+          {/if}
+          {#if workspace?.id && !isRetiredSession}
+            {#key `${resolvedWorkspaceId}::${agentId}`}
+              <div class:regular-chat-content-inset={!isChiefWorkspace}>
+                <McpElicitationPrompt workspaceId={resolvedWorkspaceId} {agentId} {isActive} />
               </div>
             {/key}
           {/if}

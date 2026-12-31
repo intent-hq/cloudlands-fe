@@ -960,6 +960,12 @@ const labelGenerators: Record<string, LabelGenerator> = {
 
   'mcp.servers:status-changed': () => m.events_activity_mcpStatusChanged_label(),
 
+  'mcp.events:subscription-changed': () => m.events_activity_mcpEventSubscriptionChanged_label(),
+
+  'mcp.elicitation:requested': () => m.events_activity_mcpElicitationRequested_label(),
+
+  'mcp.elicitation:resolved': () => m.events_activity_mcpElicitationResolved_label(),
+
   'github:auth-changed': (event) => {
     const data = event.data as any;
     const status = data?.status;

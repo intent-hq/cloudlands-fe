@@ -10,6 +10,7 @@
   } from '$store/renderer/slices/pr-monitor/pr-monitor-slice';
   import AgentSubscriptions from './AgentSubscriptions.svelte';
   import BackgroundHooksRow from './BackgroundHooksRow.svelte';
+  import McpEventSubscriptionsRow from './McpEventSubscriptionsRow.svelte';
   import MonitoredScriptsRow from './MonitoredScriptsRow.svelte';
   import AgentWorkersRow from './AgentWorkersRow.svelte';
   import {
@@ -76,6 +77,10 @@
     selectBackgroundHooks,
     selectBackgroundHooksSnapshotStatus,
   } from '$store/renderer/slices/background-hooks/background-hooks-selectors';
+  import {
+    selectMcpEventSubscriptions,
+    selectMcpEventsSnapshotStatus,
+  } from '$store/renderer/slices/mcp-events/mcp-events-selectors';
   import {
     selectAgentReviewMonitors,
     selectPrMonitorsSnapshotStatus,
@@ -172,8 +177,10 @@
   }: Props = $props();
   const grouped = $derived(condensed || tray);
   let hooksVisible = $state(false);
+  let mcpEventsVisible = $state(false);
   let prsVisible = $state(false);
   let hookCount = $state(0);
+  let mcpEventCount = $state(0);
   let prCount = $state(0);
   let isCollapsed = $state(true);
   let desiredCollapsed = $state(true);
@@ -220,8 +227,11 @@
   });
   const hooks$ = selectBackgroundHooks(workspaceIdStore);
   const hooksStatus$ = selectBackgroundHooksSnapshotStatus(workspaceIdStore);
+  const mcpEvents$ = selectMcpEventSubscriptions(workspaceIdStore);
+  const mcpEventsStatus$ = selectMcpEventsSnapshotStatus(workspaceIdStore);
   const prsStatus$ = selectPrMonitorsSnapshotStatus(workspaceIdStore);
   const hooksFailed = $derived(!isolatedPreview && isActive && $hooksStatus$ === 'failed');
+  const mcpEventsFailed = $derived(!isolatedPreview && isActive && $mcpEventsStatus$ === 'failed');
   const prsFailed = $derived(!isolatedPreview && isActive && $prsStatus$ === 'failed');
   const scriptMonitors$ = selectAgentScriptMonitors(workspaceIdStore, agentIdStore);
   const scriptCount = $derived($scriptMonitors$.filter((row) => row.state === 'active').length);
@@ -237,7 +247,8 @@
   const workersFailed = $derived(!isolatedPreview && isActive && $workerEntry$.status === 'failed');
   // The full transcript card reports load failures inside each row.
   const needsAttention = $derived(
-    grouped && (attention || scriptsFailed || workersFailed || hooksFailed || prsFailed),
+    grouped &&
+      (attention || scriptsFailed || workersFailed || hooksFailed || mcpEventsFailed || prsFailed),
   );
   // A truncated view with no rows left still needs its "may not be listed" note.
   const workersTruncated = $derived(
@@ -259,12 +270,25 @@
         ownerAgentId === agentId && (hookState === 'scheduled' || hookState === 'running'),
     ),
   );
+  const storedMcpEvents = $derived(
+    $mcpEvents$.filter(
+      ({ agentId: ownerAgentId, state: subState }) =>
+        ownerAgentId === agentId && subState === 'active',
+    ),
+  );
   const storedHookCount = $derived(storedHooks.length);
+  const storedMcpEventCount = $derived(storedMcpEvents.length);
   const storedPrCount = $derived($monitors$.filter((monitor) => monitor.state === 'active').length);
   const hasHooks = $derived(storedHookCount > 0 || ((grouped || !isCollapsed) && hooksVisible));
+  const hasMcpEvents = $derived(
+    storedMcpEventCount > 0 || ((grouped || !isCollapsed) && mcpEventsVisible),
+  );
   const hasPrs = $derived(storedPrCount > 0 || ((grouped || !isCollapsed) && prsVisible));
   const effectiveHookCount = $derived(
     storedHookCount > 0 ? storedHookCount : isCollapsed ? 0 : hookCount,
+  );
+  const effectiveMcpEventCount = $derived(
+    storedMcpEventCount > 0 ? storedMcpEventCount : isCollapsed ? 0 : mcpEventCount,
   );
   const effectivePrCount = $derived(storedPrCount > 0 ? storedPrCount : isCollapsed ? 0 : prCount);
   const storedParticipantAvatarItems = $derived(
@@ -281,7 +305,12 @@
   const hasEventSubscriptions = $derived(
     isolatedPreview
       ? isolatedPreview.count > 0
-      : $agentSubscriptionLane$.visible || hasHooks || hasPrs || hasScripts || hasWorkers,
+      : $agentSubscriptionLane$.visible ||
+          hasHooks ||
+          hasMcpEvents ||
+          hasPrs ||
+          hasScripts ||
+          hasWorkers,
   );
   const hasProposals = $derived(tray && proposals.length > 0);
   const waitingProposalCount = $derived(proposals.filter((p) => !p.dismissed).length);
@@ -298,6 +327,7 @@
       ? isolatedPreview.count
       : $agentSubscriptionLane$.count +
           effectiveHookCount +
+          effectiveMcpEventCount +
           effectivePrCount +
           scriptCount +
           workerCount,
@@ -305,8 +335,14 @@
   const visibleSectionCount = $derived(
     isolatedPreview
       ? 1
-      : [$agentSubscriptionLane$.visible, hasHooks, hasPrs, hasScripts, hasWorkers].filter(Boolean)
-          .length,
+      : [
+          $agentSubscriptionLane$.visible,
+          hasHooks,
+          hasMcpEvents,
+          hasPrs,
+          hasScripts,
+          hasWorkers,
+        ].filter(Boolean).length,
   );
   const isSingleEvent = $derived(
     !grouped && hasEventSubscriptions && visibleSectionCount === 1 && totalCount === 1,
@@ -319,6 +355,7 @@
         (!isolatedPreview &&
           $agentSubscriptionLane$.visible &&
           !hasHooks &&
+          !hasMcpEvents &&
           !hasPrs &&
           !hasScripts &&
           !hasWorkers)),
@@ -450,6 +487,19 @@
           m.chat_watchTray_hooksTitle_many,
         ),
         content: hookRows,
+      },
+      {
+        id: 'mcp-events',
+        label: m.chat_watchTray_mcpEvents_label(),
+        count: countLabel(storedMcpEventCount || mcpEventCount),
+        attention: mcpEventsFailed || storedMcpEvents.some((sub) => !!sub.lastError),
+        visible: hasMcpEvents || mcpEventsFailed,
+        title: titleFor(
+          storedMcpEventCount || mcpEventCount,
+          m.chat_watchTray_mcpEventsTitle_one,
+          m.chat_watchTray_mcpEventsTitle_many,
+        ),
+        content: mcpEventRows,
       },
       {
         id: 'scripts',
@@ -676,6 +726,19 @@
         bind:count={hookCount}
       />
     </div>
+    <div
+      class={isSingleEvent ? '' : 'border-t border-border'}
+      class:hidden={!mcpEventsVisible}
+      data-testid="event-subscriptions-mcp-events"
+    >
+      <McpEventSubscriptionsRow
+        {workspaceId}
+        {agentId}
+        embedded
+        bind:visible={mcpEventsVisible}
+        bind:count={mcpEventCount}
+      />
+    </div>
     {#if hasScripts}
       <div
         class={isSingleEvent ? '' : 'border-t border-border'}
@@ -727,6 +790,17 @@
     pills
     bind:visible={hooksVisible}
     bind:count={hookCount}
+  />
+{/snippet}
+{#snippet mcpEventRows()}
+  <McpEventSubscriptionsRow
+    {workspaceId}
+    {agentId}
+    {isActive}
+    embedded
+    pills
+    bind:visible={mcpEventsVisible}
+    bind:count={mcpEventCount}
   />
 {/snippet}
 {#snippet scriptRows()}

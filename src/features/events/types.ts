@@ -222,6 +222,9 @@ export const WorkspaceEventType = {
 
   // MCP events
   McpNotification: 'mcp:notification',
+  McpEventSubscriptionChanged: 'mcp.events:subscription-changed',
+  McpElicitationRequested: 'mcp.elicitation:requested',
+  McpElicitationResolved: 'mcp.elicitation:resolved',
 } as const;
 
 export type WorkspaceEventType = (typeof WorkspaceEventType)[keyof typeof WorkspaceEventType];

@@ -98,6 +98,7 @@ describe('renderer app saga registry', () => {
       'setupPromptSaga',
       'setupScriptsSaga',
       'backgroundHooksSaga',
+      'mcpEventsSaga',
       'hostOwnerServicesSaga',
       'dockConversationSaga',
       'themeSaga',

@@ -2210,7 +2210,11 @@ export function setupSystemIPC() {
           };
         }
         const { initiateMcpOAuth } = await import('../../mcp/main/mcp-oauth');
-        const result = await initiateMcpOAuth(validated.serverId, record.url);
+        const result = validated.requiredScopes?.length
+          ? await initiateMcpOAuth(validated.serverId, record.url, {
+              requiredScopes: validated.requiredScopes,
+            })
+          : await initiateMcpOAuth(validated.serverId, record.url);
         return { success: true, data: result };
       },
       USER_MCP_CHANNELS.AUTHENTICATE,

@@ -27,6 +27,7 @@ interface OAuthServerMetadata {
   code_challenge_methods_supported?: string[];
   token_endpoint_auth_methods_supported?: string[];
   authorization_response_iss_parameter_supported?: boolean;
+  client_id_metadata_document_supported?: boolean;
 }
 
 interface OAuthClient {
@@ -43,6 +44,15 @@ interface OAuthTokens {
   client_id: string;
   client_secret?: string;
   scope?: string;
+  issuer?: string;
+  resource?: string;
+}
+
+export interface InitiateMcpOAuthOptions {
+  /** Additional scopes required by a step-up `insufficient_scope` challenge. */
+  requiredScopes?: string[];
+  /** HTTPS Client ID Metadata Document URL when the user/app hosts one (MCP 2026-07-28). */
+  clientIdMetadataUrl?: string;
 }
 
 type CallbackServer = LoopbackCallbackServer;
@@ -53,6 +63,11 @@ export interface InitiateOAuthResult {
 }
 
 const tokenStore = new Map<string, OAuthTokens>();
+/** Client registrations bound to `(serverId, issuer)` so an AS switch never reuses credentials. */
+const clientRegistrationCache = new Map<
+  string,
+  { issuer: string; redirectUri: string; client: OAuthClient }
+>();
 
 function requestSignal(): AbortSignal {
   return AbortSignal.timeout(REQUEST_TIMEOUT_MS);
@@ -69,6 +84,63 @@ function codeChallenge(verifier: string): string {
 function resourceMetadataFromChallenge(header: string | null): string | null {
   const match = header?.match(/\bresource_metadata\s*=\s*"([^"]+)"/i);
   return match?.[1] ?? null;
+}
+
+function scopeFromChallenge(header: string | null): string[] {
+  const match = header?.match(/\bscope\s*=\s*"([^"]+)"/i);
+  if (!match?.[1]) return [];
+  return match[1]
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function validateClientIdMetadataUrl(value: string): string {
+  const url = requireHttpsUrl(value, 'client ID metadata document');
+  if (url.pathname === '/' || url.search || url.hash) {
+    throw new Error(
+      // i18n-ignore (OAuth protocol diagnostic)
+      'The OAuth client ID metadata URL must have a non-root path without query or fragment.',
+    );
+  }
+  return url.toString();
+}
+
+function resolveRequestedScope(params: {
+  serverId: string;
+  issuer: string;
+  challengeScopes: string[];
+  requiredScopes?: string[];
+  resourceScopes?: string[];
+  serverScopes?: string[];
+}): string | undefined {
+  const ordered: string[] = [];
+  const add = (scope: string) => {
+    const trimmed = scope.trim();
+    if (trimmed && !ordered.includes(trimmed)) ordered.push(trimmed);
+  };
+
+  // Step-up authorization preserves existing scopes granted by the SAME issuer.
+  const existing = tokenStore.get(params.serverId);
+  const steppingUp = (params.requiredScopes?.length ?? 0) > 0 || params.challengeScopes.length > 0;
+  if (steppingUp && existing?.scope && existing.issuer === params.issuer) {
+    for (const scope of existing.scope.split(/\s+/)) add(scope);
+  }
+
+  for (const scope of params.requiredScopes ?? []) add(scope);
+  for (const scope of params.challengeScopes) add(scope);
+
+  if (ordered.length === 0) {
+    for (const scope of params.resourceScopes ?? params.serverScopes ?? []) add(scope);
+  }
+
+  // Request `offline_access` for refresh tokens when advertised as supported.
+  const advertised = params.serverScopes ?? params.resourceScopes ?? [];
+  if (ordered.length > 0 && advertised.includes('offline_access')) {
+    add('offline_access');
+  }
+
+  return ordered.length > 0 ? ordered.join(' ') : undefined;
 }
 
 function protectedResourceWellKnown(serverUrl: string): string {
@@ -122,7 +194,9 @@ async function fetchJson<T>(url: string): Promise<{ response: Response; value?: 
   return { response, value: (await response.json()) as T };
 }
 
-async function discoverProtectedResource(serverUrl: string): Promise<ProtectedResourceMetadata> {
+async function discoverProtectedResource(
+  serverUrl: string,
+): Promise<{ metadata: ProtectedResourceMetadata; challengeScopes: string[] }> {
   const resourceUrl = requireHttpsUrl(serverUrl, 'protected resource').toString();
   const challenge = await fetch(resourceUrl, {
     method: 'POST',
@@ -130,7 +204,9 @@ async function discoverProtectedResource(serverUrl: string): Promise<ProtectedRe
     redirect: 'error',
     signal: requestSignal(),
   });
-  const challengedUrl = resourceMetadataFromChallenge(challenge.headers.get('www-authenticate'));
+  const wwwAuth = challenge.headers.get('www-authenticate');
+  const challengedUrl = resourceMetadataFromChallenge(wwwAuth);
+  const challengeScopes = scopeFromChallenge(wwwAuth);
   const metadataUrl = challengedUrl ?? protectedResourceWellKnown(resourceUrl);
   requireHttpsUrl(metadataUrl, 'protected-resource metadata endpoint');
   const { response, value } = await fetchJson<ProtectedResourceMetadata>(metadataUrl);
@@ -146,7 +222,7 @@ async function discoverProtectedResource(serverUrl: string): Promise<ProtectedRe
   if (value.resource !== resourceUrl) {
     throw new Error('The OAuth protected-resource metadata did not match the MCP server URL.');
   }
-  return value;
+  return { metadata: value, challengeScopes };
 }
 
 async function discoverAuthorizationServer(issuer: string): Promise<OAuthServerMetadata> {
@@ -206,6 +282,7 @@ async function registerClient(
     body: JSON.stringify({
       client_name: 'Intent',
       client_uri: 'https://intentapp.dev',
+      application_type: 'native',
       redirect_uris: [redirectUri],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
@@ -268,6 +345,16 @@ async function exchangeCode(
   });
   if (!response.ok) throw new Error(`OAuth token exchange failed (HTTP ${response.status}).`);
   const value = (await response.json()) as Record<string, unknown>;
+  const tokenIssuer =
+    typeof value.issuer === 'string'
+      ? value.issuer
+      : typeof value.iss === 'string'
+        ? value.iss
+        : undefined;
+  if (tokenIssuer !== undefined && tokenIssuer !== metadata.issuer) {
+    // i18n-ignore (OAuth protocol diagnostic)
+    throw new Error('The OAuth token response issuer did not match discovery.');
+  }
   if (typeof value.access_token !== 'string' || !value.access_token) {
     throw new Error('The OAuth provider returned an invalid token response.');
   }
@@ -282,7 +369,30 @@ async function exchangeCode(
     client_id: client.client_id,
     client_secret: client.client_secret,
     scope,
+    issuer: metadata.issuer,
+    resource,
   };
+}
+
+async function resolveClientCredentials(
+  serverId: string,
+  metadata: OAuthServerMetadata,
+  redirectUri: string,
+  options?: InitiateMcpOAuthOptions,
+): Promise<OAuthClient> {
+  if (metadata.client_id_metadata_document_supported && options?.clientIdMetadataUrl) {
+    return { client_id: validateClientIdMetadataUrl(options.clientIdMetadataUrl) };
+  }
+  const cached = clientRegistrationCache.get(serverId);
+  if (cached && cached.issuer === metadata.issuer && cached.redirectUri === redirectUri) {
+    return cached.client;
+  }
+  if (cached && cached.issuer !== metadata.issuer) {
+    clientRegistrationCache.delete(serverId);
+  }
+  const client = await registerClient(metadata, redirectUri);
+  clientRegistrationCache.set(serverId, { issuer: metadata.issuer, redirectUri, client });
+  return client;
 }
 
 async function persistTokensOnDaemon(serverId: string, tokens: OAuthTokens): Promise<void> {
@@ -297,6 +407,7 @@ async function deleteTokensOnDaemon(serverId: string): Promise<void> {
 
 export async function clearMcpOAuthTokens(serverId: string): Promise<void> {
   tokenStore.delete(serverId);
+  clientRegistrationCache.delete(serverId);
   try {
     await deleteTokensOnDaemon(serverId);
   } catch (error) {
@@ -317,10 +428,12 @@ function startCallbackServer(
 export async function initiateMcpOAuth(
   serverId: string,
   serverUrl: string,
+  options?: InitiateMcpOAuthOptions,
 ): Promise<InitiateOAuthResult> {
   let callbackServer: CallbackServer | undefined;
   try {
-    const resourceMetadata = await discoverProtectedResource(serverUrl);
+    const { metadata: resourceMetadata, challengeScopes } =
+      await discoverProtectedResource(serverUrl);
     const metadata = await discoverAuthorizationServer(resourceMetadata.authorization_servers[0]);
     const callbackContext: {
       current?: {
@@ -361,10 +474,17 @@ export async function initiateMcpOAuth(
       );
     });
     const redirectUri = `http://127.0.0.1:${callbackServer.port}/callback`;
-    const client = await registerClient(metadata, redirectUri);
+    const client = await resolveClientCredentials(serverId, metadata, redirectUri, options);
     const verifier = randomBase64Url(32);
     const state = randomBase64Url(16);
-    const scope = (resourceMetadata.scopes_supported ?? metadata.scopes_supported)?.join(' ');
+    const scope = resolveRequestedScope({
+      serverId,
+      issuer: metadata.issuer,
+      challengeScopes,
+      requiredScopes: options?.requiredScopes,
+      resourceScopes: resourceMetadata.scopes_supported,
+      serverScopes: metadata.scopes_supported,
+    });
     callbackContext.current = { client, verifier, state, redirectUri, scope };
     const authorizationUrl = new URL(metadata.authorization_endpoint);
     authorizationUrl.searchParams.set('response_type', 'code');
