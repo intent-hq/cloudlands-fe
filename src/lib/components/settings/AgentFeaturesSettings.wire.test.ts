@@ -88,11 +88,9 @@ function listResponse() {
         description: '',
         category: 'agentFeatures',
         type: 'boolean',
-        // secretRequests (historic mock) and crossWorkspaceSearch default off.
-        defaultValue:
-          path !== 'agentFeatures.secretRequests' && path !== 'agentFeatures.crossWorkspaceSearch',
-        value:
-          path !== 'agentFeatures.secretRequests' && path !== 'agentFeatures.crossWorkspaceSearch',
+        // crossWorkspaceSearch defaults off; all other agentFeatures default on.
+        defaultValue: path !== 'agentFeatures.crossWorkspaceSearch',
+        value: path !== 'agentFeatures.crossWorkspaceSearch',
         origin: 'default',
       })),
       {
@@ -245,11 +243,11 @@ describe('AgentFeaturesSettings wire contract (PROTOCOL §5.12)', () => {
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
   });
 
-  it('renders secret requests off by default and sends the exact toggle-on payload', async () => {
+  it('renders secret requests on by default and sends the exact toggle-off payload', async () => {
     mocks.mockBackendRequest.mockImplementation(async (method: string) => {
       if (method === 'settings.list') return listResponse();
       if (method === 'settings.update') {
-        return { applied: [{ path: 'agentFeatures.secretRequests', value: true }] };
+        return { applied: [{ path: 'agentFeatures.secretRequests', value: false }] };
       }
       throw new Error(`Unexpected method: ${method}`);
     });
@@ -259,7 +257,7 @@ describe('AgentFeaturesSettings wire contract (PROTOCOL §5.12)', () => {
     const toggle = await screen.findByRole('switch', { name: 'Secret requests' });
     const hostExec = screen.getByRole('switch', { name: 'Host command execution' });
     await waitFor(() => expect(hostExec.getAttribute('aria-checked')).toBe('true'));
-    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
     await fireEvent.click(toggle);
 
     await waitFor(() => {
@@ -268,7 +266,34 @@ describe('AgentFeaturesSettings wire contract (PROTOCOL §5.12)', () => {
         .mock.calls.find((call) => call[0] === 'settings.update');
       expect(updateCall).toBeDefined();
       expect(updateCall![1]).toEqual({
-        changes: [{ path: 'agentFeatures.secretRequests', value: true }],
+        changes: [{ path: 'agentFeatures.secretRequests', value: false }],
+      });
+    });
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+  });
+
+  it('renders cross-workspace search off by default and sends the exact toggle-on payload', async () => {
+    mocks.mockBackendRequest.mockImplementation(async (method: string) => {
+      if (method === 'settings.list') return listResponse();
+      if (method === 'settings.update') {
+        return { applied: [{ path: 'agentFeatures.crossWorkspaceSearch', value: true }] };
+      }
+      throw new Error(`Unexpected method: ${method}`);
+    });
+
+    await renderReady();
+
+    const toggle = await screen.findByRole('switch', { name: 'Cross-workspace search' });
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+    await fireEvent.click(toggle);
+
+    await waitFor(() => {
+      const updateCall = vi
+        .mocked(mocks.mockBackendRequest)
+        .mock.calls.find((call) => call[0] === 'settings.update');
+      expect(updateCall).toBeDefined();
+      expect(updateCall![1]).toEqual({
+        changes: [{ path: 'agentFeatures.crossWorkspaceSearch', value: true }],
       });
     });
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));

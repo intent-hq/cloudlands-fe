@@ -58,9 +58,8 @@ export const FEATURES: {
     path: 'agentFeatures.secretRequests',
     label: () => m.settings_agentFeatures_secretRequests_label(),
     description: () => m.settings_agentFeatures_secretRequests_description(),
-    // Off by default on the daemon; it also needs agentFeatures.hostExec,
-    // so it sits directly beneath it.
-    defaultValue: false,
+    // Needs agentFeatures.hostExec, so it sits directly beneath it.
+    defaultValue: true,
   },
   {
     path: 'agentFeatures.scripts',
