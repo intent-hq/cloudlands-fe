@@ -83,6 +83,22 @@ describe('USER_MCP_CHANNELS.AUTHENTICATE', () => {
     expect(result).toEqual({ success: true, data: { success: true } });
   });
 
+  it('forwards optional step-up requiredScopes to initiateMcpOAuth', async () => {
+    mocks.initiateMcpOAuth.mockResolvedValue({ success: true });
+
+    const result = await handlerFor(USER_MCP_CHANNELS.AUTHENTICATE)(
+      {},
+      { serverId: 'srv-figma', requiredScopes: ['events:read', 'events:write'] },
+    );
+
+    expect(mocks.initiateMcpOAuth).toHaveBeenCalledExactlyOnceWith(
+      'srv-figma',
+      'https://mcp.figma.com/mcp',
+      { requiredScopes: ['events:read', 'events:write'] },
+    );
+    expect(result).toEqual({ success: true, data: { success: true } });
+  });
+
   it('accepts a renderer URL that matches the daemon record', async () => {
     mocks.initiateMcpOAuth.mockResolvedValue({ success: true });
 

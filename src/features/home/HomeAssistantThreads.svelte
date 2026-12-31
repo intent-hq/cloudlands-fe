@@ -66,6 +66,10 @@
     scriptMonitorsSubscribeRequested,
     scriptMonitorsUnsubscribeRequested,
   } from '$store/renderer/slices/script-monitor/script-monitor-slice';
+  import {
+    mcpEventsSubscribeRequested,
+    mcpEventsUnsubscribeRequested,
+  } from '$store/renderer/slices/mcp-events/mcp-events-slice';
   import HomeAssistantThreadActivity from './HomeAssistantThreadActivity.svelte';
 
   const LEASE_HOLD_MS = 30_000;
@@ -102,6 +106,7 @@
     appStore.dispatch(backgroundHooksSubscribeRequested(CHIEF_WORKSPACE_ID));
     appStore.dispatch(prMonitorsSubscribeRequested(CHIEF_WORKSPACE_ID));
     appStore.dispatch(scriptMonitorsSubscribeRequested(CHIEF_WORKSPACE_ID));
+    appStore.dispatch(mcpEventsSubscribeRequested(CHIEF_WORKSPACE_ID));
     void appStore.dispatch(agentRetirementSupportRequested());
     // Held through a short trip away from Home, so coming back does not
     // unsubscribe, resubscribe and re-read every list.
@@ -109,6 +114,7 @@
       appStore.dispatch(backgroundHooksUnsubscribeRequested(CHIEF_WORKSPACE_ID, LEASE_HOLD_MS));
       appStore.dispatch(prMonitorsUnsubscribeRequested(CHIEF_WORKSPACE_ID, LEASE_HOLD_MS));
       appStore.dispatch(scriptMonitorsUnsubscribeRequested(CHIEF_WORKSPACE_ID, LEASE_HOLD_MS));
+      appStore.dispatch(mcpEventsUnsubscribeRequested(CHIEF_WORKSPACE_ID, LEASE_HOLD_MS));
     };
   });
 

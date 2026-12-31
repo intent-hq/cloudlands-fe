@@ -189,6 +189,7 @@ describe('mcp-oauth ↔ daemon mcp.oauth.* (PROTOCOL.md §5.22)', () => {
     expect(registrationBody).toMatchObject({
       client_name: 'Intent',
       client_uri: 'https://intentapp.dev',
+      application_type: 'native',
       redirect_uris: [expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/callback$/)],
       token_endpoint_auth_method: 'none',
     });
@@ -206,6 +207,8 @@ describe('mcp-oauth ↔ daemon mcp.oauth.* (PROTOCOL.md §5.22)', () => {
         client_id: 'intent-client',
         client_secret: undefined,
         scope: 'mcp:read mcp:write',
+        issuer: 'https://auth.example.com',
+        resource: 'https://mcp.example.com/mcp',
       },
     });
     now.mockRestore();
@@ -280,6 +283,7 @@ describe('mcp-oauth ↔ daemon mcp.oauth.* (PROTOCOL.md §5.22)', () => {
     expect(registrationBody).toEqual({
       client_name: 'Intent',
       client_uri: 'https://intentapp.dev',
+      application_type: 'native',
       redirect_uris: [expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/callback$/)],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
@@ -315,6 +319,8 @@ describe('mcp-oauth ↔ daemon mcp.oauth.* (PROTOCOL.md §5.22)', () => {
         client_id: 'intent-figma-client',
         client_secret: clientSecret,
         scope: 'mcp:connect',
+        issuer: 'https://api.figma.com',
+        resource: 'https://mcp.figma.com/mcp',
       },
     });
     for (const [, init] of fetchMock.mock.calls) {
@@ -629,6 +635,172 @@ describe('mcp-oauth ↔ daemon mcp.oauth.* (PROTOCOL.md §5.22)', () => {
       error: m.mcp_oauth_registrationRestricted_error(),
     });
     expect(openExternalMock).not.toHaveBeenCalled();
+    expect(requestMock).not.toHaveBeenCalled();
+  });
+
+  it('prefers WWW-Authenticate challenge scope, unions step-up requiredScopes, and requests offline_access', async () => {
+    const authUrls: URL[] = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('http://127.0.0.1:')) return realFetch(input, init);
+      if (url === 'https://mcp.example.com/mcp') {
+        return new Response(null, {
+          status: 401,
+          headers: {
+            'WWW-Authenticate':
+              'Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", scope="events:read"',
+          },
+        });
+      }
+      if (url === 'https://mcp.example.com/.well-known/oauth-protected-resource/mcp') {
+        return Response.json({
+          resource: 'https://mcp.example.com/mcp',
+          authorization_servers: ['https://auth.example.com'],
+          scopes_supported: ['mcp:read', 'events:read', 'events:write', 'offline_access'],
+        });
+      }
+      if (url === 'https://auth.example.com/.well-known/oauth-authorization-server') {
+        return Response.json({
+          issuer: 'https://auth.example.com',
+          authorization_endpoint: 'https://auth.example.com/authorize',
+          token_endpoint: 'https://auth.example.com/token',
+          registration_endpoint: 'https://auth.example.com/register',
+          scopes_supported: ['mcp:read', 'events:read', 'events:write', 'offline_access'],
+          code_challenge_methods_supported: ['S256'],
+        });
+      }
+      if (url === 'https://auth.example.com/register') {
+        return Response.json({ client_id: 'intent-client' }, { status: 201 });
+      }
+      if (url === 'https://auth.example.com/token') {
+        return Response.json({
+          access_token: 'access-stepup',
+          token_type: 'Bearer',
+          scope: authUrls.at(-1)?.searchParams.get('scope') ?? 'events:read',
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    openExternalMock.mockImplementation(async (value: string) => {
+      const parsed = new URL(value);
+      authUrls.push(parsed);
+      const redirectUri = parsed.searchParams.get('redirect_uri')!;
+      const state = parsed.searchParams.get('state')!;
+      await realFetch(`${redirectUri}?code=code-1&state=${state}`);
+    });
+
+    const { initiateMcpOAuth } = await import('../main/mcp-oauth');
+    await expect(initiateMcpOAuth('srv-events', 'https://mcp.example.com/mcp')).resolves.toEqual({
+      success: true,
+    });
+    expect(authUrls[0]?.searchParams.get('scope')).toBe('events:read offline_access');
+
+    await expect(
+      initiateMcpOAuth('srv-events', 'https://mcp.example.com/mcp', {
+        requiredScopes: ['events:write'],
+      }),
+    ).resolves.toEqual({ success: true });
+    expect(authUrls[1]?.searchParams.get('scope')).toBe('events:read offline_access events:write');
+  });
+
+  it('uses Client ID Metadata Document when advertised instead of dynamic registration', async () => {
+    let registrationCalled = false;
+    let authorizationUrl: URL | undefined;
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('http://127.0.0.1:')) return realFetch(input, init);
+      if (url === 'https://mcp.example.com/mcp') {
+        return new Response(null, { status: 401 });
+      }
+      if (url === 'https://mcp.example.com/.well-known/oauth-protected-resource/mcp') {
+        return Response.json({
+          resource: 'https://mcp.example.com/mcp',
+          authorization_servers: ['https://auth.example.com'],
+        });
+      }
+      if (url === 'https://auth.example.com/.well-known/oauth-authorization-server') {
+        return Response.json({
+          issuer: 'https://auth.example.com',
+          authorization_endpoint: 'https://auth.example.com/authorize',
+          token_endpoint: 'https://auth.example.com/token',
+          registration_endpoint: 'https://auth.example.com/register',
+          client_id_metadata_document_supported: true,
+          code_challenge_methods_supported: ['S256'],
+        });
+      }
+      if (url === 'https://auth.example.com/register') {
+        registrationCalled = true;
+        return Response.json({ client_id: 'dcr-client' }, { status: 201 });
+      }
+      if (url === 'https://auth.example.com/token') {
+        return Response.json({ access_token: 'access-cimd', token_type: 'Bearer' });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    openExternalMock.mockImplementationOnce(async (value: string) => {
+      authorizationUrl = new URL(value);
+      const redirectUri = authorizationUrl.searchParams.get('redirect_uri')!;
+      const state = authorizationUrl.searchParams.get('state')!;
+      await realFetch(`${redirectUri}?code=cimd-code&state=${state}`);
+    });
+
+    const { initiateMcpOAuth } = await import('../main/mcp-oauth');
+    const cimdUrl = 'https://intentapp.dev/oauth/client.json';
+    await expect(
+      initiateMcpOAuth('srv-cimd', 'https://mcp.example.com/mcp', {
+        clientIdMetadataUrl: cimdUrl,
+      }),
+    ).resolves.toEqual({ success: true });
+    expect(registrationCalled).toBe(false);
+    expect(authorizationUrl?.searchParams.get('client_id')).toBe(cimdUrl);
+  });
+
+  it('rejects a mismatched issuer in the token exchange response', async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('http://127.0.0.1:')) return realFetch(input, init);
+      if (url === 'https://mcp.example.com/mcp') return new Response(null, { status: 401 });
+      if (url === 'https://mcp.example.com/.well-known/oauth-protected-resource/mcp') {
+        return Response.json({
+          resource: 'https://mcp.example.com/mcp',
+          authorization_servers: ['https://auth.example.com'],
+        });
+      }
+      if (url === 'https://auth.example.com/.well-known/oauth-authorization-server') {
+        return Response.json({
+          issuer: 'https://auth.example.com',
+          authorization_endpoint: 'https://auth.example.com/authorize',
+          token_endpoint: 'https://auth.example.com/token',
+          registration_endpoint: 'https://auth.example.com/register',
+          code_challenge_methods_supported: ['S256'],
+        });
+      }
+      if (url === 'https://auth.example.com/register') {
+        return Response.json({ client_id: 'intent-client' }, { status: 201 });
+      }
+      if (url === 'https://auth.example.com/token') {
+        return Response.json({
+          access_token: 'bad-token',
+          token_type: 'Bearer',
+          issuer: 'https://attacker.example',
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    openExternalMock.mockImplementationOnce(async (value: string) => {
+      const parsed = new URL(value);
+      const redirectUri = parsed.searchParams.get('redirect_uri')!;
+      const state = parsed.searchParams.get('state')!;
+      await realFetch(`${redirectUri}?code=code-bad&state=${state}`);
+    });
+
+    const { initiateMcpOAuth } = await import('../main/mcp-oauth');
+    const result = await initiateMcpOAuth('srv-bad-iss', 'https://mcp.example.com/mcp');
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('issuer');
     expect(requestMock).not.toHaveBeenCalled();
   });
 });

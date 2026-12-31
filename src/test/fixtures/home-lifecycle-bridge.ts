@@ -12,6 +12,8 @@ const SCRIPTED = new Set([
   'workspace.members.list',
   'workspace.list',
   'hook.list',
+  'mcp.events.list',
+  'mcp.elicitation.list',
 ]);
 
 /**
@@ -39,6 +41,10 @@ export function setupHomeLifecycleBridge(): { calls: HomeLifecycleCall[]; dispos
           return { ok: true, result: { members: [] } };
         case 'hook.list':
           return { ok: true, result: { hooks: [] } };
+        case 'mcp.events.list':
+          return { ok: true, result: { subscriptions: [] } };
+        case 'mcp.elicitation.list':
+          return { ok: true, result: { elicitations: [] } };
         case 'workspace.list':
           return { ok: true, result: { workspaces: [] } };
         default:

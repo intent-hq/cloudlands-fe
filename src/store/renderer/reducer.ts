@@ -95,6 +95,7 @@ import { scriptsReducer } from './slices/scripts/scripts-slice';
 import { statsReducer } from './slices/stats/stats-slice';
 import { storageReducer } from './slices/storage/storage-slice';
 import { backgroundHooksReducer } from './slices/background-hooks/background-hooks-slice';
+import { mcpEventsReducer } from './slices/mcp-events/mcp-events-slice';
 import { scriptMonitorReducer } from './slices/script-monitor/script-monitor-slice';
 import { agentWorkersReducer } from './slices/agent-workers/agent-workers-slice';
 import { prMonitorReducer } from './slices/pr-monitor/pr-monitor-slice';
@@ -240,6 +241,7 @@ export const reducers = {
   stats: statsReducer,
   storage: storageReducer,
   backgroundHooks: backgroundHooksReducer,
+  mcpEvents: mcpEventsReducer,
   prMonitor: prMonitorReducer,
   scriptMonitor: scriptMonitorReducer,
   agentWorkers: agentWorkersReducer,

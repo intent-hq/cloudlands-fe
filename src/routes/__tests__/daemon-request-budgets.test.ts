@@ -220,6 +220,8 @@ describe('daemon request budgets', () => {
       'events.subscribe': 0,
       'events.unsubscribe': 0,
       'hook.list': 0,
+      'mcp.events.list': 0,
+      'mcp.elicitation.list': 0,
       'prMonitor.list': 0,
       'scriptMonitor.list': 0,
       'host.executionContext': 0,

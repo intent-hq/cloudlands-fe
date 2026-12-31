@@ -118,6 +118,9 @@ export const WORKSPACE_EVENT_TYPE_LITERALS = [
   'comment:added',
   // MCP events
   'mcp:notification',
+  'mcp.events:subscription-changed',
+  'mcp.elicitation:requested',
+  'mcp.elicitation:resolved',
 ] as const;
 
 // ============================================================================
@@ -1149,6 +1152,7 @@ export const UserMcpAuthenticateSchema = z.object({
   // Advisory only: the handler resolves the OAuth URL from the daemon record
   // by `serverId` and rejects a renderer URL that disagrees with it.
   url: urlString('A valid MCP server URL is required').optional(),
+  requiredScopes: z.array(z.string().min(1)).optional(),
 });
 
 export const UserMcpCheckAuthSchema = z.object({
