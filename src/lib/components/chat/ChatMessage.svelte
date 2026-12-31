@@ -109,8 +109,7 @@
   import type { ContentBlock } from '$shared/types/content-block';
   import { isInsideOpenedUpdateBody } from './opened-update-context';
   import AgentMessageAttributionHeader from './AgentMessageAttributionHeader.svelte';
-  import UpdateSourceAvatar from './UpdateSourceAvatar.svelte';
-  import { openMessageSender } from './open-message-sender';
+  import RequestAgentSender from './RequestAgentSender.svelte';
   import { getAgentMessageAttribution } from '$lib/utils/agent-message-attribution';
   import {
     getCollaboratorSenderAttribution,
@@ -562,9 +561,6 @@
   // An agent request names its sender like a human author instead of a disclosure card.
   const requestSender = $derived(
     agentRequest && role === 'user' ? getAgentMessageAttribution(message?.metadata) : null,
-  );
-  const requestSenderName = $derived(
-    requestSender?.kind === 'chief' ? m.layout_chiefCard_title() : requestSender?.displayName,
   );
   let agentAttribution = $derived(
     role === 'user' && !agentRequest ? getAgentMessageAttribution(message?.metadata) : null,
@@ -2173,38 +2169,13 @@
           {/if}
 
           {#if requestSender && !isSticky}
-            <div
-              class="type-caption mb-1 flex min-w-0 items-center gap-1.5 text-subtle"
-              data-testid="request-agent-sender"
-            >
-              <span class="shrink-0" aria-hidden="true"
-                ><UpdateSourceAvatar agentId={requestSender.fromAgentId} /></span
-              >
-              {#if requestSender.kind === 'chief' && !requestSender.sourceUrl}
-                <span class="truncate" use:truncatedTitle={requestSenderName}
-                  >{requestSenderName}</span
-                >
-              {:else}
-                <Button
-                  type="button"
-                  variant="plain"
-                  class="type-caption h-auto! min-w-0 cursor-pointer rounded p-0 text-subtle hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                  title={m.chat_msgAttribution_openAgent_title({ name: requestSenderName ?? '' })}
-                  onclick={(event) => {
-                    const wsId = getOwningWorkspaceId();
-                    void openMessageSender(
-                      event,
-                      requestSender,
-                      wsId ? WorkspaceId(wsId) : undefined,
-                    );
-                  }}
-                  ondblclick={(event) => event.stopPropagation()}
-                  data-testid="request-agent-sender-link"
-                >
-                  <span class="truncate">{requestSenderName}</span>
-                </Button>
-              {/if}
-            </div>
+            {#key `${requestSender.fromAgentId}:${requestSender.kind === 'lineage' ? requestSender.fromWorkspaceId : ''}`}
+              <RequestAgentSender
+                attribution={requestSender}
+                conversationWorkspaceId={getOwningWorkspaceId() ?? null}
+                {readOnly}
+              />
+            {/key}
           {/if}
 
           <!-- Human author identity in multi-member workspaces, and the

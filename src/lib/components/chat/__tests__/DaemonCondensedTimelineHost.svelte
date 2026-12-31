@@ -25,10 +25,14 @@
 
   let {
     customItems,
+    customGroupHeaders,
+    customGroupMessages,
     dividerAnchorId = null,
     isStreaming = false,
   }: {
     customItems?: CondensedTimelineItem[];
+    customGroupHeaders?: Record<string, CondensedGroupHeadersPage['sections']>;
+    customGroupMessages?: Record<string, AgentMessage[]>;
     dividerAnchorId?: string | null;
     isStreaming?: boolean;
   } = $props();
@@ -124,6 +128,13 @@
 
   const condensedState$ = selectCondensedTimelineAgentState(agentId);
   const adapted = $derived(adaptDaemonCondensedTimeline($condensedState$));
+  const agentRequestIds = $derived(
+    new Set(
+      adapted.entries.flatMap((entry) =>
+        entry.kind === 'request' && entry.fromAgent ? [entry.message.id] : [],
+      ),
+    ),
+  );
 
   onMount(() => {
     appClient.agents.getCondensedGroupHeaders = async (
@@ -133,6 +144,18 @@
       options,
     ): Promise<CondensedGroupHeadersPage> => {
       headerCalls = [...headerCalls, { startSeq, endSeq, nextToken: options?.nextToken }];
+      const customKey = `${startSeq}:${endSeq}`;
+      if (customGroupHeaders?.[customKey]) {
+        return {
+          agentId,
+          startSeq,
+          endSeq,
+          sections: customGroupHeaders[customKey],
+          totalSections: customGroupHeaders[customKey].length,
+          nextToken: null,
+          prevToken: null,
+        };
+      }
       if (options?.nextToken === 'headers-page-2') {
         return {
           agentId,
@@ -209,6 +232,17 @@
       options,
     ): Promise<CondensedGroupMessagesPage> => {
       messageCalls = [...messageCalls, { startSeq, endSeq, nextToken: options?.nextToken }];
+      const customKey = `${startSeq}:${endSeq}`;
+      if (customGroupMessages?.[customKey]) {
+        return {
+          agentId,
+          startSeq,
+          endSeq,
+          messages: customGroupMessages[customKey],
+          nextToken: null,
+          truncated: false,
+        };
+      }
       if (startSeq === 2 && endSeq === 3) {
         return {
           agentId,
@@ -386,6 +420,7 @@
           ownsMessageIdentity={false}
           proseInset="message"
           requestLayout
+          agentRequest={agentRequestIds.has(message.id)}
           readOnly
         />
       {/if}

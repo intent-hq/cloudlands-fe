@@ -213,6 +213,9 @@ describe('live request timeline', () => {
     expect(isTimelineRequestMessage(wake('w'))).toBe(false);
     expect(isTimelineRequestMessage(fromParent, { parentAgentId: 'parent' })).toBe(true);
     expect(isTimelineRequestMessage(fromParent)).toBe(false);
+    expect(isTimelineRequestMessage({ ...fromParent, seq: 0 })).toBe(true);
+    expect(isTimelineRequestMessage({ ...fromParent, seq: 2 })).toBe(false);
+    expect(isTimelineRequestMessage(fromParent, { isInitialMessage: true })).toBe(true);
     expect(isTimelineRequestMessage(human('u'), { promotedMessageIds: new Set(['u']) })).toBe(
       false,
     );
@@ -249,12 +252,49 @@ describe('live request timeline', () => {
       entries.filter((entry) => entry.kind === 'request' && entry.fromAgent),
     );
     expect(entries[1]).toMatchObject({ input: { id: 'brief' } });
-    // Without a parent (a top-level agent) every agent message stays an update.
-    expect(projectLiveRequestTimeline(history).map((entry) => entry.kind)).toEqual(['updates']);
+    // Without a parent (a top-level agent) the initial agent message stays a request,
+    // while every later peer/agent message collapses into updates.
+    const topLevelEntries = projectLiveRequestTimeline(history);
+    expect(topLevelEntries.map((entry) => entry.kind)).toEqual(['request', 'reply', 'updates']);
+    expect(topLevelEntries[0]).toMatchObject({ kind: 'request', fromAgent: true });
+    expect(topLevelEntries[1]).toMatchObject({ kind: 'reply', input: { id: 'brief' } });
+    // In a paginated mid-conversation window (older history exists), the leading agent message
+    // is not the conversation's initial message and stays an update.
+    expect(
+      projectLiveRequestTimeline(history, { hasOlder: true }).map((entry) => entry.kind),
+    ).toEqual(['updates']);
+    // Explicit seq > 0 is never promoted as an initial agent request.
+    expect(
+      projectLiveRequestTimeline(history.map((row, index) => ({ ...row, seq: index + 5 }))).map(
+        (entry) => entry.kind,
+      ),
+    ).toEqual(['updates']);
     // A human request carries no agent flag.
     expect(
       projectLiveRequestTimeline([human('u')], { parentAgentId: 'parent' })[0],
     ).not.toHaveProperty('fromAgent');
+  });
+
+  it('shows initial chief and lineage agent messages as requests, but not anonymous or non-agent wakes', () => {
+    for (const metadata of [
+      { type: 'agent_message', fromAgentId: 'agent-sponsor', fromAgentName: 'Spec PM' },
+      { type: 'chief_message', fromAgentId: 'agent-chief', fromAgentName: 'Assistant' },
+      {
+        type: 'lineage_message',
+        fromAgentId: 'agent-peer',
+        fromAgentName: 'Builder',
+        fromWorkspaceId: 'ws-parent',
+      },
+    ]) {
+      const initial = { ...message('init', 'user', metadata), seq: 0 };
+      const entries = projectLiveRequestTimeline([initial, { ...message('a1'), seq: 1 }]);
+      expect(entries.map((entry) => entry.kind)).toEqual(['request', 'reply']);
+      expect(entries[0]).toMatchObject({ kind: 'request', fromAgent: true });
+    }
+    const initialHook = { ...wake('hook-0'), seq: 0 };
+    expect(projectLiveRequestTimeline([initialHook]).map((entry) => entry.kind)).toEqual([
+      'updates',
+    ]);
   });
 
   it('projects empty history without inventing a request', () => {

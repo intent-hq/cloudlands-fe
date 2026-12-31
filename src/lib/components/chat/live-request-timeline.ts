@@ -183,6 +183,8 @@ export interface LiveRequestTimelineOptions {
   previousEntryKeys?: ReadonlyMap<string, string>;
   /** The viewed sub-agent's parent: its messages are requests, not updates. */
   parentAgentId?: string | null;
+  /** True when older unloaded history precedes `messages[0]`. */
+  hasOlder?: boolean;
 }
 
 function entrySources(entry: LiveRequestTimelineEntry): AgentMessage[] {
@@ -193,23 +195,36 @@ function entrySources(entry: LiveRequestTimelineEntry): AgentMessage[] {
 
 function classifyRequestBoundary(
   message: AgentMessage,
-  options: Pick<LiveRequestTimelineOptions, 'promotedMessageIds' | 'parentAgentId'> = {},
+  options: Pick<LiveRequestTimelineOptions, 'promotedMessageIds' | 'parentAgentId'> & {
+    isInitialMessage?: boolean;
+  } = {},
 ) {
   const promoted = options.promotedMessageIds?.has(message.id) === true;
   const automaticKind = getAutomaticMessageKind(message);
+  const attribution = getAgentMessageAttribution(message.metadata);
   // A sub-agent works for its parent: the parent's brief and follow-ups are its requests.
   const fromParent =
     !!options.parentAgentId &&
     (automaticKind === 'agent' || automaticKind === 'chief') &&
-    getAgentMessageAttribution(message.metadata)?.fromAgentId === options.parentAgentId;
-  const automatic = automaticKind !== null && !fromParent;
-  return { promoted, fromParent, automatic };
+    attribution?.fromAgentId === options.parentAgentId;
+  // A conversation's initial message from another agent (e.g. a sponsor spawning
+  // an independent top-level peer) stays visible as its request brief.
+  const isInitial = options.isInitialMessage ?? message.seq === 0;
+  const fromInitialAgent =
+    isInitial &&
+    (automaticKind === 'agent' || automaticKind === 'chief' || automaticKind === 'lineage') &&
+    attribution !== null;
+  const fromAgent = fromParent || fromInitialAgent;
+  const automatic = automaticKind !== null && !fromAgent;
+  return { promoted, fromAgent, automatic };
 }
 
-/** Whether a message begins a new human or parent-agent request scope. */
+/** Whether a message begins a new human or agent-brief request scope. */
 export function isTimelineRequestMessage(
   message: AgentMessage,
-  options: Pick<LiveRequestTimelineOptions, 'promotedMessageIds' | 'parentAgentId'> = {},
+  options: Pick<LiveRequestTimelineOptions, 'promotedMessageIds' | 'parentAgentId'> & {
+    isInitialMessage?: boolean;
+  } = {},
 ): boolean {
   const { promoted, automatic } = classifyRequestBoundary(message, options);
   return !promoted && message.role === 'user' && !automatic;
@@ -267,8 +282,13 @@ export function projectLiveRequestTimeline(
   let input: AgentMessage | null = null;
   let unansweredHuman: AgentMessage | null = null;
 
-  for (const message of messages) {
-    const { promoted, fromParent, automatic } = classifyRequestBoundary(message, options);
+  for (const [index, message] of messages.entries()) {
+    const isInitialMessage =
+      message.seq !== undefined ? message.seq === 0 : options.hasOlder !== true && index === 0;
+    const { promoted, fromAgent, automatic } = classifyRequestBoundary(message, {
+      ...options,
+      isInitialMessage,
+    });
     if (promoted) {
       reply = null;
       updates = null;
@@ -301,7 +321,7 @@ export function projectLiveRequestTimeline(
         kind: 'request',
         id: `request-${message.id}`,
         message,
-        ...(fromParent ? { fromAgent: true as const } : {}),
+        ...(fromAgent ? { fromAgent: true as const } : {}),
       });
     } else if (message.role === 'assistant' || message.role === 'tool') {
       const hasAnswer = hasAssistantAnswer(message);

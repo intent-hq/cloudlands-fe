@@ -77,7 +77,7 @@
     onRequestHeaders: () => void;
     onLoadMoreHeaders: () => void;
     onRequestSectionMessages: (startSeq: number, endSeq: number, loadMore?: boolean) => void;
-    renderSectionMessages: Snippet<[CondensedUpdateHeader, AgentMessage[]]>;
+    renderSectionMessages: Snippet<[CondensedUpdateHeader, AgentMessage[], boolean]>;
     renderLivePreview?: Snippet<[AgentMessage, string]>;
   } = $props();
 
@@ -144,6 +144,9 @@
     if (single && item.singleSection) return [item.singleSection];
     return headers?.sections ?? [];
   });
+  const liveSectionListed = $derived(
+    !!item.liveSection && listedHeaders.some((section) => section.id === item.liveSection?.id),
+  );
 
   // Ensure an open group or expanded section fetches whenever its range changes
   // (e.g. a timeline_delta grows [startSeq, endSeq], transitions 1 -> 2, or
@@ -432,6 +435,11 @@
         {@const msgState = sectionMessagesByKey[rangeKey]}
         {@const sectionMessages = msgState?.messages ?? []}
         {@const isLive = item.liveSection?.id === section.id}
+        {@const liveMessage = isLive ? item.liveSection?.message : undefined}
+        {@const effectiveSectionMessages =
+          liveMessage && !sectionMessages.some((candidate) => candidate.id === liveMessage.id)
+            ? [...sectionMessages, liveMessage]
+            : sectionMessages}
         {@const sender = section.sender.label}
         {@const preview = section.preview}
         <section
@@ -553,6 +561,9 @@
                   <IntentMarkLoader size={12} />
                   <span>{m.chat_chatMessage_loading_label()}</span>
                 </div>
+                {#if liveMessage}
+                  {@render renderSectionMessages(section, [liveMessage], true)}
+                {/if}
               {:else if msgState?.status === 'error' && sectionMessages.length === 0}
                 <div
                   class="flex items-center gap-2 py-1 text-xs text-muted-foreground"
@@ -569,8 +580,11 @@
                     {m.chat_shared_retry_label()}
                   </Button>
                 </div>
-              {:else if sectionMessages.length > 0}
-                {@render renderSectionMessages(section, sectionMessages)}
+                {#if liveMessage}
+                  {@render renderSectionMessages(section, [liveMessage], true)}
+                {/if}
+              {:else if effectiveSectionMessages.length > 0}
+                {@render renderSectionMessages(section, effectiveSectionMessages, isLive)}
                 {#if msgState?.status === 'error'}
                   <div
                     class="flex items-center gap-2 py-1 text-xs text-muted-foreground"
@@ -608,6 +622,17 @@
                 {/if}
               {/if}
             </div>
+          {:else if isLive && liveMessage && renderLivePreview}
+            <div
+              class="min-w-0 pt-1 pb-3 pr-3 {summaryMarked ? 'pl-8' : 'pl-10'}"
+              data-operational-preview-content
+              data-testid="request-background-streaming-preview"
+            >
+              {@render renderLivePreview(
+                liveMessage,
+                section.sender.label || item.liveSection?.sender.label || '',
+              )}
+            </div>
           {/if}
         </section>
       {/each}
@@ -642,6 +667,17 @@
               ? m.chat_chatMessage_loading_label()
               : m.chat_chatMessage_showMore_label()}
           </Button>
+        </div>
+      {/if}
+      {#if !single && hasLiveSection && item.liveSection && renderLivePreview && !liveSectionListed}
+        <div class={CHAT_OPERATIONAL_CONTAINER_CLASS}>
+          <div
+            class="min-w-0 pt-2.5 empty:hidden"
+            data-operational-preview-content
+            data-testid="request-background-streaming-preview"
+          >
+            {@render renderLivePreview(item.liveSection.message, item.liveSection.sender.label)}
+          </div>
         </div>
       {/if}
     </div>
