@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.506.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.505.6...v2.506.0) (2026-12-31)
+
+
+### 🚀 Features
+
+* **status:** show Host CPU and Daemon CPU in Daemon Status ([#6282](https://github.com/intent-hq/cloudlands-fe/issues/6282)) ([6bf11e8](https://github.com/intent-hq/cloudlands-fe/commit/6bf11e8f989b764f2623c853253a2f7fbdce3437))
+
 ## [2.505.6](https://github.com/intent-hq/cloudlands-fe/compare/v2.505.5...v2.505.6) (2026-12-31)
 
 
