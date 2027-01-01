@@ -1076,6 +1076,11 @@
     <UpdateNotification />
   {/await}
 
+  <!-- One voice panel for the app, so that it stays open when the workspace changes -->
+  {#await import('$features/voice/components/AssistantVoicePanel.svelte') then { default: AssistantVoicePanel }}
+    <AssistantVoicePanel />
+  {/await}
+
   {#if $globalModals.githubAuth.open}
     {#key $globalModals.githubAuth.modalKey}
       <GitHubAuthModal

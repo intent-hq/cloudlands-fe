@@ -132,6 +132,9 @@ export const IPC_CHANNELS = {
       available: false,
       accelerator: null,
     })),
+    // The view of a machine that is no longer shown hands its voice panel to
+    // the view that is, which gets it as the START payload.
+    MOVE: forwarded('assistant-voice:move', () => ({ moved: false })),
   },
   DEV_CONSOLE: {
     OPEN: 'dev-console:open',

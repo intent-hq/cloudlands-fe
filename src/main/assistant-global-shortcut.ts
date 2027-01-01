@@ -1,8 +1,31 @@
 import { globalShortcut, ipcMain } from 'electron';
 import { z } from 'zod';
 import { IPC_CHANNELS } from '../shared/ipc-registry';
+import type { MovedVoicePanel } from '../shared/types/assistant-voice';
 import { createValidatedHandler } from './ipc-validation-middleware';
-import { getStrictBackendBindingForWebContents } from './window-backend';
+import {
+  getShownRendererWebContents,
+  getStrictBackendBindingForWebContents,
+  getWindowForWebContents,
+  isShownRenderer,
+} from './window-backend';
+
+const MovedVoicePanelSchema: z.ZodType<MovedVoicePanel> = z
+  .object({
+    text: z.string().max(200_000),
+    cleared: z.boolean(),
+    listen: z.boolean(),
+    place: z.object({ right: z.number().finite(), bottom: z.number().finite() }).strict(),
+  })
+  .strict();
+
+function requireAppDocument(event: Electron.IpcMainInvokeEvent) {
+  if (
+    event.senderFrame !== event.sender.mainFrame ||
+    !getStrictBackendBindingForWebContents(event.sender)
+  )
+    throw new Error('Assistant voice requires a live app document');
+}
 
 function registerAssistantGlobalShortcut(options: {
   initial: string | null;
@@ -28,12 +51,7 @@ function registerAssistantGlobalShortcut(options: {
     createValidatedHandler(
       schema,
       async (event, request) => {
-        if (
-          event.senderFrame !== event.sender.mainFrame ||
-          !getStrictBackendBindingForWebContents(event.sender)
-        ) {
-          throw new Error('Assistant voice requires a live app document');
-        }
+        requireAppDocument(event);
         if (request.accelerator === undefined)
           return { available: true, accelerator: saved, unavailable: saved !== accelerator };
         if (busy) throw new Error('Shortcut settings are being saved');
@@ -60,7 +78,24 @@ function registerAssistantGlobalShortcut(options: {
       IPC_CHANNELS.ASSISTANT_VOICE.SETTINGS,
     ),
   );
+  ipcMain.handle(
+    IPC_CHANNELS.ASSISTANT_VOICE.MOVE,
+    createValidatedHandler(
+      MovedVoicePanelSchema,
+      async (event, panel) => {
+        requireAppDocument(event);
+        const window = getWindowForWebContents(event.sender);
+        if (!window || isShownRenderer(window, event.sender)) return { moved: false };
+        const shown = getShownRendererWebContents(window);
+        if (!getStrictBackendBindingForWebContents(shown)) return { moved: false };
+        shown.send(IPC_CHANNELS.ASSISTANT_VOICE.START, panel);
+        return { moved: true };
+      },
+      IPC_CHANNELS.ASSISTANT_VOICE.MOVE,
+    ),
+  );
   return () => {
+    ipcMain.removeHandler(IPC_CHANNELS.ASSISTANT_VOICE.MOVE);
     ipcMain.removeHandler(IPC_CHANNELS.ASSISTANT_VOICE.SETTINGS);
     if (accelerator) globalShortcut.unregister(accelerator);
   };
@@ -70,7 +105,6 @@ function registerAssistantGlobalShortcut(options: {
 export async function initializeAssistantGlobalShortcut() {
   const { app } = await import('electron');
   const { mostRecentFrame } = await import('./frames');
-  const { getShownRendererWebContents } = await import('./window-backend');
   const { getLocalPref, setLocalPref } = await import('./local-prefs');
   const saved = await getLocalPref<unknown>('assistantVoiceShortcut');
   const cleanup = registerAssistantGlobalShortcut({

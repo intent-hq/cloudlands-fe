@@ -248,6 +248,7 @@ try {
   const local = await startDaemon('local');
   const remote = await startDaemon('remote');
   const here = seedWorkspace(local, 'Local work');
+  const second = seedWorkspace(local, 'Second work');
   const there = seedWorkspace(remote, 'Remote work');
   const userMessages = (daemon, workspaceId, agentId) =>
     daemon
@@ -318,6 +319,29 @@ try {
   await shellReady(page);
   await open();
   await panel.getByText(/Send to:[\s\S]*local helper/).waitFor();
+  const panelBox = () => panel.boundingBox();
+  await panel.getByRole('button', { name: 'Move voice window' }).press('ArrowLeft');
+  const moved = await panelBox();
+  await say('Before the switch.');
+  await text('Before the switch.');
+  await frame.getByText('Second work', { exact: true }).first().click();
+  await page.waitForURL(new RegExp(second.workspaceId));
+  await panel.getByText(/Send to:[\s\S]*Second work/).waitFor({ timeout: 15_000 });
+  assert.equal(await micOpen(), true);
+  assert.equal(await field.inputValue(), 'Before the switch.');
+  assert.deepEqual(await panelBox(), moved);
+  await shot('after-workspace-switch');
+  await say('After the switch.');
+  await text('Before the switch. After the switch.');
+  await say('Send it.');
+  await until(
+    'the second agent to receive it',
+    () => userMessages(local, second.workspaceId, second.agentId).length === 1,
+  );
+  assert.equal(helper().length, 0);
+  await frame.getByText('Local work', { exact: true }).first().click();
+  await panel.getByText(/Send to:[\s\S]*local helper/).waitFor({ timeout: 15_000 });
+  pass('a workspace switch keeps the panel, its place, the text and the microphone');
   await say('Give me a status update.');
   await text('Give me a status update.');
   await say('Send it.');
@@ -522,6 +546,31 @@ try {
   assert.equal(received(), 2);
   await shot('auto-approved');
   pass('with the switch on, the remote agent gets one message and the user approves nothing');
+
+  await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1&agent=${here.agentId}`);
+  await shellReady(page);
+  await remotePage.goto(
+    `app://workspaces/workspace/${there.workspaceId}?bench=1&agent=${there.agentId}`,
+  );
+  await shellReady(remotePage);
+  await open();
+  await installMicrophone(remotePage, 0.001);
+  await say('Before the other machine.');
+  await text('Before the other machine.');
+  await invoke(page, 'machine-rail:select', { id: machine.id });
+  const remotePanel = remotePage.getByRole('region', { name: 'Talk to agent' });
+  await remotePanel.getByText(/Send to:[\s\S]*remote helper/).waitFor({ timeout: 20_000 });
+  await remotePanel.getByText('Listening').waitFor({ timeout: 15_000 });
+  assert.equal(await remotePanel.locator('textarea').inputValue(), 'Before the other machine.');
+  await panel.waitFor({ state: 'detached' });
+  assert.equal(await micOpen(), false);
+  await app.evaluate(() => globalThis.transcripts.push('Send it.'));
+  await remotePage.evaluate((wav) => window.speak(wav), speechWav('Send it.'));
+  await until('the remote agent to receive the words', () =>
+    userMessages(remote, there.workspaceId, there.agentId).includes('Before the other machine.'),
+  );
+  await shot('moved-to-remote-machine', remotePage);
+  pass('a switch to another machine moves the panel there, with the text and the microphone');
   fs.writeFileSync(path.join(evidence, 'result.json'), JSON.stringify(results, null, 2));
 } catch (error) {
   for (const [index, page] of (app?.context().pages() ?? []).entries())

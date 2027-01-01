@@ -8,6 +8,8 @@ test.setTimeout(90_000);
 type Harness = {
   speech: { say: (text: string) => Promise<void>; heard: string[]; micOpen: () => boolean };
   sent: string[];
+  receivers: string[];
+  openWorkspace: (name: string | null) => void;
 };
 type HarnessWindow = { assistantVoice: Harness };
 
@@ -18,11 +20,17 @@ const say = (page: Page, text: string) =>
   );
 const read = (page: Page) =>
   page.evaluate(() => {
-    const { speech, sent } = (window as unknown as HarnessWindow).assistantVoice;
-    return { sent, heard: speech.heard, micOpen: speech.micOpen() };
+    const { speech, sent, receivers } = (window as unknown as HarnessWindow).assistantVoice;
+    return { sent, receivers, heard: speech.heard, micOpen: speech.micOpen() };
   });
 const heard = (page: Page, count: number) =>
   expect.poll(async () => (await read(page)).heard.length, { timeout: 15_000 }).toBe(count);
+
+const openWorkspace = (page: Page, name: string | null) =>
+  page.evaluate(
+    (value) => (window as unknown as HarnessWindow).assistantVoice.openWorkspace(value),
+    name,
+  );
 
 async function open(page: Page) {
   await page.getByRole('button', { name: 'Talk to agent' }).click();
@@ -138,4 +146,37 @@ test('a failed send keeps the text and the microphone', async ({ mount, page }) 
   await expect(panel.getByRole('alert')).toBeVisible({ timeout: 15_000 });
   await expect(field).toHaveValue('Fix the build.');
   expect((await read(page)).micOpen).toBe(true);
+});
+
+test('a workspace switch keeps the text and the microphone, and the new agent gets the words', async ({
+  mount,
+  page,
+}) => {
+  await mount(AssistantVoiceHarness);
+  const { panel, field } = await open(page);
+  await say(page, 'Fix the build.');
+  await expect(field).toHaveValue('Fix the build.', { timeout: 15_000 });
+  await openWorkspace(page, 'second');
+  await expect(panel.getByText(/second agent/)).toBeVisible();
+  expect((await read(page)).micOpen).toBe(true);
+  await say(page, 'Then run the tests.');
+  await expect(field).toHaveValue('Fix the build. Then run the tests.', { timeout: 15_000 });
+  await say(page, 'Send it.');
+  await expect(field).toHaveValue('', { timeout: 15_000 });
+  expect(await read(page)).toMatchObject({
+    sent: ['Fix the build. Then run the tests.'],
+    receivers: ['second-agent'],
+    micOpen: true,
+  });
+});
+
+test('a send while the next workspace loads waits for its agent', async ({ mount, page }) => {
+  await mount(AssistantVoiceHarness);
+  const { panel, field } = await open(page);
+  await field.fill('Fix the build.');
+  await openWorkspace(page, null);
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
+  await openWorkspace(page, 'second');
+  await expect(field).toHaveValue('');
+  expect(await read(page)).toMatchObject({ receivers: ['second-agent'] });
 });
