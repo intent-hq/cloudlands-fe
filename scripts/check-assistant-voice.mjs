@@ -278,8 +278,8 @@ try {
   const field = panel.locator('textarea');
   const shot = (name, target = page) =>
     target.screenshot({ path: path.join(evidence, `${name}.png`) });
-  const say = async (text) => {
-    await app.evaluate((_electron, value) => globalThis.transcripts.push(value), text);
+  const say = async (text, transcript = text) => {
+    await app.evaluate((_electron, value) => globalThis.transcripts.push(value), transcript);
     await page.evaluate((wav) => window.speak(wav), speechWav(text));
   };
   const open = async (noise = 0.001) => {
@@ -331,6 +331,26 @@ try {
   assert.equal(asked().length, sent);
   assert.equal(await micOpen(), false);
   pass('"cancel" closes the panel without sending');
+
+  // macOS returns no punctuation, and no words for a noise.
+  await open();
+  await say('Hm.', '');
+  await until('the noise to be read', () =>
+    app.evaluate(() => globalThis.transcripts.length === 0),
+  );
+  await sleep(1_000);
+  assert.equal(await micOpen(), true);
+  await say(
+    'Check the failing build and tell me what broke [[slnc 400]] send',
+    'Check the failing build and tell me what broke send',
+  );
+  await panel.waitFor({ state: 'detached', timeout: 20_000 });
+  sent += 1;
+  await until('the message', () => asked().length === sent);
+  assert.match(asked().at(-1), /^Check the failing build and tell me what broke(?! send)/);
+  pass('a noise keeps the microphone open, and "send" after a short pause submits');
+  await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1`);
+  await shellReady(page);
 
   const before = await app.evaluate(() => globalThis.transcribed.length);
   await open(0.02);

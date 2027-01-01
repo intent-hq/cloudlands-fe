@@ -1,6 +1,7 @@
 /**
  * Spoken commands of the hands-free Assistant panel. A command counts only as
- * a separate final phrase: alone after a pause, or after the end of a sentence.
+ * a separate final phrase: alone after a pause, after the end of a sentence, or
+ * after a short pause in the sound (macOS returns text without punctuation).
  * Anything less certain stays ordinary text, because a missed command costs one
  * more word and a false one sends an unfinished request.
  */
@@ -48,6 +49,7 @@ export interface ParsedVoiceCommand {
 
 const FINAL_PHRASE =
   /^([\s\S]*[.!?。！？\n]["'”’)」』]*\s*)?([^.!?。！？\n]+?)[\s.,!?。，、！？…"'”’)」』]*$/u;
+const HESITATES = /(?:\.\.\.|[…\-–—])\s*$/u;
 const TRAILS_OFF = /(?:\.\.\.|[…,，、;；:：\-–—])\s*$/u;
 
 function normalize(phrase: string): string {
@@ -58,11 +60,27 @@ function normalize(phrase: string): string {
     .replace(/\s+/g, ' ');
 }
 
-/** Read one utterance that a pause started and ended; `previous` is the text before it. */
+/** The text before a final send phrase, or null when the text does not end with one. */
+function beforeFinalSend(text: string, phrases: VoiceCommandPhrases): string | null {
+  for (const phrase of phrases.send) {
+    // Chinese and Japanese are written without spaces between words.
+    const unspaced = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(phrase);
+    const wordStart = unspaced ? '' : '(?<![\\p{L}\\p{N}])';
+    const match = new RegExp(`^(.+?)${wordStart}${phrase}[^\\p{L}\\p{N}]*$`, 'isu').exec(text);
+    if (match && !HESITATES.test(match[1])) return match[1].replace(/[\s,，、]+$/u, '');
+  }
+  return null;
+}
+
+/**
+ * Read one utterance that a pause ended; `previous` is the text before it.
+ * `lastPhraseApart`: the sound had a short pause before its last short phrase.
+ */
 export function parseVoiceCommand(
   spoken: string,
   previous: string,
   phrases: VoiceCommandPhrases,
+  lastPhraseApart = false,
 ): ParsedVoiceCommand {
   const text = spoken.trim();
   const match = FINAL_PHRASE.exec(text);
@@ -73,5 +91,6 @@ export function parseVoiceCommand(
     if (phrases.send.includes(phrase) && !TRAILS_OFF.test(before || previous))
       return { command: 'send', text: before };
   }
-  return { command: null, text };
+  const before = lastPhraseApart ? beforeFinalSend(text, phrases) : null;
+  return before ? { command: 'send', text: before } : { command: null, text };
 }

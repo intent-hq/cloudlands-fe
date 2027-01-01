@@ -78,6 +78,8 @@ interface QueuedSegment {
   spokenAt: number;
   /** A pause came before and after it, so it can hold a command. */
   separate: boolean;
+  /** A pause ended it, and a short one came before its last short phrase. */
+  lastPhraseApart: boolean;
 }
 
 export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
@@ -138,6 +140,7 @@ export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
     if (!ended) return;
     const now = Date.now();
     const spokenAt = metered ? detector.lastSpeechAt : now;
+    const lastPhraseApart = byPause && detector.endsWithShortPhrase();
     segment = keepListening && stream ? recordSegment(stream, byPause) : null;
     detector.startSegment(now);
     if (ended.recorder.state !== 'inactive') ended.recorder.stop();
@@ -160,6 +163,7 @@ export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
       requestId: ended.requestId,
       spokenAt,
       separate: byPause && ended.afterPause,
+      lastPhraseApart,
     });
     void drain(generation);
   }
@@ -211,7 +215,7 @@ export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
     options.onCommand(command);
   }
 
-  function receive(spoken: string, { separate, spokenAt }: QueuedSegment) {
+  function receive(spoken: string, { separate, lastPhraseApart, spokenAt }: QueuedSegment) {
     if (spoken) {
       releaseHeld();
       anyWords = true;
@@ -223,8 +227,8 @@ export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
     const listening = stream !== null && !failed;
     if (spoken) {
       const parsed =
-        separate && listening
-          ? parseVoiceCommand(spoken, options.text(), options.phrases())
+        (separate || lastPhraseApart) && listening
+          ? parseVoiceCommand(spoken, options.text(), options.phrases(), lastPhraseApart)
           : { command: null, text: spoken };
       if (parsed.text) options.onText(parsed.text);
       if (parsed.command === 'cancel' || (parsed.command === 'send' && options.text().trim()))

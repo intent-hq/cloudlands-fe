@@ -29,6 +29,23 @@ describe('spoken Assistant commands', () => {
     expect(parseVoiceCommand(spoken, previous, en)).toEqual({ command: null, text: spoken });
   });
 
+  // macOS returns no punctuation, so the sound has to tell where the last phrase starts.
+  it.each([
+    ['Check the failing build send', 'Check the failing build'],
+    ['Check the failing build Send it', 'Check the failing build'],
+    ['Check the failing build, send.', 'Check the failing build'],
+    ['Is it done? Send it.', 'Is it done?'],
+  ])('%j is the send command when a short pause came before the last phrase', (spoken, text) => {
+    expect(parseVoiceCommand(spoken, '', en, true)).toEqual({ command: 'send', text });
+  });
+
+  it.each(['Tell him what to... send', 'Ask Bob to resend', 'Send it to Bob', 'Stop and cancel'])(
+    '%j stays ordinary text after a short pause',
+    (spoken) => {
+      expect(parseVoiceCommand(spoken, '', en, true)).toEqual({ command: null, text: spoken });
+    },
+  );
+
   it('accepts cancel only as the whole utterance', () => {
     expect(parseVoiceCommand('Cancel.', 'Fix the build.', en).command).toBe('cancel');
   });
@@ -40,6 +57,10 @@ describe('spoken Assistant commands', () => {
       text: 'ビルドを直して。',
     });
     expect(parseVoiceCommand('ビルドを送信', '', ja).command).toBeNull();
+    expect(parseVoiceCommand('ビルドを直して送信', '', ja, true)).toEqual({
+      command: 'send',
+      text: 'ビルドを直して',
+    });
     expect(parseVoiceCommand('Send', 'x', ja).command).toBe('send');
     expect(parseVoiceCommand('Senden.', 'x', voiceCommandPhrases('de-AT')).command).toBe('send');
     expect(parseVoiceCommand('传送', 'x', voiceCommandPhrases('xx')).command).toBeNull();

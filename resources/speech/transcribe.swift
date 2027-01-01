@@ -9,7 +9,7 @@
 //        intent-speech-helper --request-authorization
 //
 // Prints a single JSON object to stdout:
-//   success: {"text": "...", "durationMs": 1234}
+//   success: {"text": "...", "durationMs": 1234}; the text is empty when no words were heard
 //   failure: {"error": "<code>", "message": "..."} with exit code 1
 //   authorization mode: {"status": "authorized" | "denied" | "restricted" | "notDetermined"}
 // Error codes: authorization-denied | recognizer-unavailable | audio-unreadable
@@ -173,6 +173,7 @@ do {
 
 enum AttemptOutcome {
     case transcript(String)
+    case noSpeech
     case failure(String)
     case timedOut
 }
@@ -209,7 +210,11 @@ func attemptRecognition(
         task.cancel()
         return .timedOut
     }
-    if let error = recognitionError {
+    if let error = recognitionError as NSError? {
+        // Speech reports audio without words as an error.
+        if error.domain == "kAFAssistantErrorDomain" && error.code == 1110 {
+            return .noSpeech
+        }
         return .failure(error.localizedDescription)
     }
     return .transcript(transcript ?? "")
@@ -226,10 +231,13 @@ let serverTimeout = min(60.0, max(20.0, clipSeconds * 3 + 10))
 // attempt, not a requirement: when it hangs or errors, retry with Apple's
 // server-based recognition rather than failing the dictation.
 var attemptNotes: [String] = []
+var heardNoSpeech = false
 if recognizer.supportsOnDeviceRecognition {
     switch attemptRecognition(recognizer, requireOnDevice: true, timeout: onDeviceTimeout) {
     case .transcript(let text):
         emit(["text": text, "durationMs": durationMs], exitCode: 0)
+    case .noSpeech:
+        heardNoSpeech = true
     case .failure(let message):
         attemptNotes.append("on-device recognition failed: \(message)")
     case .timedOut:
@@ -239,6 +247,10 @@ if recognizer.supportsOnDeviceRecognition {
 switch attemptRecognition(recognizer, requireOnDevice: false, timeout: serverTimeout) {
 case .transcript(let text):
     emit(["text": text, "durationMs": durationMs], exitCode: 0)
+case .noSpeech:
+    emit(["text": "", "durationMs": durationMs], exitCode: 0)
+case .failure where heardNoSpeech, .timedOut where heardNoSpeech:
+    emit(["text": "", "durationMs": durationMs], exitCode: 0)
 case .failure(let message):
     fail(
         "recognition-failed",
