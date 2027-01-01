@@ -180,14 +180,24 @@ function prepareMain(app, viewDir) {
     dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
     globalThis.transcripts = [];
     globalThis.transcribed = [];
+    const next = () => {
+      const text = globalThis.transcripts.shift() ?? '';
+      globalThis.transcribed.push(text);
+      return text;
+    };
+    // The panel uses macOS dictation when this Electron may use it, and the daemon otherwise.
+    ipcMain.removeHandler('voice:transcribe-local');
+    ipcMain.handle('voice:transcribe-local', () => ({
+      success: true,
+      text: next(),
+      durationMs: null,
+    }));
     const channel = 'backend:request';
     const request = ipcMain._invokeHandlers.get(channel);
     ipcMain.removeHandler(channel);
     ipcMain.handle(channel, async (event, payload) => {
       if (payload?.method !== 'voice.transcribe') return request(event, payload);
-      const text = globalThis.transcripts.shift() ?? '';
-      globalThis.transcribed.push(text);
-      return { ok: true, result: { text, durationMs: null } };
+      return { ok: true, result: { text: next(), durationMs: null } };
     });
   }, viewDir);
 }
@@ -307,7 +317,7 @@ try {
   await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1&agent=${here.agentId}`);
   await shellReady(page);
   await open();
-  await panel.getByText(/Send to:.*local helper/).waitFor();
+  await panel.getByText(/Send to:[\s\S]*local helper/).waitFor();
   await say('Give me a status update.');
   await text('Give me a status update.');
   await say('Send it.');
@@ -334,7 +344,7 @@ try {
   ]) {
     await open(noise);
     if (name === 'quiet room') {
-      await panel.getByText(/Send to:.*local helper/).waitFor();
+      await panel.getByText(/Send to:[\s\S]*local helper/).waitFor();
       await panel.getByRole('button', { name: 'Clear context' }).click();
     }
     await panel.getByText(/Send to:\s*Assistant/).waitFor();
@@ -467,7 +477,11 @@ try {
     1,
   );
   assert.equal((await invoke(page, 'machine-rail:get-state')).selectedId, 'local');
-  assert.equal(await remotePage.evaluate(() => document.hidden), true);
+  // The panel closes on this mark, so that no microphone stays on behind another machine.
+  assert.equal(
+    await remotePage.evaluate(() => document.documentElement.hasAttribute('data-machine-hidden')),
+    true,
+  );
   await shot('local-assistant');
   pass('a remote window sends once to the local Assistant and shows it');
 
