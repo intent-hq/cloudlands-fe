@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.508.1](https://github.com/intent-hq/cloudlands-fe/compare/v2.508.0...v2.508.1) (2027-01-01)
+
+
+### 🐛 Bug Fixes
+
+* **voice:** send spoken words to the open agent and keep the panel open ([#6298](https://github.com/intent-hq/cloudlands-fe/issues/6298)) ([16d689b](https://github.com/intent-hq/cloudlands-fe/commit/16d689b6d923bfb42694ef3c95ab17b9711c8641))
+
 ## [2.508.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.507.0...v2.508.0) (2027-01-01)
 
 
