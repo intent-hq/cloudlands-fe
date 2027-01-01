@@ -33,6 +33,7 @@
   import type { AssistantVoiceContext } from '../assistant-voice-context';
   import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
   import { isMachineShown } from '$lib/utils/machine-toast-forward';
+  import { hasCapability } from '$lib/utils/platform-capabilities';
   import { agentName, openAssistantChat } from '../open-agent';
 
   /** The user chose the global Assistant instead of the open agent. */
@@ -474,7 +475,9 @@
       <p class="min-w-0 type-caption text-muted-foreground">
         {m.bench_voice_sendHint({ command: phrases.send[0], restart: phrases.cancel[0] })}
       </p>
-      <AssistantVoiceShortcut bind:accelerator={shortcut} bind:error={shortcutError} />
+      {#if hasCapability('windowChrome')}
+        <AssistantVoiceShortcut bind:accelerator={shortcut} bind:error={shortcutError} />
+      {/if}
     </div>
   </section>
 {/if}
