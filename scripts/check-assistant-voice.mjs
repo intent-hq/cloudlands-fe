@@ -291,6 +291,12 @@ try {
     until(`the text "${value}"`, async () => (await field.inputValue()) === value, 20_000);
   const micOpen = () => page.evaluate(() => window.micOpen());
 
+  const close = async () => {
+    await panel.getByRole('button', { name: 'Close' }).click();
+    await panel.waitFor({ state: 'detached' });
+    assert.equal(await micOpen(), false);
+  };
+
   await mic.waitFor({ timeout: 45_000 });
   let sent = 0;
   for (const [name, noise] of [
@@ -303,7 +309,7 @@ try {
     assert.equal(asked().length, sent);
     await shot(`listening-${name.replace(' ', '-')}`);
     await say('Send it.');
-    await panel.waitFor({ state: 'detached', timeout: 20_000 });
+    await text('');
     sent += 1;
     await until('the message', () => asked().length === sent);
     await sleep(3_000);
@@ -312,8 +318,11 @@ try {
       assert.match(message, /^Check the failing build and tell me what broke\./);
       assert.doesNotMatch(message, /send it/i);
     }
-    assert.equal(await micOpen(), false);
-    pass(`speech, then "send it", submits once (${name})`);
+    assert.equal(await micOpen(), true);
+    assert.equal(await page.getByText('Intent context:').count(), 0);
+    await shot(`sent-${name.replace(' ', '-')}`);
+    await close();
+    pass(`speech, then "send it", submits once and keeps listening (${name})`);
   }
 
   await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1`);
@@ -333,9 +342,7 @@ try {
   await text('Start with the tests.');
   assert.equal(asked().length, sent);
   pass('"cancel" clears the text and keeps listening');
-  await panel.getByRole('button', { name: 'Close' }).click();
-  await panel.waitFor({ state: 'detached' });
-  assert.equal(await micOpen(), false);
+  await close();
 
   // macOS returns no punctuation, and no words for a noise.
   await open();
@@ -349,10 +356,11 @@ try {
     'Check the failing build and tell me what broke [[slnc 400]] send',
     'Check the failing build and tell me what broke send',
   );
-  await panel.waitFor({ state: 'detached', timeout: 20_000 });
+  await text('');
   sent += 1;
   await until('the message', () => asked().length === sent);
   assert.match(asked().at(-1), /^Check the failing build and tell me what broke(?! send)/);
+  await close();
   pass('a noise keeps the microphone open, and "send" after a short pause submits');
   await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1`);
   await shellReady(page);
@@ -366,7 +374,7 @@ try {
   await text('Still here.');
   await shot('after-silence');
   pass('40 s of room noise transcribes nothing and keeps listening');
-  await panel.getByRole('button', { name: 'Close' }).click();
+  await close();
 
   const pairing = remote.call('server.pairingInfo');
   const { connection: machine } = await invoke(page, 'connections:add', {
@@ -429,6 +437,7 @@ try {
     1,
   );
   assert.equal((await invoke(page, 'machine-rail:get-state')).selectedId, 'local');
+  assert.equal(await remotePage.evaluate(() => document.hidden), true);
   await shot('local-assistant');
   pass('a remote window sends once to the local Assistant and shows it');
 

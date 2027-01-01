@@ -2,8 +2,8 @@
  * Hands-free dictation for the Assistant panel. One microphone stream stays
  * open; each pause in speech ends a segment, which is transcribed while the
  * next segment is already being recorded. Segments are transcribed in order.
- * Silence, noise and a failed segment do not end it: only `stop`, `cancel`, a
- * spoken "send" or a broken microphone or engine do.
+ * Silence, noise, spoken commands and a failed segment do not end it: only
+ * `stop`, `cancel` or a broken microphone or engine do.
  */
 import {
   transcribeWithSelectedEngine,
@@ -65,7 +65,6 @@ export interface HandsFreeDictationOptions {
   text: () => string;
   onState: (state: HandsFreeState) => void;
   onText: (text: string) => void;
-  /** "send" arrives with the microphone off; after "cancel" listening goes on. */
   onCommand: (command: 'send' | 'cancel') => void;
 }
 
@@ -234,7 +233,7 @@ export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
     }
     // Words that follow "send" change its meaning: wait for them.
     if (heldSend && listening && queue.length === 0 && detector.lastSpeechAt === null) {
-      cancel();
+      heldSend = null;
       options.onCommand('send');
     }
   }

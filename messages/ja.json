@@ -25,6 +25,7 @@
   "bench_inbox_open": "会話を開く",
   "bench_voice_retry": "再録音",
   "bench_voice_sendHint": "少し間をおいて「{command}」と言うと送信、「{restart}」と言うと最初からやり直します。",
+  "bench_voice_sent": "アシスタントに送信しました。",
   "bench_voice_incomplete": "一部の言葉を文字に起こせませんでした。テキストを確認してから「アシスタントに送信」を選択してください。",
   "bench_voice_recording_error": "録音できませんでした。マイクと音声設定を確認してから再試行してください。",
   "bench_section_changed": "セクションを更新しました",

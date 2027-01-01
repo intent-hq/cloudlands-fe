@@ -25,6 +25,7 @@
   "bench_inbox_open": "Open conversation",
   "bench_voice_retry": "Record again",
   "bench_voice_sendHint": "Pause, then say “{command}” to finish or “{restart}” to start over.",
+  "bench_voice_sent": "Sent to Assistant.",
   "bench_voice_incomplete": "Some words were not transcribed. Check the text, then select Send to Assistant.",
   "bench_voice_recording_error": "Recording failed. Check your microphone and voice settings, then try again.",
   "bench_section_changed": "Sections updated",

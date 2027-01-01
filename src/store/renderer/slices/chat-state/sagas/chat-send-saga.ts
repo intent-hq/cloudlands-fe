@@ -92,6 +92,7 @@ import { selectProviderModels } from '../../model/model-selectors';
 import { CHIEF_WORKSPACE_ID } from '../../sidebar-nav/sidebar-nav-types';
 import { selectDesktopViewId } from '../../machine-rail/machine-rail-selectors';
 import { desktopView } from '$shared/desktop-views';
+import { withVoiceContextRule } from '$shared/assistant-view-context';
 import { clearChatDraft } from '../../transient-ui/transient-ui-slice';
 import { selectWorkspaceById } from '../../workspace/workspace-selectors';
 import { createChiefVirtualWorkspace } from '../../workspace-agents/chief-virtual-workspace';
@@ -768,10 +769,12 @@ function* handleSend(action: SendAction): SagaGenerator<void> {
     payload.wsId === CHIEF_WORKSPACE_ID && !payload.text.trimStart().startsWith('/')
       ? desktopView(yield* selectDesktopViewId.effect())
       : undefined;
+  const text =
+    payload.wsId === CHIEF_WORKSPACE_ID ? withVoiceContextRule(payload.text) : payload.text;
   yield* dispatchToLifecycle(
     agentId,
     payload.wsId,
-    view?.assistantContext ? payload.text.trimEnd() + view.assistantContext : payload.text,
+    view?.assistantContext ? text.trimEnd() + view.assistantContext : text,
     payload.workspaceContextStr,
     {
       submission: payload.submission,

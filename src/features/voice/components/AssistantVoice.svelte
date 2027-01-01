@@ -36,6 +36,7 @@
   let text = $state('');
   let error = $state('');
   let sending = $state(false);
+  let sent = $state(false);
   /** Send was clicked while the last words were still on their way. */
   let sendWhenReady = false;
   /** Cleared when the user stops recording, so that a failed send does not reopen the microphone. */
@@ -135,13 +136,14 @@
       listening = next;
       if (!sendWhenReady || pending) return;
       sendWhenReady = false;
-      if (next.phase !== 'error') void submit();
+      if (next.phase !== 'error') submit();
     },
     onText: appendSpoken,
     onCommand: (command) => {
-      if (command === 'send') return void submit();
+      if (command === 'send') return void deliver();
       text = '';
       error = '';
+      sent = false;
     },
   });
   /** Words are still on their way into the text. */
@@ -157,6 +159,7 @@
     if (context) context = { ...context, lastActive };
     text = '';
     error = '';
+    sent = false;
     sendWhenReady = false;
     open = true;
     void tick().then(() => {
@@ -178,33 +181,37 @@
     recording.cancel();
     closeReview();
   }
-  async function submit() {
+  function submit() {
     if (sending) return;
     if (pending) {
       sendWhenReady = true;
       recording.stop();
-      return;
-    }
-    if (!text.trim()) {
-      if (handsFree) listen();
-      return;
-    }
-    recording.cancel();
+    } else if (text.trim()) void deliver();
+    else if (handsFree) listen();
+  }
+  async function deliver() {
+    if (sending) return;
+    const request = text;
     sending = true;
+    sent = false;
     error = '';
     try {
       if (!(await validateContext(context))) {
         error = m.bench_voice_text2();
         return;
       }
-      await send(text.trim(), context);
-      closeReview();
+      await send(request.trim(), context);
+      // Words spoken during the send belong to the next request.
+      if (text.startsWith(request)) text = text.slice(request.length).trimStart();
+      sent = true;
     } catch {
       error = m.bench_voice_text3();
     } finally {
       sending = false;
-      if (open && handsFree) listen();
     }
+    // The send showed the Assistant in another window: do not listen behind it.
+    if (sent && document.hidden) cancel();
+    else if (open && handsFree) listen();
   }
   onMount(() =>
     // eslint-disable-next-line intent/no-component-async-data-fetch -- installs a transient native event listener, not domain data
@@ -323,6 +330,7 @@
       /></label
     >
     {#if error}<p role="alert">{error}</p>{/if}
+    {#if sent && !text.trim()}<p role="status">{m.bench_voice_sent()}</p>{/if}
     <Button
       onclick={submit}
       disabled={sending || listening.phase === 'starting' || (!text.trim() && !pending)}

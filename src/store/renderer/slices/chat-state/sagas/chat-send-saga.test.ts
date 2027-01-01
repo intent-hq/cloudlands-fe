@@ -712,9 +712,13 @@ describe('chatSendSaga', () => {
       {},
       true,
     );
-    run.channel.put(sendMessage(AGENT, { wsId: '__chief__', text: 'Find my labels' }));
+    const context = 'Intent context: {"connectionId":"local","workspaceId":"w"}';
+    run.channel.put(
+      sendMessage(AGENT, { wsId: '__chief__', text: `Find my labels\n\n${context}` }),
+    );
     await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
     const [, content, , options] = mocks.send.mock.calls[0];
+    expect(content).toContain(`${context} (`);
     expect(content).toContain('Intent Bench');
     expect(content).toContain('across machines');
     expect(stripInternalDeliveryNotes(content, options.messageMetadata)).toBe('Find my labels');

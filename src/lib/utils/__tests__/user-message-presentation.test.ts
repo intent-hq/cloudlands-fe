@@ -42,6 +42,18 @@ describe('user-message presentation sanitization', () => {
     );
   });
 
+  it('removes the trailing context of a spoken request, whole or cut off in a preview', () => {
+    const context = 'Intent context: {"connectionId":"local","workspaceId":"w","lastActive":false}';
+    expect(stripInternalDeliveryNotes(`Test\n\n${context}`)).toBe('Test');
+    expect(stripInternalDeliveryNotes(`Test\n\n${context}\n\n${WAIT_NOTE}`)).toBe('Test');
+    expect(stripTruncatedTrailingDeliveryNote(`Test\n\n${context.slice(0, 45)}`)).toBe('Test');
+    for (const authored of [
+      `Test\n\n${context}\n\nWhat is this?`,
+      'Test\n\nIntent context: my own words',
+    ])
+      expect(stripInternalDeliveryNotes(authored)).toBe(authored);
+  });
+
   it('removes the preemption-attribution note alone or alongside queue notes', () => {
     expect(stripInternalDeliveryNotes(`Rebase onto main\n\n${PREEMPTION_NOTE}`)).toBe(
       'Rebase onto main',

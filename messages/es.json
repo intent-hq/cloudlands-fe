@@ -25,6 +25,7 @@
   "bench_inbox_open": "Abrir conversación",
   "bench_voice_retry": "Volver a grabar",
   "bench_voice_sendHint": "Haz una pausa y di «{command}» para terminar o «{restart}» para empezar de nuevo.",
+  "bench_voice_sent": "Enviado al Asistente.",
   "bench_voice_incomplete": "Algunas palabras no se transcribieron. Revisa el texto y luego selecciona «Enviar al Asistente».",
   "bench_voice_recording_error": "Error de grabación. Comprueba el micrófono y los ajustes de voz e inténtalo de nuevo.",
   "bench_section_changed": "Secciones actualizadas",

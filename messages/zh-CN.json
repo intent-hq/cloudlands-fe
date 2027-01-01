@@ -25,6 +25,7 @@
   "bench_inbox_open": "打开对话",
   "bench_voice_retry": "重新录音",
   "bench_voice_sendHint": "停顿一下，再说“{command}”即可发送，说“{restart}”则重新开始。",
+  "bench_voice_sent": "已发送给助手。",
   "bench_voice_incomplete": "部分内容未能转写。请检查文本，然后选择“发送给助手”。",
   "bench_voice_recording_error": "录音失败。请检查麦克风和语音设置后重试。",
   "bench_section_changed": "分组已更新",

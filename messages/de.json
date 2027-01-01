@@ -25,6 +25,7 @@
   "bench_inbox_open": "Unterhaltung öffnen",
   "bench_voice_retry": "Erneut aufnehmen",
   "bench_voice_sendHint": "Mach eine kurze Pause und sage „{command}“, um abzuschließen, oder „{restart}“, um neu zu beginnen.",
+  "bench_voice_sent": "An den Assistenten gesendet.",
   "bench_voice_incomplete": "Einige Wörter wurden nicht transkribiert. Prüfe den Text und wähle dann „An den Assistenten senden“.",
   "bench_voice_recording_error": "Aufnahme fehlgeschlagen. Prüfe Mikrofon und Spracheinstellungen und versuche es erneut.",
   "bench_section_changed": "Abschnitte aktualisiert",

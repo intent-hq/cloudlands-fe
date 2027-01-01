@@ -8,6 +8,7 @@ import {
 } from './collaborator-sender-attribution';
 import { getQueueInfo } from './queue-info';
 import { desktopView } from '$shared/desktop-views';
+import { TRAILING_VOICE_CONTEXT } from '$shared/assistant-view-context';
 
 const ISO_TIMESTAMP = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})`;
 const WAIT_DURATION = String.raw`(?:\d+s|\d+m \d+s|\d+h \d+m)`;
@@ -50,7 +51,8 @@ export function stripInternalDeliveryNotes(text: string, metadata?: unknown): st
   let previous: string;
   do {
     previous = presented;
-    for (const pattern of patterns) presented = presented.replace(pattern, '');
+    for (const pattern of [...patterns, TRAILING_VOICE_CONTEXT])
+      presented = presented.replace(pattern, '');
   } while (presented !== previous);
   if (metadata && typeof metadata === 'object') {
     const id =
@@ -60,7 +62,8 @@ export function stripInternalDeliveryNotes(text: string, metadata?: unknown): st
           ? 'bench'
           : undefined;
     const note = desktopView(id).assistantContext;
-    if (note && presented.endsWith(note)) return presented.slice(0, -note.length);
+    if (note && presented.endsWith(note))
+      return presented.slice(0, -note.length).replace(TRAILING_VOICE_CONTEXT, '');
   }
   return presented;
 }
@@ -78,6 +81,7 @@ const QUEUE_NOTE_STEM = '[SYSTEM NOTE] This message was queued';
  * use `stripInternalDeliveryNotes`.
  */
 export function stripTruncatedTrailingDeliveryNote(text: string, metadata?: unknown): string {
+  if (TRAILING_VOICE_CONTEXT.test(text)) return stripInternalDeliveryNotes(text, metadata);
   const match = /(?:\r?\n){2,}(\[[^\n]*)$/u.exec(text);
   if (!match) return text;
   const fragment = match[1];
