@@ -4,6 +4,13 @@
 
 From version 2.0.0 onward, release notes are published on the [GitHub Releases page](https://github.com/intent-hq/cloudlands-releases/releases). Auto-generated entries for 2.x releases also appear below.
 
+## [2.508.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.507.0...v2.508.0) (2027-01-01)
+
+
+### 🚀 Features
+
+* **voice:** make Talk to Assistant hands-free from any machine ([#6198](https://github.com/intent-hq/cloudlands-fe/issues/6198)) ([e48c30c](https://github.com/intent-hq/cloudlands-fe/commit/e48c30cdfa218eb55e813d50637d6e715a5f720e))
+
 ## [2.507.0](https://github.com/intent-hq/cloudlands-fe/compare/v2.506.1...v2.507.0) (2026-12-31)
 
 
