@@ -335,7 +335,7 @@
     "svelte-sonner": "^1.2.3",
     "svelte-tiptap": "^3.0.2",
     "tailwind-merge": "^3.7.1",
-    "tailwind-variants": "^3.3.1",
+    "tailwind-variants": "^4.1.0",
     "tailwindcss": "^4.3.5",
     "tsc-alias": "^1.9.11",
     "tsx": "^4.23.16",
