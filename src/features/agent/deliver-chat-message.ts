@@ -1,4 +1,5 @@
 import { getItem } from '@themislib/themis/utils/collections/collection-utils';
+import { selectSteerByDefaultAgent } from '$features/agent-steer/agent-steer-selectors';
 import { store } from '$store/renderer/store';
 import { sendMessage } from '$store/renderer/slices/chat-state/chat-state-slice';
 import { selectPendingSubmissionEntry } from '$store/renderer/slices/pending-submissions/pending-submissions-selectors';
@@ -21,8 +22,11 @@ function submissionOutcome({ scope, id }: SubmissionReference): boolean | undefi
 /** Send text to an agent's chat from outside its composer; false when it is known not to be sent. */
 export async function deliverChatMessage(
   agentId: string,
-  payload: { wsId: string; text: string; agentName?: string },
+  message: { wsId: string; text: string; agentName?: string },
 ): Promise<boolean> {
+  // As in the composer: with "Steer by default", a busy agent gets the message in its current turn.
+  const forceSubmit = selectSteerByDefaultAgent.select(store.state, agentId);
+  const payload = { ...message, forceSubmit };
   const admitted = admitChatMessage(store, agentId, payload);
   if (!admitted) return false;
   const submission = { scope: admitted.scope, id: admitted.submission.id };
