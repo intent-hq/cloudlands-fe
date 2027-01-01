@@ -25,8 +25,8 @@ const heard = (page: Page, count: number) =>
   expect.poll(async () => (await read(page)).heard.length, { timeout: 15_000 }).toBe(count);
 
 async function open(page: Page) {
-  await page.getByRole('button', { name: 'Talk to Assistant' }).click();
-  const panel = page.getByRole('region', { name: 'Talk to Assistant' });
+  await page.getByRole('button', { name: 'Talk to agent' }).click();
+  const panel = page.getByRole('region', { name: 'Talk to agent' });
   await expect(panel.getByText('Listening')).toBeVisible();
   return { panel, field: panel.locator('textarea') };
 }
@@ -67,7 +67,7 @@ test('a request that ends in the ordinary word "send" stays for review', async (
   await say(page, 'Tell him what to send.');
   await expect(field).toHaveValue('Tell him what to send.', { timeout: 15_000 });
   expect((await read(page)).sent).toEqual([]);
-  await panel.getByRole('button', { name: 'Send to Assistant' }).click();
+  await panel.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(field).toHaveValue('');
   expect((await read(page)).sent).toEqual(['Tell him what to send.']);
   await expect.poll(async () => (await read(page)).micOpen).toBe(true);

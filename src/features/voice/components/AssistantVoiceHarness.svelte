@@ -19,9 +19,16 @@
 
 <AssistantVoice
   captureContext={() => null}
+  currentContext={() => ({
+    connectionId: 'local',
+    workspaceId: 'workspace',
+    agentId: 'agent',
+    label: 'Test agent',
+  })}
   validateContext={async () => true}
-  send={async (text) => {
-    if (failSend) throw new Error('unavailable');
+  deliverMessage={async (_agentId, { text }) => {
+    if (failSend) return false;
     sent.push(text);
+    return true;
   }}
 />

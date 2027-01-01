@@ -1,7 +1,12 @@
+<script module lang="ts">
+  /** Distance from the right and bottom window edges; kept while the app runs. */
+  let lastPlace = { right: 16, bottom: 48 };
+</script>
+
 <script lang="ts">
   import { flushSync, onDestroy, onMount, tick } from 'svelte';
   import Fa from 'svelte-fa';
-  import { faMicrophone } from '@fortawesome/free-solid-svg-icons';
+  import { faGripVertical, faMicrophone } from '@fortawesome/free-solid-svg-icons';
   import { m } from '$shared/paraglide/messages.js';
   import { Input } from '$lib/components/ui/input';
   import { Textarea } from '$lib/components/ui/textarea';
@@ -14,24 +19,36 @@
   import { selectVoiceLanguage } from '$store/renderer/slices/voice-settings/voice-settings-selectors';
   import { loadVoiceInputDevicePreference } from '../voice-input-device-preference';
   import type { AssistantVoiceContext } from '../assistant-voice-context';
+  import { deliverChatMessage } from '$features/agent/deliver-chat-message';
+  import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
+  import { MACHINE_HIDDEN_ATTRIBUTE } from '$shared/types/machine-rail';
+  import { agentName, openAssistantChat } from '../open-agent';
+
+  const TARGET_POLL_MS = 300;
+  const EDGE = 8;
+  const KEY_STEP = 24;
 
   let {
     captureContext,
     currentContext,
     validateContext,
-    send,
+    deliverMessage = deliverChatMessage,
     available = true,
     shortcutOnly = false,
   }: {
     captureContext: () => AssistantVoiceContext | null;
+    /** The agent chat that is open now. */
     currentContext?: () => AssistantVoiceContext | null;
     validateContext: (context: AssistantVoiceContext | null) => Promise<boolean>;
-    send: (text: string, context: AssistantVoiceContext | null) => Promise<void>;
+    /** Not used; views made for older hosts pass it. */
+    send?: (text: string, context: AssistantVoiceContext | null) => Promise<void>;
+    deliverMessage?: typeof deliverChatMessage;
     available?: boolean;
     shortcutOnly?: boolean;
   } = $props();
   let open = $state(false);
-  let context = $state<AssistantVoiceContext | null>(null);
+  /** The open agent, which gets the text. */
+  let target = $state<AssistantVoiceContext | null>(null);
   let listening = $state<HandsFreeState>({ phase: 'idle' });
   let text = $state('');
   let error = $state('');
@@ -152,11 +169,60 @@
       ? listening.speaking || listening.transcribing
       : listening.phase === 'starting' || listening.phase === 'transcribing',
   );
-  export function start(lastActive = false) {
+  function openAgent(): AssistantVoiceContext | null {
+    const context = currentContext?.();
+    return context?.agentId ? context : openAssistantChat();
+  }
+  let panel = $state<HTMLElement | null>(null);
+  let place = $state(lastPlace);
+  /** Move the panel, but keep all of it in the window. */
+  function movePanel(right: number, bottom: number) {
+    if (!panel) return;
+    const fit = (value: number, room: number) => Math.max(EDGE, Math.min(value, room - EDGE));
+    place = {
+      right: fit(right, window.innerWidth - panel.offsetWidth),
+      bottom: fit(bottom, window.innerHeight - panel.offsetHeight),
+    };
+    lastPlace = place;
+  }
+  $effect(() => {
+    if (!panel) return;
+    const observer = new ResizeObserver(() => movePanel(place.right, place.bottom));
+    observer.observe(panel);
+    return () => observer.disconnect();
+  });
+  let drag: { x: number; y: number; right: number; bottom: number } | null = null;
+  function startDrag(event: PointerEvent & { currentTarget: HTMLElement }) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag = { x: event.clientX, y: event.clientY, ...place };
+  }
+  function moveDrag(event: PointerEvent) {
+    if (drag) movePanel(drag.right + drag.x - event.clientX, drag.bottom + drag.y - event.clientY);
+  }
+  function moveByKey(event: KeyboardEvent) {
+    const [left, up] =
+      { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key] ??
+      [];
+    if (left === undefined || up === undefined) return;
+    event.preventDefault();
+    movePanel(place.right + left * KEY_STEP, place.bottom + up * KEY_STEP);
+  }
+  $effect(() => {
+    if (!open) return;
+    const timer = setInterval(() => {
+      // Another machine is on screen: its agents are not these, and nobody sees this panel.
+      if (document.documentElement.hasAttribute(MACHINE_HIDDEN_ATTRIBUTE)) cancel();
+      else if (!sending) target = openAgent();
+    }, TARGET_POLL_MS);
+    return () => clearInterval(timer);
+  });
+  export function start() {
     if (open) return;
     restoreSource = captureSource();
-    context = captureContext();
-    if (context) context = { ...context, lastActive };
+    captureContext();
+    target = openAgent();
     text = '';
     error = '';
     sent = false;
@@ -196,11 +262,15 @@
     sent = false;
     error = '';
     try {
-      if (!(await validateContext(context))) {
+      target = openAgent();
+      const { workspaceId, agentId } = target ?? {};
+      const known = workspaceId === CHIEF_WORKSPACE_ID ? null : target;
+      if (!workspaceId || !agentId || !(await validateContext(known))) {
         error = m.bench_voice_text2();
         return;
       }
-      await send(request.trim(), context);
+      const message = { wsId: workspaceId, text: request.trim(), agentName: agentName(agentId) };
+      if (!(await deliverMessage(agentId, message))) throw new Error('The message was not sent');
       // Words spoken during the send belong to the next request.
       if (text.startsWith(request)) text = text.slice(request.length).trimStart();
       sent = true;
@@ -209,9 +279,7 @@
     } finally {
       sending = false;
     }
-    // The send showed the Assistant in another window: do not listen behind it.
-    if (sent && document.hidden) cancel();
-    else if (open && handsFree) listen();
+    if (open && handsFree) listen();
   }
   onMount(() =>
     // eslint-disable-next-line intent/no-component-async-data-fetch -- installs a transient native event listener, not domain data
@@ -225,6 +293,7 @@
 </script>
 
 <svelte:window
+  onresize={() => movePanel(place.right, place.bottom)}
   onkeydown={(event) => {
     if (open && event.key === 'Escape') {
       event.preventDefault();
@@ -252,35 +321,31 @@
   >
 {/if}
 {#if open}
-  <section aria-label={m.bench_voice_text9()} class="assistant-voice">
-    <p class="break-words" aria-live="polite">
-      {context?.lastActive ? m.bench_voice_text4() : m.bench_voice_text5()}
-      {context?.label ?? m.bench_voice_text6()}
-    </p>
-    <div class="flex flex-wrap gap-2">
-      {#if currentContext}
-        <Button
-          disabled={sending}
-          onclick={() => {
-            const next = currentContext?.();
-            if (!next) {
-              error = m.bench_voice_text2();
-              return;
-            }
-            context = next;
-            error = '';
-          }}>{m.bench_voice_retarget()}</Button
-        >
-      {/if}
-      {#if context}
-        <Button
-          onclick={() => {
-            context = null;
-            error = '';
-          }}
-          disabled={sending}>{m.bench_voice_text10()}</Button
-        >
-      {/if}
+  <section
+    bind:this={panel}
+    aria-label={m.bench_voice_text9()}
+    class="assistant-voice"
+    style:right="{place.right}px"
+    style:bottom="{place.bottom}px"
+  >
+    <!-- svelte-ignore a11y_no_static_element_interactions (the button inside moves the panel by key) -->
+    <div
+      class="flex cursor-grab touch-none items-center gap-2 select-none active:cursor-grabbing"
+      onpointerdown={startDrag}
+      onpointermove={moveDrag}
+      onpointerup={() => (drag = null)}
+      onpointercancel={() => (drag = null)}
+    >
+      <Button
+        variant="ghost"
+        size="icon-compact"
+        class="cursor-grab"
+        aria-label={m.bench_voice_move_ariaLabel()}
+        onkeydown={moveByKey}><Fa icon={faGripVertical} /></Button
+      >
+      <p class="min-w-0 break-words" aria-live="polite">
+        {#if target}{m.bench_voice_text5()} {target.label}{:else}{m.bench_voice_text2()}{/if}
+      </p>
     </div>
     {#if listening.phase === 'listening'}
       <p class="flex items-center justify-between gap-2">
@@ -344,9 +409,9 @@
   .assistant-voice {
     position: fixed;
     z-index: 1000;
-    inset: auto 16px 48px auto;
+    -webkit-app-region: no-drag;
     width: min(420px, calc(100vw - 32px));
-    max-height: calc(100vh - 64px);
+    max-height: calc(100vh - 16px);
     overflow: auto;
     background: hsl(var(--background));
     color: hsl(var(--foreground));

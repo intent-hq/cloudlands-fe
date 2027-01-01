@@ -4,7 +4,6 @@ import { IPC_CHANNELS } from '../shared/ipc-registry';
 import { createValidatedHandler } from './ipc-validation-middleware';
 import { getStrictBackendBindingForWebContents } from './window-backend';
 
-/** The owner snapshots the last active Intent context before showing its voice UI. */
 function registerAssistantGlobalShortcut(options: {
   initial: string | null;
   activate: () => void;
@@ -69,7 +68,7 @@ function registerAssistantGlobalShortcut(options: {
 
 /** Register after app readiness. Track Intent frames, never inspect other apps. */
 export async function initializeAssistantGlobalShortcut() {
-  const { app, BrowserWindow } = await import('electron');
+  const { app } = await import('electron');
   const { mostRecentFrame } = await import('./frames');
   const { getShownRendererWebContents } = await import('./window-backend');
   const { getLocalPref, setLocalPref } = await import('./local-prefs');
@@ -78,17 +77,12 @@ export async function initializeAssistantGlobalShortcut() {
     initial: typeof saved === 'string' ? saved : null,
     persist: (key) => setLocalPref('assistantVoiceShortcut', key),
     activate() {
-      const current = BrowserWindow.getFocusedWindow();
       const target = mostRecentFrame();
       if (!target || target.isDestroyed()) return;
       const renderer = getShownRendererWebContents(target);
       if (renderer.isDestroyed()) return;
-      // On X11 Electron can still report the minimized frame as focused.
-      const minimized = target.isMinimized();
-      renderer.send(IPC_CHANNELS.ASSISTANT_VOICE.START, {
-        lastActive: minimized || target !== current,
-      });
-      if (minimized) target.restore();
+      renderer.send(IPC_CHANNELS.ASSISTANT_VOICE.START);
+      if (target.isMinimized()) target.restore();
       target.show();
       target.focus();
     },

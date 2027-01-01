@@ -6,5 +6,4 @@ export interface AssistantVoiceContext {
   panelId?: string;
   tabId?: string;
   label: string;
-  lastActive?: boolean;
 }

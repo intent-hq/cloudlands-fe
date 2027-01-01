@@ -7,7 +7,7 @@ export function saveAssistantShortcut(accelerator: string | null) {
   });
 }
 export function installAssistantVoiceShortcut(
-  start: (lastActive: boolean) => void,
+  start: () => void,
   initial: (key: string, unavailable: boolean) => void,
 ) {
   const api = electronAPI();
@@ -21,9 +21,7 @@ export function installAssistantVoiceShortcut(
       if (live && result?.accelerator) initial(result.accelerator, !!result.unavailable);
     })
     .catch(() => {});
-  const id = api.on(IPC_CHANNELS.ASSISTANT_VOICE.START, (payload: unknown) => {
-    start((payload as { lastActive?: boolean })?.lastActive === true);
-  });
+  const id = api.on(IPC_CHANNELS.ASSISTANT_VOICE.START, () => start());
   return () => {
     live = false;
     api.offById(IPC_CHANNELS.ASSISTANT_VOICE.START, id);

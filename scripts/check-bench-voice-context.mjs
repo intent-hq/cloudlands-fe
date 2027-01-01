@@ -22,32 +22,19 @@ export default async function checkBenchVoiceContext({ app, page, userDataDir })
     .locator('[data-sonner-toast]')
     .filter({ hasText: 'intentd version mismatch' });
   if (await warning.isVisible()) await warning.locator('[data-close-button]').click();
-  await bench.getByRole('button', { name: 'Talk to Assistant' }).click({ timeout: 10000 });
-  const review = bench.getByRole('region', { name: 'Talk to Assistant' });
+  await bench.getByRole('button', { name: 'Talk to agent' }).click({ timeout: 10000 });
+  const review = bench.getByRole('region', { name: 'Talk to agent' });
   await review.getByText(/Coordinator/).waitFor({ timeout: 5000 });
   const draft = review.locator('textarea');
   await draft.fill('Unsent voice fallback');
   await bar.getByText('Agent', { exact: true }).first().click({ timeout: 5000 });
   await bar.getByRole('tab', { name: /Agent/, selected: true }).waitFor({ timeout: 5000 });
-  assert(await review.getByText(/Coordinator/).isVisible());
-  await review.getByRole('button', { name: 'Use current tab' }).click();
   await review.getByText(/· Agent$/).waitFor({ timeout: 5000 });
   const selected = bar.getByRole('tab', { name: /Agent/, selected: true });
   await selected.getByRole('button', { name: 'Close tab' }).click({ timeout: 5000 });
-  const reopen = bar.getByRole('navigation').getByRole('button', { name: 'Agent', exact: true });
-  await reopen.waitFor({ timeout: 5000 });
-  await review.getByRole('button', { name: 'Send to Assistant' }).click({ timeout: 5000 });
-  await review.getByText(/This context is no longer available/).waitFor({ timeout: 5000 });
-  assert.equal(await draft.inputValue(), 'Unsent voice fallback');
-  await reopen.click();
-  await selected.waitFor({ timeout: 5000 });
-  await review.getByRole('button', { name: 'Use current tab' }).click();
-  assert.equal(await review.getByText(/This context is no longer available/).count(), 0);
-  console.log('Closed target blocked submission and preserved the review for retargeting.');
-  await review.getByRole('button', { name: 'Clear context' }).click();
-  await review.getByText(/No workspace context/).waitFor({ timeout: 5000 });
-  assert.equal(await draft.inputValue(), 'Unsent voice fallback');
-  await review.getByRole('button', { name: 'Cancel' }).click();
+  await review.getByText(/Coordinator/).waitFor({ timeout: 5000 });
+  console.log('The voice target followed the open chat.');
+  await review.getByRole('button', { name: 'Close' }).click();
   await review.waitFor({ state: 'detached', timeout: 5000 });
   await bar.getByText('Coordinator', { exact: true }).click();
   const editor = bench
@@ -72,10 +59,10 @@ export default async function checkBenchVoiceContext({ app, page, userDataDir })
         .flatMap((frame) => frame.contentView.children)
         .find((child) => child.getVisible() && child.webContents?.getURL() === url)?.webContents;
       if (!renderer) throw new Error('Missing visible Bench renderer');
-      renderer.send('assistant-voice:start', { lastActive: true });
+      renderer.send('assistant-voice:start');
     }, page.url());
   await trigger();
-  await review.getByText(/Last active context/).waitFor({ timeout: 5000 });
+  await review.getByText(/Send to:/).waitFor({ timeout: 5000 });
   await draft.fill('Keep this review');
   await trigger();
   await page.evaluate(
@@ -83,7 +70,7 @@ export default async function checkBenchVoiceContext({ app, page, userDataDir })
   );
   assert.equal(await review.count(), 1);
   assert.equal(await draft.inputValue(), 'Keep this review');
-  await review.getByText('Assistant shortcut', { exact: true }).click();
+  await review.getByText('Voice shortcut', { exact: true }).click();
   const key = review.getByRole('textbox', { name: 'System shortcut' });
   if (process.env.BENCH_INVALID_SHORTCUT) {
     await review.getByText('Shortcut unavailable', { exact: true }).waitFor({ timeout: 5000 });
@@ -116,17 +103,17 @@ export default async function checkBenchVoiceContext({ app, page, userDataDir })
   assert.equal(await editor.innerText(), 'Unsent chat draft');
   assert(await editor.evaluate((el) => el === document.activeElement));
   assert.deepEqual(await selection(), before);
-  await bench.getByRole('button', { name: 'Talk to Assistant' }).click();
+  await bench.getByRole('button', { name: 'Talk to agent' }).click();
   await draft.waitFor({ timeout: 5000 });
   assert(await draft.evaluate((node) => node === document.activeElement));
   await page.keyboard.insertText('Typed fallback');
   assert.equal(await draft.inputValue(), 'Typed fallback');
-  await review.getByRole('button', { name: 'Cancel' }).click();
+  await review.getByRole('button', { name: 'Close' }).click();
   await review.waitFor({ state: 'detached', timeout: 5000 });
   assert.equal(await editor.innerText(), 'Unsent chat draft');
   assert(await editor.evaluate((node) => node === document.activeElement));
   assert.deepEqual(await selection(), before);
-  console.log('Microphone button routed typing to review and Cancel restored chat selection.');
+  console.log('Microphone button routed typing to review and Close restored chat selection.');
   // The original composer remains mounted while the other agent is selected.
   await trigger();
   await draft.waitFor({ timeout: 5000 });
@@ -134,7 +121,7 @@ export default async function checkBenchVoiceContext({ app, page, userDataDir })
   await selected.waitFor({ timeout: 5000 });
   await editor.waitFor({ timeout: 5000 });
   const otherDraft = await editor.innerText();
-  await review.getByRole('button', { name: 'Cancel' }).click();
+  await review.getByRole('button', { name: 'Close' }).click();
   await review.waitFor({ state: 'detached', timeout: 5000 });
   assert(await selected.isVisible());
   assert.equal(await editor.innerText(), otherDraft);

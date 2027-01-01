@@ -8,7 +8,6 @@ import {
 } from './collaborator-sender-attribution';
 import { getQueueInfo } from './queue-info';
 import { desktopView } from '$shared/desktop-views';
-import { TRAILING_VOICE_CONTEXT } from '$shared/assistant-view-context';
 
 const ISO_TIMESTAMP = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})`;
 const WAIT_DURATION = String.raw`(?:\d+s|\d+m \d+s|\d+h \d+m)`;
@@ -18,6 +17,9 @@ const STALE_REDRIVE_NOTE = String.raw`\[SYSTEM NOTE\] This message was queued be
 // (intent-hq/intent#9430); model-facing only, like the queue notes.
 const PREEMPTION_NOTE_STEM = '[SYSTEM NOTE] This message interrupted your previous turn.';
 const PREEMPTION_ATTRIBUTION_NOTE = String.raw`\[SYSTEM NOTE\] This message interrupted your previous turn\. Any "interrupted by user" text, or tool-use rejection telling you to stop and wait for the user, just before this message was caused by this message's delivery, not by the user\. Do not wait for the user because of it: act on this message, and re-run an interrupted tool call if it is still needed\.`;
+
+/** Model-facing references that earlier versions added to a spoken request. Previews can cut them. */
+const TRAILING_VOICE_CONTEXT = /(?:\r?\n){2,}Intent context: \{"connectionId":[^\r\n]*(?:\r?\n)?$/u;
 
 function trailingNotePattern(note: string): RegExp {
   return new RegExp(String.raw`(?:^|(?:\r?\n){2,})${note}[\t ]*(?:\r?\n)?$`, 'u');

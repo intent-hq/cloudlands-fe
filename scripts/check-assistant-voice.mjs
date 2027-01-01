@@ -274,7 +274,7 @@ try {
     .find((candidate) => candidate.url().endsWith('/frame'));
   // Released Bench packages name it after the Assistant row, so find it by place.
   const mic = frame.locator('footer button').last();
-  const panel = page.getByRole('region', { name: 'Talk to Assistant' });
+  const panel = page.getByRole('region', { name: 'Talk to agent' });
   const field = panel.locator('textarea');
   const shot = (name, target = page) =>
     target.screenshot({ path: path.join(evidence, `${name}.png`) });
@@ -297,13 +297,41 @@ try {
     assert.equal(await micOpen(), false);
   };
 
+  const showAssistant = async () => {
+    await frame.getByRole('button', { name: 'Assistant', exact: true }).first().click();
+    await page.locator('[data-assistant-panels]').waitFor();
+  };
+
   await mic.waitFor({ timeout: 45_000 });
+  const helper = () => userMessages(local, here.workspaceId, here.agentId);
+  await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1&agent=${here.agentId}`);
+  await shellReady(page);
+  await open();
+  await panel.getByText(/Send to:.*local helper/).waitFor();
+  await say('Give me a status update.');
+  await text('Give me a status update.');
+  await say('Send it.');
+  await text('');
+  await until('the agent to receive it', () => helper().length === 1);
+  await say('Then run the tests.');
+  await text('Then run the tests.');
+  await say('Send it.');
+  await until('the agent to receive both', () => helper().length === 2);
+  await sleep(2_000);
+  assert.deepEqual(helper(), ['Give me a status update.', 'Then run the tests.']);
+  assert.equal(asked().length, 0);
+  await shot('sent-to-agent');
+  await showAssistant();
+  await panel.getByText(/Send to:\s*Assistant/).waitFor();
+  await close();
+  pass('speech goes word for word to the agent in view, and the panel follows the open chat');
   let sent = 0;
   for (const [name, noise] of [
     ['quiet room', 0.001],
     ['noisy room', 0.02],
   ]) {
     await open(noise);
+    await panel.getByText(/Send to:\s*Assistant/).waitFor();
     await say('Check the failing build and tell me what broke.');
     await text('Check the failing build and tell me what broke.');
     assert.equal(asked().length, sent);
@@ -316,17 +344,14 @@ try {
     assert.equal(asked().length, sent);
     for (const message of asked()) {
       assert.match(message, /^Check the failing build and tell me what broke\./);
-      assert.doesNotMatch(message, /send it/i);
+      assert.doesNotMatch(message, /send it|Intent context/i);
     }
     assert.equal(await micOpen(), true);
-    assert.equal(await page.getByText('Intent context:').count(), 0);
     await shot(`sent-${name.replace(' ', '-')}`);
     await close();
     pass(`speech, then "send it", submits once and keeps listening (${name})`);
   }
 
-  await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1`);
-  await shellReady(page);
   await open();
   await say('Tell him what to send.');
   await text('Tell him what to send.');
@@ -362,8 +387,6 @@ try {
   assert.match(asked().at(-1), /^Check the failing build and tell me what broke(?! send)/);
   await close();
   pass('a noise keeps the microphone open, and "send" after a short pause submits');
-  await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1`);
-  await shellReady(page);
 
   const before = await app.evaluate(() => globalThis.transcribed.length);
   await open(0.02);
