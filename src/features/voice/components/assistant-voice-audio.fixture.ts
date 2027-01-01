@@ -10,9 +10,9 @@ import type { VoiceTranscribeResult } from '$lib/client/app-client';
 const PHRASES: Record<string, { hz: number; ms: number }> = {
   'Fix the build.': { hz: 260, ms: 1200 },
   'Then run the tests.': { hz: 380, ms: 1200 },
-  'Tell him what to send.': { hz: 540, ms: 1400 },
+  'fix the build send': { hz: 540, ms: 1400 },
   'Send it.': { hz: 700, ms: 700 },
-  'Cancel.': { hz: 880, ms: 700 },
+  'and then cancel': { hz: 880, ms: 700 },
 };
 const FRAME_MS = 100;
 
