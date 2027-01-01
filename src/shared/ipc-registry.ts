@@ -132,9 +132,10 @@ export const IPC_CHANNELS = {
       available: false,
       accelerator: null,
     })),
-    // The view of a machine that is no longer shown hands its voice panel to
-    // the view that is, which gets it as the START payload.
+    // The view of a machine that is no longer shown leaves its voice panel with
+    // main. The shown view takes it on START, or later when its page has loaded.
     MOVE: forwarded('assistant-voice:move', () => ({ moved: false })),
+    TAKE: forwarded('assistant-voice:take', () => null),
   },
   DEV_CONSOLE: {
     OPEN: 'dev-console:open',

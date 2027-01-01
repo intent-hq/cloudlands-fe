@@ -161,7 +161,13 @@ async function launch(local) {
   const options = electronLaunchOptions({ appDir, userDataDir, socket: local.socket });
   const app = await electron.launch({
     ...options,
-    args: [...options.args, '--use-mock-keychain'],
+    args: [
+      ...options.args,
+      '--use-mock-keychain',
+      // For a page that opens the microphone before this check can replace it.
+      '--use-fake-device-for-media-stream',
+      '--use-fake-ui-for-media-stream',
+    ],
     env: { ...options.env, MOCK_AGENT_SCRIPT_PATH: path.join(appDir, 'e2e/mock-acp-agent.js') },
     timeout: 60_000,
   });
@@ -453,9 +459,33 @@ try {
     const { connections } = await invoke(page, 'connections:list');
     return connections.some((record) => record.id === machine.id);
   });
-  await invoke(page, 'machine-rail:add', { id: machine.id });
+  await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1&agent=${here.agentId}`);
+  await shellReady(page);
+  await open();
+  await say('Before the other machine.');
+  await text('Before the other machine.');
+  // The first visit: its page still loads while the panel moves.
+  await frame.getByText('Remote work', { exact: true }).first().click({ timeout: 60_000 });
   const remotePage = await pageOf(app, machine.id);
   await shellReady(remotePage);
+  const remotePanel = remotePage.getByRole('region', { name: 'Talk to agent' });
+  await remotePanel.getByText(/Send to:[\s\S]*remote helper/).waitFor({ timeout: 30_000 });
+  await remotePanel.getByText('Listening').waitFor({ timeout: 15_000 });
+  assert.equal(await remotePanel.locator('textarea').inputValue(), 'Before the other machine.');
+  await panel.waitFor({ state: 'detached' });
+  assert.equal(await micOpen(), false);
+  await shot('moved-to-remote-machine', remotePage);
+  await remotePanel.getByRole('button', { name: 'Send', exact: true }).click();
+  await until('the remote agent to receive the words', () =>
+    userMessages(remote, there.workspaceId, there.agentId).includes('Before the other machine.'),
+  );
+  // And back, to a page that is already loaded.
+  await frame.getByText('Local work', { exact: true }).first().click();
+  await panel.getByText(/Send to:[\s\S]*local helper/).waitFor({ timeout: 30_000 });
+  await remotePanel.waitFor({ state: 'detached' });
+  await close();
+  await frame.getByText('Remote work', { exact: true }).first().click();
+  pass('the panel moves to another machine and back, with the text and the microphone');
   await until('the remote machine to show', async () => {
     const state = await invoke(remotePage, 'machine-rail:get-state');
     return state.shownId === machine.id;
@@ -547,30 +577,6 @@ try {
   await shot('auto-approved');
   pass('with the switch on, the remote agent gets one message and the user approves nothing');
 
-  await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1&agent=${here.agentId}`);
-  await shellReady(page);
-  await remotePage.goto(
-    `app://workspaces/workspace/${there.workspaceId}?bench=1&agent=${there.agentId}`,
-  );
-  await shellReady(remotePage);
-  await open();
-  await installMicrophone(remotePage, 0.001);
-  await say('Before the other machine.');
-  await text('Before the other machine.');
-  await invoke(page, 'machine-rail:select', { id: machine.id });
-  const remotePanel = remotePage.getByRole('region', { name: 'Talk to agent' });
-  await remotePanel.getByText(/Send to:[\s\S]*remote helper/).waitFor({ timeout: 20_000 });
-  await remotePanel.getByText('Listening').waitFor({ timeout: 15_000 });
-  assert.equal(await remotePanel.locator('textarea').inputValue(), 'Before the other machine.');
-  await panel.waitFor({ state: 'detached' });
-  assert.equal(await micOpen(), false);
-  await app.evaluate(() => globalThis.transcripts.push('Send it.'));
-  await remotePage.evaluate((wav) => window.speak(wav), speechWav('Send it.'));
-  await until('the remote agent to receive the words', () =>
-    userMessages(remote, there.workspaceId, there.agentId).includes('Before the other machine.'),
-  );
-  await shot('moved-to-remote-machine', remotePage);
-  pass('a switch to another machine moves the panel there, with the text and the microphone');
   fs.writeFileSync(path.join(evidence, 'result.json'), JSON.stringify(results, null, 2));
 } catch (error) {
   for (const [index, page] of (app?.context().pages() ?? []).entries())

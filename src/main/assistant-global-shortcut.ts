@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { IPC_CHANNELS } from '../shared/ipc-registry';
 import type { MovedVoicePanel } from '../shared/types/assistant-voice';
 import { createValidatedHandler } from './ipc-validation-middleware';
+import { mainEvents } from './main-events';
 import {
   getShownRendererWebContents,
   getStrictBackendBindingForWebContents,
@@ -18,6 +19,14 @@ const MovedVoicePanelSchema: z.ZodType<MovedVoicePanel> = z
     place: z.object({ right: z.number().finite(), bottom: z.number().finite() }).strict(),
   })
   .strict();
+
+/** Voice panels on their way to the machine that their window shows. */
+const movedPanels = new WeakMap<Electron.BrowserWindow, MovedVoicePanel>();
+
+function offerMovedPanel(window: Electron.BrowserWindow) {
+  if (movedPanels.has(window))
+    getShownRendererWebContents(window).send(IPC_CHANNELS.ASSISTANT_VOICE.START);
+}
 
 function requireAppDocument(event: Electron.IpcMainInvokeEvent) {
   if (
@@ -86,16 +95,33 @@ function registerAssistantGlobalShortcut(options: {
         requireAppDocument(event);
         const window = getWindowForWebContents(event.sender);
         if (!window || isShownRenderer(window, event.sender)) return { moved: false };
-        const shown = getShownRendererWebContents(window);
-        if (!getStrictBackendBindingForWebContents(shown)) return { moved: false };
-        shown.send(IPC_CHANNELS.ASSISTANT_VOICE.START, panel);
+        movedPanels.set(window, panel);
+        offerMovedPanel(window);
         return { moved: true };
       },
       IPC_CHANNELS.ASSISTANT_VOICE.MOVE,
     ),
   );
+  ipcMain.handle(
+    IPC_CHANNELS.ASSISTANT_VOICE.TAKE,
+    createValidatedHandler(
+      z.object({}).strict(),
+      async (event) => {
+        requireAppDocument(event);
+        const window = getWindowForWebContents(event.sender);
+        if (!window || !isShownRenderer(window, event.sender)) return null;
+        const panel = movedPanels.get(window) ?? null;
+        movedPanels.delete(window);
+        return panel;
+      },
+      IPC_CHANNELS.ASSISTANT_VOICE.TAKE,
+    ),
+  );
+  const offShownChanged = mainEvents.on('machine-rail-shown-changed', offerMovedPanel);
   return () => {
+    offShownChanged();
     ipcMain.removeHandler(IPC_CHANNELS.ASSISTANT_VOICE.MOVE);
+    ipcMain.removeHandler(IPC_CHANNELS.ASSISTANT_VOICE.TAKE);
     ipcMain.removeHandler(IPC_CHANNELS.ASSISTANT_VOICE.SETTINGS);
     if (accelerator) globalShortcut.unregister(accelerator);
   };
