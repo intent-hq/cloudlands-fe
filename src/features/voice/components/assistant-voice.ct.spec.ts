@@ -66,18 +66,29 @@ test('speech during a slow transcription is kept in order', async ({ mount, page
   await expect(field).toHaveValue('Fix the build. Then run the tests.', { timeout: 20_000 });
 });
 
-test('a request that ends in the ordinary word "send" stays for review', async ({
+test('a last word "send" submits without a pause and is not part of the text', async ({
   mount,
   page,
 }) => {
   await mount(AssistantVoiceHarness);
+  await open(page);
+  await say(page, 'fix the build send');
+  await expect
+    .poll(async () => (await read(page)).sent, { timeout: 15_000 })
+    .toEqual(['fix the build']);
+});
+
+test('Stop ends the recording and keeps the text for the Send button', async ({ mount, page }) => {
+  await mount(AssistantVoiceHarness);
   const { panel, field } = await open(page);
-  await say(page, 'Tell him what to send.');
-  await expect(field).toHaveValue('Tell him what to send.', { timeout: 15_000 });
-  expect((await read(page)).sent).toEqual([]);
+  await say(page, 'Fix the build.');
+  await expect(field).toHaveValue('Fix the build.', { timeout: 15_000 });
+  await panel.getByRole('button', { name: 'Stop recording' }).click();
+  await expect.poll(async () => (await read(page)).micOpen).toBe(false);
   await panel.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(field).toHaveValue('');
-  expect((await read(page)).sent).toEqual(['Tell him what to send.']);
+  expect(await read(page)).toMatchObject({ sent: ['Fix the build.'], micOpen: false });
+  await panel.getByRole('button', { name: 'Record again' }).click();
   await expect.poll(async () => (await read(page)).micOpen).toBe(true);
 });
 
@@ -103,7 +114,7 @@ test('"cancel" clears the text and keeps listening; Close releases the microphon
   const { panel, field } = await open(page);
   await say(page, 'Fix the build.');
   await expect(field).toHaveValue('Fix the build.', { timeout: 15_000 });
-  await say(page, 'Cancel.');
+  await say(page, 'and then cancel');
   await expect(field).toHaveValue('', { timeout: 15_000 });
   await say(page, 'Then run the tests.');
   await expect(field).toHaveValue('Then run the tests.', { timeout: 15_000 });

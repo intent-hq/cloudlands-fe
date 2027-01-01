@@ -72,17 +72,14 @@ interface Segment {
   recorder: MediaRecorder;
   requestId: string;
   startedAt: number;
-  afterPause: boolean;
   audio: Promise<Blob>;
 }
 
 interface QueuedSegment {
   audio: Promise<Blob>;
   requestId: string;
-  /** A pause came before and after it, so it can hold a command. */
-  separate: boolean;
-  /** A pause ended it, and a short one came before its last short phrase. */
-  lastPhraseApart: boolean;
+  /** A pause ended it, so its last words can be a command. */
+  byPause: boolean;
 }
 
 export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
@@ -119,7 +116,7 @@ export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
     });
   }
 
-  function recordSegment(source: MediaStream, afterPause: boolean): Segment {
+  function recordSegment(source: MediaStream): Segment {
     const mimeType = pickRecorderMimeType();
     const recorder = new MediaRecorder(source, mimeType ? { mimeType } : undefined);
     const chunks: Blob[] = [];
@@ -135,7 +132,7 @@ export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
       if (attempt === generation) fail('recorder', event);
     };
     recorder.start();
-    return { recorder, requestId, startedAt: Date.now(), afterPause, audio };
+    return { recorder, requestId, startedAt: Date.now(), audio };
   }
 
   /** End the current segment; `keepListening` starts the next one first, so no sound is lost. */
@@ -144,8 +141,7 @@ export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
     if (!ended) return;
     const now = Date.now();
     const hasSpeech = !metered || detector.lastSpeechAt !== null;
-    const lastPhraseApart = byPause && detector.endsWithShortPhrase();
-    segment = keepListening && stream ? recordSegment(stream, byPause) : null;
+    segment = keepListening && stream ? recordSegment(stream) : null;
     detector.startSegment(now);
     if (ended.recorder.state !== 'inactive') ended.recorder.stop();
     if (!hasSpeech) {
@@ -165,8 +161,7 @@ export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
     queue.push({
       audio: ended.audio,
       requestId: ended.requestId,
-      separate: byPause && ended.afterPause,
-      lastPhraseApart,
+      byPause,
     });
     void drain(generation);
   }
@@ -213,14 +208,14 @@ export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
     heldSend = null;
   }
 
-  function receive(spoken: string, { separate, lastPhraseApart }: QueuedSegment) {
+  function receive(spoken: string, { byPause }: QueuedSegment) {
     const listening = stream !== null && !failed;
     if (spoken) {
       releaseHeld();
       anyWords = true;
       const parsed =
-        (separate || lastPhraseApart) && listening
-          ? parseVoiceCommand(spoken, options.text(), options.phrases(), lastPhraseApart)
+        byPause && listening
+          ? parseVoiceCommand(spoken, options.phrases())
           : { command: null, text: spoken };
       if (parsed.command === 'cancel') {
         incomplete = false;
@@ -298,8 +293,6 @@ export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
     if (!segment) return;
     const quietMs = detector.quietMs(now);
     const segmentMs = now - segment.startedAt;
-    // The gap that ended a long segment went on to be a real pause.
-    if (detector.lastSpeechAt === null && segmentMs >= PAUSE_MS) segment.afterPause = true;
     if (quietMs >= PAUSE_MS) cutSegment(true, true);
     else if (
       segmentMs >= MAX_SEGMENT_MS ||
@@ -338,7 +331,7 @@ export function createHandsFreeDictation(options: HandsFreeDictationOptions) {
     startedAt = Date.now();
     detector.startSegment(startedAt);
     try {
-      segment = recordSegment(opened, true);
+      segment = recordSegment(opened);
     } catch (error) {
       fail('recorder-start', error);
       return;

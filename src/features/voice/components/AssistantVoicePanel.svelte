@@ -6,18 +6,24 @@
 <script lang="ts">
   import { flushSync, onDestroy, onMount, tick } from 'svelte';
   import Fa from 'svelte-fa';
-  import { faGripVertical } from '@fortawesome/free-solid-svg-icons';
+  import {
+    faArrowUp,
+    faGripVertical,
+    faMicrophone,
+    faRotateLeft,
+    faStop,
+    faXmark,
+  } from '@fortawesome/free-solid-svg-icons';
   import { m } from '$shared/paraglide/messages.js';
-  import { Input } from '$lib/components/ui/input';
   import { Textarea } from '$lib/components/ui/textarea';
   import {
     installAssistantVoiceShortcut,
     moveToShownMachine,
-    saveAssistantShortcut,
     type MovedVoicePanel,
   } from '../assistant-voice-service';
   import { connectVoicePanel, type VoiceHost } from '../voice-host';
   import { Button } from '$lib/components/patterns/settings/custom-controls';
+  import AssistantVoiceShortcut from './AssistantVoiceShortcut.svelte';
   import DictationMeter from './DictationMeter.svelte';
   import { createHandsFreeDictation, type HandsFreeState } from '../hands-free-dictation';
   import { voiceCommandPhrases } from '../spoken-phrases';
@@ -58,24 +64,6 @@
   let handsFree = false;
   let shortcut = $state('');
   let shortcutError = $state('');
-  let savingShortcut = $state(false);
-  async function saveShortcut() {
-    if (savingShortcut) return;
-    savingShortcut = true;
-    try {
-      // eslint-disable-next-line intent/no-component-async-data-fetch -- transient native shortcut preference; no daemon domain data
-      const result = await saveAssistantShortcut(shortcut.trim() || null);
-      shortcutError = result.error
-        ? m.settings_keyboardShortcuts_dockUnavailable_error()
-        : result.available
-          ? ''
-          : m.bench_voice_text0();
-    } catch {
-      shortcutError = m.bench_voice_text1();
-    } finally {
-      savingShortcut = false;
-    }
-  }
   let reviewInput = $state<HTMLTextAreaElement | null>(null);
   let restoreSource: (() => void) | undefined;
   function captureSource() {
@@ -167,6 +155,16 @@
       ? listening.speaking || listening.transcribing
       : listening.phase === 'starting' || listening.phase === 'transcribing',
   );
+  const status = $derived.by(() => {
+    if (sent && !text.trim() && !pending) return m.bench_voice_sent();
+    if (listening.phase === 'starting') return m.bench_voice_text7();
+    if (listening.phase === 'transcribing') return m.bench_voice_text8();
+    if (listening.phase === 'listening')
+      return listening.transcribing ? m.bench_voice_text8() : m.bench_voice_text11();
+    if (listening.phase === 'error') return m.bench_voice_recording_error();
+    if (lastHost && !available) return m.bench_voice_text13();
+    return listening.phase === 'empty' && !text.trim() ? m.bench_voice_text14() : '';
+  });
   function openAgent(): AssistantVoiceContext | null {
     if (cleared) return null;
     const context = host?.currentContext();
@@ -201,7 +199,7 @@
   });
   let drag: { x: number; y: number; right: number; bottom: number } | null = null;
   function startDrag(event: PointerEvent & { currentTarget: HTMLElement }) {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || (event.target as Element).closest('[data-no-drag]')) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     drag = { x: event.clientX, y: event.clientY, ...place };
@@ -389,77 +387,95 @@
         aria-label={m.bench_voice_move_ariaLabel()}
         onkeydown={moveByKey}><Fa icon={faGripVertical} /></Button
       >
-      <p class="min-w-0 break-words" aria-live="polite">
-        {m.bench_voice_text5()}
-        {settleUntil ? '…' : (target?.label ?? m.layout_chiefCard_title())}
-      </p>
-    </div>
-    {#if target || cleared}
+      <div class="flex min-w-0 items-center gap-1 rounded-(--radius-medium) bg-muted pl-2">
+        <p class="min-w-0 break-words" aria-live="polite">
+          {m.bench_voice_text5()}
+          {settleUntil ? '…' : (target?.label ?? m.layout_chiefCard_title())}
+        </p>
+        {#if target || cleared}
+          {@const label = cleared ? m.bench_voice_retarget() : m.bench_voice_text10()}
+          <Button
+            variant="ghost"
+            size="icon-compact"
+            data-no-drag
+            disabled={sending}
+            aria-label={label}
+            title={label}
+            onclick={() => {
+              cleared = !cleared;
+              settleUntil = 0;
+              target = openAgent();
+              error = '';
+            }}><Fa icon={cleared ? faRotateLeft : faXmark} /></Button
+          >
+        {/if}
+      </div>
       <Button
+        variant="ghost"
+        size="icon-compact"
+        class="ml-auto"
+        data-no-drag
         disabled={sending}
-        onclick={() => {
-          cleared = !cleared;
-          settleUntil = 0;
-          target = openAgent();
-          error = '';
-        }}>{cleared ? m.bench_voice_retarget() : m.bench_voice_text10()}</Button
+        aria-label={m.bench_voice_text21()}
+        title={m.bench_voice_text21()}
+        onclick={cancel}><Fa icon={faXmark} /></Button
       >
-    {/if}
-    {#if listening.phase === 'listening'}
-      <p class="flex items-center justify-between gap-2">
-        <span role="status">
-          {listening.transcribing ? m.bench_voice_text8() : m.bench_voice_text11()}
-        </span>
+    </div>
+    <div class="flex items-center gap-2">
+      <p class="min-w-0 flex-1" role={listening.phase === 'error' ? 'alert' : 'status'}>
+        {status}
+      </p>
+      {#if listening.phase === 'listening'}
         <DictationMeter levels={listening.waveform} startedAt={listening.startedAt} />
-      </p>
-      <p class="text-muted-foreground">
-        {m.bench_voice_sendHint({
-          command: phrases.send[0],
-          restart: phrases.cancel[0],
-        })}
-      </p>
-      {#if listening.incomplete}<p role="alert">{m.bench_voice_incomplete()}</p>{/if}
-      <Button onclick={stopListening}>{m.bench_voice_text12()}</Button>
-    {:else if listening.phase === 'starting' || listening.phase === 'transcribing'}
-      <p role="status">
-        {listening.phase === 'starting' ? m.bench_voice_text7() : m.bench_voice_text8()}
-      </p>
-    {:else if listening.phase === 'error'}
-      <p role="alert">{m.bench_voice_recording_error()}</p>
-    {:else if lastHost && !available}
-      <p role="status">{m.bench_voice_text13()}</p>
-    {:else if listening.phase === 'empty' && !text.trim()}
-      <p role="status">{m.bench_voice_text14()}</p>
-    {/if}
-    {#if available && ['idle', 'empty', 'error'].includes(listening.phase)}
-      <Button onclick={listen} disabled={sending}>{m.bench_voice_retry()}</Button>
-    {/if}
-    <details>
-      <summary>{m.bench_voice_text15()}</summary><label
-        >{m.bench_voice_text16()}<Input
-          bind:value={shortcut}
-          disabled={savingShortcut}
-          placeholder="CommandOrControl+Shift+Space"
-        /></label
-      ><Button onclick={saveShortcut} disabled={savingShortcut}>{m.bench_voice_text17()}</Button>
-      <p>{m.bench_voice_text18()}</p>
-      {#if shortcutError}<p role="alert">{shortcutError}</p>{/if}
-    </details>
-    <label
-      >{m.bench_voice_text19()}<Textarea
+        <Button
+          variant="secondary"
+          size="icon-compact"
+          aria-label={m.bench_voice_text12()}
+          title={m.bench_voice_text12()}
+          onclick={stopListening}><Fa icon={faStop} /></Button
+        >
+      {:else if available && ['idle', 'empty', 'error'].includes(listening.phase)}
+        <Button
+          variant="secondary"
+          size="icon-compact"
+          disabled={sending}
+          aria-label={m.bench_voice_retry()}
+          title={m.bench_voice_retry()}
+          onclick={listen}><Fa icon={faMicrophone} /></Button
+        >
+      {/if}
+    </div>
+    <div class="relative">
+      <Textarea
         bind:ref={reviewInput}
         bind:value={text}
         disabled={sending}
-      /></label
-    >
+        aria-label={m.bench_voice_text19()}
+        autoResize
+        maxHeight={240}
+        class="pr-11"
+      />
+      <Button
+        variant="primary"
+        size="icon-compact"
+        class="absolute right-2 bottom-2"
+        disabled={sending || listening.phase === 'starting' || (!text.trim() && !pending)}
+        aria-label={m.bench_voice_text20()}
+        title={m.bench_voice_text20()}
+        onclick={submit}><Fa icon={faArrowUp} /></Button
+      >
+    </div>
+    {#if listening.phase === 'listening' && listening.incomplete}
+      <p role="alert">{m.bench_voice_incomplete()}</p>
+    {/if}
     {#if error}<p role="alert">{error}</p>{/if}
-    {#if sent && !text.trim()}<p role="status">{m.bench_voice_sent()}</p>{/if}
-    <Button
-      onclick={submit}
-      disabled={sending || listening.phase === 'starting' || (!text.trim() && !pending)}
-      >{m.bench_voice_text20()}</Button
-    >
-    <Button onclick={cancel} disabled={sending}>{m.bench_voice_text21()}</Button>
+    {#if shortcutError}<p role="alert">{shortcutError}</p>{/if}
+    <div class="flex items-center justify-between gap-2">
+      <p class="min-w-0 type-caption text-muted-foreground">
+        {m.bench_voice_sendHint({ command: phrases.send[0], restart: phrases.cancel[0] })}
+      </p>
+      <AssistantVoiceShortcut bind:accelerator={shortcut} bind:error={shortcutError} />
+    </div>
   </section>
 {/if}
 

@@ -70,13 +70,11 @@ export default async function checkBenchVoiceContext({ app, page, userDataDir })
   );
   assert.equal(await review.count(), 1);
   assert.equal(await draft.inputValue(), 'Keep this review');
-  await review.getByText('Voice shortcut', { exact: true }).click();
-  const key = review.getByRole('textbox', { name: 'System shortcut' });
+  const key = review.getByRole('button', { name: /Voice shortcut/ });
   if (process.env.BENCH_INVALID_SHORTCUT) {
     await review.getByText('Shortcut unavailable', { exact: true }).waitFor({ timeout: 5000 });
-    assert.equal(await key.inputValue(), process.env.BENCH_INVALID_SHORTCUT);
-    await key.fill('');
-    await review.getByRole('button', { name: 'Save shortcut' }).click();
+    await key.click();
+    await page.keyboard.press('Backspace');
     await review
       .getByText('Shortcut unavailable', { exact: true })
       .waitFor({ state: 'detached', timeout: 5000 });
@@ -84,20 +82,15 @@ export default async function checkBenchVoiceContext({ app, page, userDataDir })
     assert.equal(prefs.assistantVoiceShortcut, null);
     console.log('Cleared unavailable startup shortcut from the temporary profile.');
   }
-  await key.fill('InvalidBenchTestKey');
-  await review.getByRole('button', { name: 'Save shortcut' }).click();
-  const warningText = review.locator('details [role=alert]');
-  await warningText.waitFor({ timeout: 5000 });
-  assert.equal(
-    await warningText.innerText(),
-    'This shortcut is unavailable. Your previous shortcut is unchanged.',
-  );
+  await key.click();
+  await page.keyboard.press('a');
+  await review.getByRole('alert').waitFor({ timeout: 5000 });
   assert.equal(await draft.inputValue(), 'Keep this review');
-  assert.equal(await key.inputValue(), 'InvalidBenchTestKey');
   const settings = await page.evaluate(() =>
     window.electronAPI.invoke('assistant-voice:settings', {}),
   );
   assert.equal(settings.accelerator, null);
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await review.waitFor({ state: 'detached', timeout: 5000 });
   assert.equal(await editor.innerText(), 'Unsent chat draft');

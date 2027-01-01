@@ -400,14 +400,14 @@ try {
   }
 
   await open();
-  await say('Tell him what to send.');
-  await text('Tell him what to send.');
+  await say('Send it to Bob.');
+  await text('Send it to Bob.');
   await sleep(4_000);
   assert.equal(asked().length, sent);
-  assert.equal(await field.inputValue(), 'Tell him what to send.');
+  assert.equal(await field.inputValue(), 'Send it to Bob.');
   assert.equal(await micOpen(), true);
-  pass('speech without a command, ending in an ordinary "send", is not submitted');
-  await say('Cancel.');
+  pass('a "send" that is not the last word is not a command');
+  await say('And then cancel.', 'and then cancel');
   await text('');
   assert.equal(await micOpen(), true);
   await say('Start with the tests.');
@@ -425,7 +425,7 @@ try {
   await sleep(1_000);
   assert.equal(await micOpen(), true);
   await say(
-    'Check the failing build and tell me what broke [[slnc 400]] send',
+    'Check the failing build and tell me what broke send',
     'Check the failing build and tell me what broke send',
   );
   await text('');
@@ -433,7 +433,7 @@ try {
   await until('the message', () => asked().length === sent);
   assert.match(asked().at(-1), /^Check the failing build and tell me what broke(?! send)/);
   await close();
-  pass('a noise keeps the microphone open, and "send" after a short pause submits');
+  pass('a noise keeps the microphone open, and a last word "send" submits without a pause');
 
   const before = await app.evaluate(() => globalThis.transcribed.length);
   await open(0.02);
@@ -443,6 +443,19 @@ try {
   await say('Still here.');
   await text('Still here.');
   await shot('after-silence');
+  await panel.getByRole('button', { name: 'Stop recording' }).click();
+  await until('the microphone to close', async () => !(await micOpen()));
+  await panel.getByRole('button', { name: 'Voice shortcut' }).click();
+  await page.keyboard.press('Control+Alt+Shift+F9');
+  await panel.getByRole('button', { name: /Voice shortcut ⌃⌥⇧F9/ }).waitFor();
+  await shot('stopped-with-shortcut');
+  const shortcut = () =>
+    invoke(page, 'assistant-voice:settings').then((value) => value.accelerator);
+  assert.equal(await shortcut(), 'Control+Alt+Shift+F9');
+  await panel.getByRole('button', { name: /Voice shortcut/ }).click();
+  await page.keyboard.press('Backspace');
+  await until('the shortcut to clear', async () => (await shortcut()) === null);
+  pass('the shortcut shows its keys, and a click changes or clears it');
   pass('40 s of room noise transcribes nothing and keeps listening');
   await close();
 

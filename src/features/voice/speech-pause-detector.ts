@@ -4,10 +4,6 @@
  * syllables, and a steady fan never rises far above it.
  */
 const WINDOW_MS = 3_000;
-/** The meter falls slowly after a word, so a pause in speech is longer than it looks here. */
-const PHRASE_GAP_MS = 200;
-/** A spoken command is no longer than this. */
-const SHORT_PHRASE_MS = 750;
 const NOISE_PERCENTILE = 0.2;
 const SPEECH_MARGIN = 0.12;
 /** Speech is this many loud samples within {@link ONSET_MS}; a click or key press is fewer. */
@@ -46,25 +42,6 @@ export function createSpeechPauseDetector() {
     startSegment(at: number): void {
       since = at;
       lastSpeechAt = null;
-    },
-    /** Whether the speech ended with a short phrase that a short pause set apart. */
-    endsWithShortPhrase(): boolean {
-      let phraseStart = lastSpeechAt;
-      if (phraseStart === null) return false;
-      let quiet = 0;
-      for (const sample of samples.toReversed()) {
-        if (sample.at < since) break;
-        if (sample.at >= phraseStart) continue;
-        if (sample.level <= threshold) {
-          quiet += 1;
-          continue;
-        }
-        if (quiet > 1 && phraseStart - sample.at >= PHRASE_GAP_MS)
-          return lastSpeechAt! - phraseStart <= SHORT_PHRASE_MS;
-        phraseStart = sample.at;
-        quiet = 0;
-      }
-      return false;
     },
     /** When speech was last heard in this segment; null when it has none. */
     get lastSpeechAt(): number | null {
