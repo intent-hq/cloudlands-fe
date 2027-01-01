@@ -35,7 +35,6 @@ export const inputMetadata = parseUiComponentMetadata({
     'src/features/passkeys/PasskeyDialog.svelte',
     'src/features/settings/StorageSettings.svelte',
     'src/features/settings/search/SettingsSearchField.svelte',
-    'src/features/voice/components/AssistantVoice.svelte',
     'src/lib/component-catalog/CatalogShell.svelte',
     'src/lib/component-catalog/renderers/ContentFieldCatalogPreview.svelte',
     'src/lib/component-catalog/renderers/FieldPreviewCell.svelte',
