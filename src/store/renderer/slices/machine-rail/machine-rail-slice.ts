@@ -8,7 +8,7 @@
  * this state.
  */
 
-import { createAction } from '@themislib/themis/utils/store/create-action';
+import { createAction, createAsyncAction } from '@themislib/themis/utils/store/create-action';
 import { createReducer } from '@themislib/themis/utils/store/create-reducer';
 import type { FrameRailPopupCommand, MachineRailState } from '$shared/types/machine-rail';
 
@@ -80,6 +80,16 @@ export const benchReportRequested = createAction<
 export const benchRenameRequested = createAction<
   [id: string, workspaceId: string, title: string, source: string]
 >('machineRail/benchRenameRequested');
+
+/**
+ * Show the local machine's Assistant in this window and send `text` to its
+ * current thread. `ok` is true once that chat owns the message (sent, queued,
+ * or shown there with its own retry); false means that it was not sent.
+ */
+export const localAssistantMessageRequested = createAsyncAction<
+  [message: { text: string }],
+  { ok: boolean }
+>('machineRail/localAssistantMessage', 'machineRail/localAssistantMessageRequested');
 
 export const benchLabelRequested = createAction<
   [id: string, workspaceId: string, label: string | null]

@@ -12,8 +12,17 @@ export function listenForBenchCommands(handler: (command: BenchFrameCommand) => 
 }
 
 let latest = 0;
+/** A shell can mount a little after its route settles. */
+const SHELL_MOUNT_MS = 10_000;
 
-export async function deliverBenchCommand(command: BenchFrameCommand) {
+async function waitForShell(isLatest: () => boolean): Promise<void> {
+  const deadline = Date.now() + SHELL_MOUNT_MS;
+  while (!handlers.size && isLatest() && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
+/** Resolves true when the command reached a Bench shell or opened its workspace. */
+export async function deliverBenchCommand(command: BenchFrameCommand): Promise<boolean> {
   const request = ++latest;
   // The native sidebar outlives the home/workspace shell on routes like Settings.
   if (!handlers.size) {
@@ -22,12 +31,14 @@ export async function deliverBenchCommand(command: BenchFrameCommand) {
       await openAndShowWorkspace(command.workspaceId, {
         query: agent ? { bench: '1', agent } : { bench: '1' },
       });
-      return;
+      return true;
     }
-    if (command.type !== 'setView' && command.type !== 'newWorkspace') return;
+    if (!['setView', 'newWorkspace', 'toggleVoice'].includes(command.type)) return false;
     await navigateToAppRoute('/?bench=1');
     await tick();
-    if (request !== latest) return;
+    await waitForShell(() => request === latest);
+    if (request !== latest) return false;
   }
   for (const handler of [...handlers]) handler(command);
+  return handlers.size > 0;
 }

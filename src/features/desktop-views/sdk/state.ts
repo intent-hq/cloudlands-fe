@@ -21,6 +21,7 @@ export {
   benchLabelRequested,
   benchRenameRequested,
   benchReportRequested,
+  localAssistantMessageRequested,
 } from '$store/renderer/slices/machine-rail/machine-rail-slice';
 export { selectHasResolvableProvider } from '$store/renderer/slices/model/model-selectors';
 export {

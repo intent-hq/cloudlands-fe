@@ -18,9 +18,11 @@ import {
   benchReportRequested,
   benchLabelRequested,
   benchRenameRequested,
+  localAssistantMessageRequested,
 } from '../machine-rail-slice';
 import { deliverBenchCommand } from '$features/bench/bench-bridge';
-import type { BenchFrameCommand } from '$shared/types/bench';
+import { deliverLocalAssistantMessage } from '$features/bench/local-assistant-message';
+import type { BenchFrameCommand, LocalAssistantMessage } from '$shared/types/bench';
 import { startSplashGate } from '$features/backend/splash-gate';
 import { notify } from '$lib/components/patterns/notify';
 import { createLogger } from '$lib/utils/client-logger';
@@ -424,6 +426,51 @@ function* mirrorPushes(channel: EventChannel<MachineRailState>) {
   }
 }
 
+async function sendToLocalAssistant(text: string): Promise<{ ok: boolean }> {
+  const result = (await getApi()?.invoke(IPC_CHANNELS.MACHINE_RAIL.SEND_LOCAL_ASSISTANT, {
+    text,
+  })) as { ok?: boolean } | undefined;
+  return { ok: result?.ok === true };
+}
+
+function createLocalAssistantChannel(): EventChannel<LocalAssistantMessage> {
+  return eventChannel<LocalAssistantMessage>((emit) => {
+    const api = getApi();
+    if (!api?.on) return () => {};
+    const name = IPC_CHANNELS.MACHINE_RAIL.LOCAL_ASSISTANT_MESSAGE;
+    const id = api.on(name, (message: LocalAssistantMessage) => emit(message));
+    return () => api.offById(name, id);
+  }, buffers.expanding<LocalAssistantMessage>());
+}
+
+function* answerLocalAssistantMessage({ requestId, text, deadline }: LocalAssistantMessage) {
+  let ok = false;
+  try {
+    ok = yield* call(deliverLocalAssistantMessage, { text, deadline });
+  } catch (error) {
+    logger.warn('Local Assistant message failed', error);
+  }
+  try {
+    yield* call(async () =>
+      getApi()?.invoke(IPC_CHANNELS.MACHINE_RAIL.LOCAL_ASSISTANT_RESULT, { requestId, ok }),
+    );
+  } catch {
+    /* The frame may have closed. */
+  }
+}
+
+/** Apart from the rail, which only the desktop app has: every host settles the request. */
+export function* localAssistantRequestSaga() {
+  yield* takeEvery(localAssistantMessageRequested, function* (action) {
+    try {
+      yield* put(action.success(yield* call(sendToLocalAssistant, action.payload[0].text)));
+    } catch (error) {
+      logger.warn('Local Assistant request failed', error);
+      yield* put(action.success({ ok: false }));
+    }
+  });
+}
+
 export function* machineRailSaga() {
   const webView = approvedWebView();
   if (webView) {
@@ -473,6 +520,7 @@ export function* machineRailSaga() {
       commands.close();
     }
   });
+  yield* takeEvery(createLocalAssistantChannel(), answerLocalAssistantMessage);
   yield* takeEvery(benchReportRequested, function* ({ payload: [report] }) {
     try {
       yield* call(async () => getApi()?.invoke(IPC_CHANNELS.MACHINE_RAIL.BENCH_REPORT, report));

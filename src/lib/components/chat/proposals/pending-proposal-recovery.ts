@@ -40,22 +40,21 @@ export function refProposalBody(
   ]?.proposals?.find((entry) => entry.proposalId === ref.proposalId)?.proposal;
 }
 
-/** A ref's title, read the way the transcript reads its card (inline blocks included). */
-function refProposalTitle(
+/** A ref's proposal, read the way the transcript reads its card (inline blocks included). */
+export function refCardProposal(
   state: StoreState,
   agentId: string,
   ref: PendingProposalRef,
-): string | undefined {
+): Proposal | undefined {
   const message = selectAgentMessageById.select(state, agentId, ref.messageId);
   const hydrated = message
     ? hydrateMessageContent(message, state.chatState?.byAgentId[agentId]?.hydratedBlocks)
     : undefined;
   for (const block of hydrated?.contentBlocks ?? []) {
     const proposal = getProposalFromBlock(block);
-    if (proposal && pendingProposalKeyOf(proposal) === ref.proposalId)
-      return proposal.preview.title;
+    if (proposal && pendingProposalKeyOf(proposal) === ref.proposalId) return proposal;
   }
-  return refProposalBody(state, agentId, ref)?.preview.title;
+  return refProposalBody(state, agentId, ref);
 }
 
 /**
@@ -64,7 +63,7 @@ function refProposalTitle(
  */
 export const selectPendingProposalTitles = store.createSelector(
   (state, agentId: string, refs: readonly PendingProposalRef[]): Array<string | undefined> =>
-    refs.map((ref) => refProposalTitle(state, agentId, ref)),
+    refs.map((ref) => refCardProposal(state, agentId, ref)?.preview.title),
 );
 
 /**
@@ -91,7 +90,7 @@ export function pendingProposalLocalIdResolver(
  * lifecycle under either identity, or daemon `proposalResolutions` — is not
  * pending.
  */
-function selectEffectivelyPendingProposalRefs(
+export function selectEffectivelyPendingProposalRefs(
   state: StoreState,
   agentId: string,
 ): PendingProposalRef[] {

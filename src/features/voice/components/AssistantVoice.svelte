@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { flushSync, onDestroy, onMount, tick } from 'svelte';
   import Fa from 'svelte-fa';
   import { faMicrophone } from '@fortawesome/free-solid-svg-icons';
   import { m } from '$shared/paraglide/messages.js';
@@ -8,7 +8,10 @@
   import { installAssistantVoiceShortcut, saveAssistantShortcut } from '../assistant-voice-service';
   import { Button } from '$lib/components/patterns/settings/custom-controls';
   import DictationMeter from './DictationMeter.svelte';
-  import { createDictationTest, type DictationTestState } from '../dictation-test';
+  import { createHandsFreeDictation, type HandsFreeState } from '../hands-free-dictation';
+  import { voiceCommandPhrases } from '../spoken-phrases';
+  import { getActiveLocale } from '$lib/i18n/locale';
+  import { selectVoiceLanguage } from '$store/renderer/slices/voice-settings/voice-settings-selectors';
   import { loadVoiceInputDevicePreference } from '../voice-input-device-preference';
   import type { AssistantVoiceContext } from '../assistant-voice-context';
 
@@ -29,7 +32,7 @@
   } = $props();
   let open = $state(false);
   let context = $state<AssistantVoiceContext | null>(null);
-  let test = $state<DictationTestState>({ phase: 'idle' });
+  let listening = $state<HandsFreeState>({ phase: 'idle' });
   let text = $state('');
   let error = $state('');
   let sending = $state(false);
@@ -101,14 +104,39 @@
     restoreSource = undefined;
     restore?.();
   }
-  const recording = createDictationTest({
-    source: 'assistant',
+  const voiceLanguage = selectVoiceLanguage();
+  const phrases = $derived(voiceCommandPhrases($voiceLanguage?.trim() || getActiveLocale()));
+  /** Add spoken words at the end without moving a caret that is inside the text. */
+  function appendSpoken(spoken: string) {
+    const field = reviewInput;
+    const caret =
+      field && document.activeElement === field && field.selectionEnd < field.value.length
+        ? ([field.selectionStart, field.selectionEnd] as const)
+        : null;
+    const before = text.trim();
+    // Chinese and Japanese are written without spaces.
+    const joined = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}。、，！？]$/u.test(
+      before,
+    );
+    text = before && !joined ? `${before} ${spoken}` : before + spoken;
+    if (!caret) return;
+    flushSync();
+    field?.setSelectionRange(...caret);
+  }
+  const recording = createHandsFreeDictation({
     deviceId: loadVoiceInputDevicePreference,
-    onState(next) {
-      test = next;
-      if (next.phase === 'result') text = [text.trim(), next.text].filter(Boolean).join(' ');
-    },
+    phrases: () => phrases,
+    text: () => text,
+    onState: (next) => (listening = next),
+    onText: appendSpoken,
+    onCommand: (command) => (command === 'cancel' ? cancel() : void submit()),
   });
+  /** Words are still on their way into the text. */
+  const pending = $derived(
+    listening.phase === 'listening'
+      ? listening.speaking || listening.transcribing
+      : listening.phase === 'starting' || listening.phase === 'transcribing',
+  );
   export function start(lastActive = false) {
     if (open) return;
     restoreSource = captureSource();
@@ -120,7 +148,7 @@
     void tick().then(() => {
       if (open) reviewInput?.focus({ preventScroll: true });
     });
-    if (available) recording.start();
+    if (available) void recording.start();
   }
   function cancel() {
     if (sending) return;
@@ -128,8 +156,8 @@
     closeReview();
   }
   async function submit() {
-    if (sending || !text.trim() || ['starting', 'recording', 'transcribing'].includes(test.phase))
-      return;
+    if (sending || !text.trim() || pending) return;
+    recording.cancel();
     sending = true;
     error = '';
     try {
@@ -138,7 +166,6 @@
         return;
       }
       await send(text.trim(), context);
-      recording.cancel();
       closeReview();
     } catch {
       error = m.bench_voice_text3();
@@ -154,7 +181,7 @@
       if (unavailable) shortcutError = m.dock_shortcut_unavailable();
     }),
   );
-  onDestroy(() => recording.dispose());
+  onDestroy(() => recording.cancel());
 </script>
 
 <svelte:window
@@ -215,24 +242,27 @@
         >
       {/if}
     </div>
-    {#if test.phase === 'recording'}
-      <p role="status">
-        {m.bench_voice_text11()}
-        <DictationMeter levels={test.waveform} startedAt={test.startedAt} />
+    {#if listening.phase === 'listening'}
+      <p class="flex items-center justify-between gap-2">
+        <span role="status">
+          {listening.transcribing ? m.bench_voice_text8() : m.bench_voice_text11()}
+        </span>
+        <DictationMeter levels={listening.waveform} startedAt={listening.startedAt} />
       </p>
+      <p class="text-muted-foreground">{m.bench_voice_sendHint({ command: phrases.send[0] })}</p>
       <Button onclick={() => recording.stop()}>{m.bench_voice_text12()}</Button>
-    {:else if test.phase === 'starting' || test.phase === 'transcribing'}
+    {:else if listening.phase === 'starting' || listening.phase === 'transcribing'}
       <p role="status">
-        {test.phase === 'starting' ? m.bench_voice_text7() : m.bench_voice_text8()}
+        {listening.phase === 'starting' ? m.bench_voice_text7() : m.bench_voice_text8()}
       </p>
-    {:else if test.phase === 'error'}
+    {:else if listening.phase === 'error'}
       <p role="alert">{m.bench_voice_recording_error()}</p>
     {:else if !available}
       <p role="status">{m.bench_voice_text13()}</p>
-    {:else if test.phase === 'empty'}
+    {:else if listening.phase === 'empty' && !text.trim()}
       <p role="status">{m.bench_voice_text14()}</p>
     {/if}
-    {#if available && !['starting', 'recording', 'transcribing'].includes(test.phase)}
+    {#if available && ['idle', 'empty', 'error'].includes(listening.phase)}
       <Button onclick={() => recording.start()} disabled={sending}>{m.bench_voice_retry()}</Button>
     {/if}
     <details>
@@ -251,16 +281,12 @@
         bind:ref={reviewInput}
         bind:value={text}
         disabled={sending}
+        oninput={() => recording.stop()}
       /></label
     >
     {#if error}<p role="alert">{error}</p>{/if}
-    <Button
-      onclick={submit}
-      disabled={sending ||
-        !text.trim() ||
-        test.phase === 'starting' ||
-        test.phase === 'recording' ||
-        test.phase === 'transcribing'}>{m.bench_voice_text20()}</Button
+    <Button onclick={submit} disabled={sending || !text.trim() || pending}
+      >{m.bench_voice_text20()}</Button
     >
     <Button onclick={cancel} disabled={sending}>{m.bench_voice_text21()}</Button>
   </section>
@@ -274,9 +300,9 @@
     width: min(420px, calc(100vw - 32px));
     max-height: calc(100vh - 64px);
     overflow: auto;
-    background: var(--background);
-    color: var(--foreground);
-    border: 1px solid var(--border);
+    background: hsl(var(--background));
+    color: hsl(var(--foreground));
+    border: 1px solid hsl(var(--border));
     border-radius: 8px;
     padding: 12px;
     display: grid;

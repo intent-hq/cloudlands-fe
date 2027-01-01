@@ -41,6 +41,7 @@ export const common = {
       bench_section_changed: m.bench_section_changed,
       bench_section_undo: m.bench_section_undo,
       bench_updates: m.bench_updates,
+      bench_voice_text9: m.bench_voice_text9,
       chat_contextPicker_noResults_label: m.chat_contextPicker_noResults_label,
       chat_toolClassifier_renameWorkspace_label: m.chat_toolClassifier_renameWorkspace_label,
       chat_toolClassifier_rename_label: m.chat_toolClassifier_rename_label,

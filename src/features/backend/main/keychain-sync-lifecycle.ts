@@ -36,11 +36,8 @@ import {
   listSyncRecords,
   onConnectionsMutated,
 } from './desktop-connections-store';
-import {
-  getStoredSelfFingerprint,
-  normalizeFingerprint,
-  setAutoPublishSuppressed,
-} from './self-publish';
+import { normalizeFingerprint } from '$shared/backend-identity';
+import { getStoredSelfFingerprint, setAutoPublishSuppressed } from './self-publish';
 
 const logger = new Logger('KeychainSyncLifecycle');
 

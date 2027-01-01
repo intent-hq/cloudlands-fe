@@ -515,6 +515,76 @@ describe('a frame open on the local machine', () => {
     }
   });
 
+  describe('a message for the local Assistant', () => {
+    const sent = () =>
+      local().send.mock.calls.filter(([channel]) => channel === RAIL.LOCAL_ASSISTANT_MESSAGE);
+    const showRemote = async () => {
+      await invoke(RAIL.SET_DESKTOP_VIEW, local());
+      await invoke(RAIL.READY, local());
+      await invoke(RAIL.ADD, local(), { id: 'b' });
+      const remote = viewOf('b').webContents;
+      await invoke(RAIL.READY, remote);
+      await invoke(RAIL.SHOWN, remote);
+      expect((await state()).selectedId).toBe('b');
+      return remote;
+    };
+    beforeEach(() => setCustomViewsEnabled(true));
+    afterEach(() => setCustomViewsEnabled(false));
+
+    it('shows the local machine, delivers once and returns its result', async () => {
+      const remote = await showRemote();
+      const result = invoke(RAIL.SEND_LOCAL_ASSISTANT, remote, { text: 'Fix the build' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await state()).selectedId).toBe('local');
+      expect(sent()).toHaveLength(1);
+      const [, message] = sent()[0];
+      expect(message).toMatchObject({ text: 'Fix the build' });
+      expect(message.deadline).toBeGreaterThan(Date.now());
+      // Another view cannot answer for the local machine.
+      await invoke(RAIL.LOCAL_ASSISTANT_RESULT, remote, {
+        requestId: message.requestId,
+        ok: false,
+      });
+      await invoke(RAIL.LOCAL_ASSISTANT_RESULT, local(), {
+        requestId: message.requestId,
+        ok: true,
+      });
+      await expect(result).resolves.toEqual({ ok: true });
+      expect(sent()).toHaveLength(1);
+    });
+
+    it('reports not sent when the local view never answers', async () => {
+      const remote = await showRemote();
+      const result = invoke(RAIL.SEND_LOCAL_ASSISTANT, remote, { text: 'Hello' });
+      await vi.advanceTimersByTimeAsync(120_000);
+      await expect(result).resolves.toEqual({ ok: false });
+      expect(sent()).toHaveLength(1);
+    });
+
+    it('does not deliver after the user chose another machine', async () => {
+      const remote = await showRemote();
+      connection.connected.delete('local');
+      connection.retry.mockReturnValue(new Promise(() => {}));
+      const result = invoke(RAIL.SEND_LOCAL_ASSISTANT, remote, { text: 'Hello' });
+      await vi.advanceTimersByTimeAsync(0);
+      await invoke(RAIL.SELECT, framePage(), { id: 'b' });
+      await expect(result).resolves.toEqual({ ok: false });
+      expect(sent()).toHaveLength(0);
+    });
+
+    it('refuses the frame page, empty text and extra fields', async () => {
+      const remote = await showRemote();
+      await expect(
+        invoke(RAIL.SEND_LOCAL_ASSISTANT, framePage(), { text: 'Hello' }),
+      ).rejects.toThrow();
+      await expect(invoke(RAIL.SEND_LOCAL_ASSISTANT, remote, { text: '  ' })).rejects.toThrow();
+      await expect(
+        invoke(RAIL.SEND_LOCAL_ASSISTANT, remote, { text: 'Hello', connection: 'b' }),
+      ).rejects.toThrow();
+      expect(sent()).toHaveLength(0);
+    });
+  });
+
   it('keeps Bench rows on their own machines through a cold workspace switch', async () => {
     setCustomViewsEnabled(true);
     try {

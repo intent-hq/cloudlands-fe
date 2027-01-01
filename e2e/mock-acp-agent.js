@@ -44,6 +44,9 @@
  *         { "workspaceApi": [{ "summary": "Ask for a key", "code":
  *             "return await ws.secret.request({ name: 'OPENROUTER_API_KEY', reason: 'Run the tests' });" }],
  *           "response": "I need an API key to continue." }
+ *       `report: true` on a call also streams it and its result as a tool call, as real
+ *       providers do. An Assistant approval card (`ws.rpc.call`) shows only then.
+ *       `whenPrompt: "text"` makes a call only in turns whose prompt contains that text.
  *     - steering: { holdOn, before?, afterDelayMs? } — agent steer (intentd PROTOCOL
  *       methods/agents.md "Steering a running turn"). `initialize` advertises
  *       `_meta.steering.supported: true`. A prompt whose text contains `holdOn` streams
@@ -178,6 +181,28 @@ function agentMessageChunk(text) {
   });
 }
 
+let nextToolCallId = 1;
+
+function reportToolCall({ code, summary }, result) {
+  const toolCallId = `mock-workspace-api-${nextToolCallId++}`;
+  const send = (update) =>
+    process.stdout.write(jsonrpcNotification('session/update', { sessionId, update }) + '\n');
+  send({
+    sessionUpdate: 'tool_call',
+    toolCallId,
+    title: 'mcp__workspace-mcp__workspace_api',
+    kind: 'other',
+    status: 'in_progress',
+    rawInput: { code, summary },
+  });
+  send({
+    sessionUpdate: 'tool_call_update',
+    toolCallId,
+    status: 'completed',
+    content: (result?.content ?? []).map((content) => ({ type: 'content', content })),
+  });
+}
+
 function handleAuthenticate(id) {
   return jsonrpcResult(id, { authenticated: true });
 }
@@ -211,7 +236,9 @@ async function handleSessionPrompt(id, params) {
     await createMockChild(mcpServers, behavior.delegate);
   }
   for (const call of Array.isArray(behavior.workspaceApi) ? behavior.workspaceApi : []) {
-    await callWorkspaceApi(mcpServers, call);
+    if (call.whenPrompt && !promptText.includes(call.whenPrompt)) continue;
+    const result = await callWorkspaceApi(mcpServers, call);
+    if (call.report) reportToolCall(call, result);
   }
 
   process.stderr.write(

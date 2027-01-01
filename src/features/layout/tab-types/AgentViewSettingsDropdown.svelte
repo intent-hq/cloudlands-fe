@@ -4,14 +4,17 @@
   import { toStore } from 'svelte/store';
   import { faSliders } from '@fortawesome/free-solid-svg-icons';
   import { Button } from '$lib/components/ui/button';
-  import { faFolderPlus, faShield } from '$lib/icons/phosphor-icons';
+  import { faFolderPlus, faPaperPlane, faShield } from '$lib/icons/phosphor-icons';
   import * as Menu from '$lib/components/ui/menu';
   import { selectAgentSession } from '$store/renderer/slices/agent-session/agent-session-selectors';
   import {
     setAgentAutoApproveProposedWorkspacesRequested,
     setAgentPermissionPolicyRequested,
   } from '$store/renderer/slices/workspace-agents/workspace-agents-slice';
+  import { selectAutoApproveAgentMessages } from '$store/renderer/slices/agent-message-approval/agent-message-approval-selectors';
+  import { setAutoApproveAgentMessages } from '$store/renderer/slices/agent-message-approval/agent-message-approval-slice';
   import { store as appStore } from '$store/renderer/store';
+  import { CHIEF_WORKSPACE_ID } from '$shared/types/branded-ids';
   import { m } from '$shared/paraglide/messages.js';
 
   let {
@@ -26,6 +29,8 @@
     agentId?: string;
   } = $props();
   const agentSession = selectAgentSession(toStore(() => agentId));
+  const autoApproveMessages = selectAutoApproveAgentMessages();
+  const isAssistant = $derived(workspaceId === CHIEF_WORKSPACE_ID);
   // Hidden on daemons without the per-chat override (`permissionPolicy`
   // absent) and for remote agents (`effectivePermissionPolicy` omitted).
   const askBeforeTools = $derived.by(() => {
@@ -51,7 +56,7 @@
     return session.autoApproveProposedWorkspaces;
   });
   const hasVisibleSettings = $derived(
-    askBeforeTools !== undefined || autoApproveWorkspaces !== undefined,
+    isAssistant || askBeforeTools !== undefined || autoApproveWorkspaces !== undefined,
   );
   let open = $state(false);
 </script>
@@ -94,6 +99,20 @@
   {/if}
 {/snippet}
 
+{#snippet autoApproveMessagesItem()}
+  {#if isAssistant}
+    <Menu.CheckboxItem
+      indicator="switch"
+      icon={faPaperPlane}
+      checked={$autoApproveMessages}
+      closeOnSelect={false}
+      onCheckedChange={(enabled) => appStore.dispatch(setAutoApproveAgentMessages(enabled))}
+    >
+      {m.ui_viewSettings_autoApproveAgentMessages_label()}
+    </Menu.CheckboxItem>
+  {/if}
+{/snippet}
+
 {#snippet desktopPermission()}
   {#if workspaceId && agentId}
     {#key `${workspaceId}:${agentId}`}
@@ -105,6 +124,7 @@
 {#if embedded}
   {@render permissionPolicyItem()}
   {@render autoApproveWorkspacesItem()}
+  {@render autoApproveMessagesItem()}
   {@render desktopPermission()}
 {:else if !hideWhenEmpty || hasVisibleSettings}
   <Menu.Root bind:open>
@@ -127,6 +147,7 @@
     <Menu.Content align="end" class="w-56" aria-label={m.ui_viewSettings_trigger_tooltip()}>
       {@render permissionPolicyItem()}
       {@render autoApproveWorkspacesItem()}
+      {@render autoApproveMessagesItem()}
       {@render desktopPermission()}
     </Menu.Content>
   </Menu.Root>

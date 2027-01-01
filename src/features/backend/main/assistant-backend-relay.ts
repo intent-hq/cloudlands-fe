@@ -7,11 +7,15 @@
  * this app makes it with its own stored credential.
  */
 import { Logger } from '$shared/logger';
+import {
+  assistantBackendId,
+  backendIdentity,
+  normalizeFingerprint,
+} from '$shared/backend-identity';
 import type { ConnectionRecord } from '$shared/types/connections';
 import { LOCAL_CONNECTION_ID } from '$shared/types/connections';
 import { JsonRpcError, type JsonRpcErrorShape } from './json-rpc-errors';
 import { ReverseRpcHandlerError, type JsonRpcClient } from './json-rpc-client';
-import { normalizeFingerprint } from './self-publish';
 
 const logger = new Logger('AssistantBackendRelay');
 
@@ -40,20 +44,6 @@ export interface LocalBackendFacts {
   port: number;
   fingerprint: string;
   daemonVersion?: string;
-}
-
-/** The Keychain machine identity (docs/protocol/backend-keychain.md). @internal */
-export function backendIdentity(backend: {
-  host: string;
-  port: number;
-  fingerprint?: string | null;
-  tcAddress?: string | null;
-}): string {
-  const fingerprint = normalizeFingerprint(backend.fingerprint);
-  if (fingerprint) return `fp:${fingerprint}`;
-  const host = backend.host.trim().toLowerCase();
-  if (host) return `addr:${host}:${backend.port}`;
-  return `tc:${backend.tcAddress?.trim() ?? ''}`;
 }
 
 /**
@@ -137,14 +127,7 @@ export async function connectionForBackend(
   const local = deps.localFacts();
   if (local && backendIdentity(local) === targetId) return LOCAL_CONNECTION_ID;
   for (const record of await deps.list()) {
-    if (record.id === LOCAL_CONNECTION_ID || record.displayOnly) continue;
-    const identity = backendIdentity({
-      host: record.host ?? '',
-      port: record.port ?? 0,
-      fingerprint: record.fingerprint,
-      tcAddress: record.tcAddress,
-    });
-    if (identity === targetId) return record.id;
+    if (assistantBackendId(record) === targetId) return record.id;
   }
   return null;
 }

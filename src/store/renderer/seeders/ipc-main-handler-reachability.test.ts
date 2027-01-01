@@ -56,6 +56,14 @@ const BROWSER_URL_RESOLUTION = 'src/lib/utils/browser-url-resolution.ts';
  */
 const KNOWN_BRIDGE_WRAPPERS: ReadonlyMap<string, KnownBridgeWrapper> = new Map([
   [
+    'scripts/check-assistant-voice.mjs',
+    {
+      reason:
+        '`invoke(target, channel, data)` sends the machine rail and connections channels named in this Electron check.',
+      channelFiles: ['scripts/check-assistant-voice.mjs'],
+    },
+  ],
+  [
     'src/lib/components/browser/main-owned-browser-page.ts',
     {
       reason:
