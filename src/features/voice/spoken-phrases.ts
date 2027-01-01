@@ -1,8 +1,6 @@
 /**
- * Spoken commands of the hands-free Assistant panel. A command counts only as
- * a separate final phrase: alone after a pause, or after the end of a sentence.
- * Anything less certain stays ordinary text, because a missed command costs one
- * more word and a false one sends an unfinished request.
+ * Spoken commands of the hands-free Assistant panel. A command counts when it
+ * is the last thing said before a pause; it is never part of the text.
  */
 export interface VoiceCommandPhrases {
   /** The first phrase of each list is the one the panel shows. */
@@ -46,32 +44,25 @@ export interface ParsedVoiceCommand {
   text: string;
 }
 
-const FINAL_PHRASE =
-  /^([\s\S]*[.!?。！？\n]["'”’)」』]*\s*)?([^.!?。！？\n]+?)[\s.,!?。，、！？…"'”’)」』]*$/u;
-const TRAILS_OFF = /(?:\.\.\.|[…,，、;；:：\-–—])\s*$/u;
-
-function normalize(phrase: string): string {
-  return phrase
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '')
-    .replace(/\s+/g, ' ');
+/** The text before a final command, or null when the text does not end with one. */
+function beforeFinal(text: string, commands: readonly string[]): string | null {
+  for (const phrase of commands) {
+    // Chinese and Japanese are written without spaces between words.
+    const unspaced = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(phrase);
+    const wordStart = unspaced ? '' : '(?<![\\p{L}\\p{N}])';
+    const match = new RegExp(`^(.*?)${wordStart}${phrase}[^\\p{L}\\p{N}]*$`, 'isu').exec(text);
+    if (match) return match[1].replace(/[\s,，、]+$/u, '');
+  }
+  return null;
 }
 
-/** Read one utterance that a pause started and ended; `previous` is the text before it. */
+/** Read one utterance that a pause ended. */
 export function parseVoiceCommand(
   spoken: string,
-  previous: string,
   phrases: VoiceCommandPhrases,
 ): ParsedVoiceCommand {
   const text = spoken.trim();
-  const match = FINAL_PHRASE.exec(text);
-  if (match) {
-    const before = (match[1] ?? '').trim();
-    const phrase = normalize(match[2]);
-    if (!before && phrases.cancel.includes(phrase)) return { command: 'cancel', text: '' };
-    if (phrases.send.includes(phrase) && !TRAILS_OFF.test(before || previous))
-      return { command: 'send', text: before };
-  }
-  return { command: null, text };
+  if (beforeFinal(text, phrases.cancel) !== null) return { command: 'cancel', text: '' };
+  const before = beforeFinal(text, phrases.send);
+  return before === null ? { command: null, text } : { command: 'send', text: before };
 }

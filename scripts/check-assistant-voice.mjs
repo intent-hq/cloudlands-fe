@@ -161,7 +161,13 @@ async function launch(local) {
   const options = electronLaunchOptions({ appDir, userDataDir, socket: local.socket });
   const app = await electron.launch({
     ...options,
-    args: [...options.args, '--use-mock-keychain'],
+    args: [
+      ...options.args,
+      '--use-mock-keychain',
+      // For a page that opens the microphone before this check can replace it.
+      '--use-fake-device-for-media-stream',
+      '--use-fake-ui-for-media-stream',
+    ],
     env: { ...options.env, MOCK_AGENT_SCRIPT_PATH: path.join(appDir, 'e2e/mock-acp-agent.js') },
     timeout: 60_000,
   });
@@ -180,14 +186,24 @@ function prepareMain(app, viewDir) {
     dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
     globalThis.transcripts = [];
     globalThis.transcribed = [];
+    const next = () => {
+      const text = globalThis.transcripts.shift() ?? '';
+      globalThis.transcribed.push(text);
+      return text;
+    };
+    // The panel uses macOS dictation when this Electron may use it, and the daemon otherwise.
+    ipcMain.removeHandler('voice:transcribe-local');
+    ipcMain.handle('voice:transcribe-local', () => ({
+      success: true,
+      text: next(),
+      durationMs: null,
+    }));
     const channel = 'backend:request';
     const request = ipcMain._invokeHandlers.get(channel);
     ipcMain.removeHandler(channel);
     ipcMain.handle(channel, async (event, payload) => {
       if (payload?.method !== 'voice.transcribe') return request(event, payload);
-      const text = globalThis.transcripts.shift() ?? '';
-      globalThis.transcribed.push(text);
-      return { ok: true, result: { text, durationMs: null } };
+      return { ok: true, result: { text: next(), durationMs: null } };
     });
   }, viewDir);
 }
@@ -238,6 +254,7 @@ try {
   const local = await startDaemon('local');
   const remote = await startDaemon('remote');
   const here = seedWorkspace(local, 'Local work');
+  const second = seedWorkspace(local, 'Second work');
   const there = seedWorkspace(remote, 'Remote work');
   const userMessages = (daemon, workspaceId, agentId) =>
     daemon
@@ -274,12 +291,12 @@ try {
     .find((candidate) => candidate.url().endsWith('/frame'));
   // Released Bench packages name it after the Assistant row, so find it by place.
   const mic = frame.locator('footer button').last();
-  const panel = page.getByRole('region', { name: 'Talk to Assistant' });
+  const panel = page.getByRole('region', { name: 'Talk to agent' });
   const field = panel.locator('textarea');
   const shot = (name, target = page) =>
     target.screenshot({ path: path.join(evidence, `${name}.png`) });
-  const say = async (text) => {
-    await app.evaluate((_electron, value) => globalThis.transcripts.push(value), text);
+  const say = async (text, transcript = text) => {
+    await app.evaluate((_electron, value) => globalThis.transcripts.push(value), transcript);
     await page.evaluate((wav) => window.speak(wav), speechWav(text));
   };
   const open = async (noise = 0.001) => {
@@ -291,55 +308,156 @@ try {
     until(`the text "${value}"`, async () => (await field.inputValue()) === value, 20_000);
   const micOpen = () => page.evaluate(() => window.micOpen());
 
+  const close = async () => {
+    await panel.getByRole('button', { name: 'Close' }).click();
+    await panel.waitFor({ state: 'detached' });
+    assert.equal(await micOpen(), false);
+  };
+
+  const showAssistant = async () => {
+    await frame.getByRole('button', { name: 'Assistant', exact: true }).first().click();
+    await page.locator('[data-assistant-panels]').waitFor();
+  };
+
   await mic.waitFor({ timeout: 45_000 });
+  const helper = () => userMessages(local, here.workspaceId, here.agentId);
+  await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1&agent=${here.agentId}`);
+  await shellReady(page);
+  await open();
+  await panel.getByText(/Send to:[\s\S]*local helper/).waitFor();
+  const panelBox = () => panel.boundingBox();
+  await panel.getByRole('button', { name: 'Move voice window' }).press('ArrowLeft');
+  const moved = await panelBox();
+  await say('Before the switch.');
+  await text('Before the switch.');
+  await frame.getByText('Second work', { exact: true }).first().click();
+  await page.waitForURL(new RegExp(second.workspaceId));
+  await panel.getByText(/Send to:[\s\S]*Second work/).waitFor({ timeout: 15_000 });
+  assert.equal(await micOpen(), true);
+  assert.equal(await field.inputValue(), 'Before the switch.');
+  assert.deepEqual(await panelBox(), moved);
+  await shot('after-workspace-switch');
+  await say('After the switch.');
+  await text('Before the switch. After the switch.');
+  await say('Send it.');
+  await until(
+    'the second agent to receive it',
+    () => userMessages(local, second.workspaceId, second.agentId).length === 1,
+  );
+  assert.equal(helper().length, 0);
+  await frame.getByText('Local work', { exact: true }).first().click();
+  await panel.getByText(/Send to:[\s\S]*local helper/).waitFor({ timeout: 15_000 });
+  pass('a workspace switch keeps the panel, its place, the text and the microphone');
+  await say('Give me a status update.');
+  await text('Give me a status update.');
+  await say('Send it.');
+  await text('');
+  await until('the agent to receive it', () => helper().length === 1);
+  await say('Then run the tests.');
+  await text('Then run the tests.');
+  await say('Send it.');
+  await until('the agent to receive both', () => helper().length === 2);
+  await sleep(2_000);
+  assert.deepEqual(helper(), ['Give me a status update.', 'Then run the tests.']);
+  assert.equal(asked().length, 0);
+  await shot('sent-to-agent');
+  await showAssistant();
+  await panel.getByText(/Send to:\s*Assistant/).waitFor();
+  await close();
+  await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1&agent=${here.agentId}`);
+  await shellReady(page);
+  pass('speech goes word for word to the agent in view, and the panel follows the open chat');
   let sent = 0;
   for (const [name, noise] of [
     ['quiet room', 0.001],
     ['noisy room', 0.02],
   ]) {
     await open(noise);
+    if (name === 'quiet room') {
+      await panel.getByText(/Send to:[\s\S]*local helper/).waitFor();
+      await panel.getByRole('button', { name: 'Clear context' }).click();
+    }
+    await panel.getByText(/Send to:\s*Assistant/).waitFor();
     await say('Check the failing build and tell me what broke.');
     await text('Check the failing build and tell me what broke.');
     assert.equal(asked().length, sent);
     await shot(`listening-${name.replace(' ', '-')}`);
     await say('Send it.');
-    await panel.waitFor({ state: 'detached', timeout: 20_000 });
+    await text('');
     sent += 1;
     await until('the message', () => asked().length === sent);
     await sleep(3_000);
     assert.equal(asked().length, sent);
+    assert.equal(helper().length, 2);
     for (const message of asked()) {
       assert.match(message, /^Check the failing build and tell me what broke\./);
-      assert.doesNotMatch(message, /send it/i);
+      assert.doesNotMatch(message, /send it|Intent context/i);
     }
-    assert.equal(await micOpen(), false);
-    pass(`speech, then "send it", submits once (${name})`);
+    assert.equal(await micOpen(), true);
+    await shot(`sent-${name.replace(' ', '-')}`);
+    await close();
+    pass(`speech, then "send it", submits once and keeps listening (${name})`);
   }
 
-  await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1`);
-  await shellReady(page);
   await open();
-  await say('Tell him what to send.');
-  await text('Tell him what to send.');
+  await say('Send it to Bob.');
+  await text('Send it to Bob.');
   await sleep(4_000);
   assert.equal(asked().length, sent);
-  assert.equal(await field.inputValue(), 'Tell him what to send.');
+  assert.equal(await field.inputValue(), 'Send it to Bob.');
   assert.equal(await micOpen(), true);
-  pass('speech without a command, ending in an ordinary "send", is not submitted');
-  await say('Cancel.');
-  await panel.waitFor({ state: 'detached', timeout: 20_000 });
+  pass('a "send" that is not the last word is not a command');
+  await say('And then cancel.', 'and then cancel');
+  await text('');
+  assert.equal(await micOpen(), true);
+  await say('Start with the tests.');
+  await text('Start with the tests.');
   assert.equal(asked().length, sent);
-  assert.equal(await micOpen(), false);
-  pass('"cancel" closes the panel without sending');
+  pass('"cancel" clears the text and keeps listening');
+  await close();
+
+  // macOS returns no punctuation, and no words for a noise.
+  await open();
+  await say('Hm.', '');
+  await until('the noise to be read', () =>
+    app.evaluate(() => globalThis.transcripts.length === 0),
+  );
+  await sleep(1_000);
+  assert.equal(await micOpen(), true);
+  await say(
+    'Check the failing build and tell me what broke send',
+    'Check the failing build and tell me what broke send',
+  );
+  await text('');
+  sent += 1;
+  await until('the message', () => asked().length === sent);
+  assert.match(asked().at(-1), /^Check the failing build and tell me what broke(?! send)/);
+  await close();
+  pass('a noise keeps the microphone open, and a last word "send" submits without a pause');
 
   const before = await app.evaluate(() => globalThis.transcribed.length);
   await open(0.02);
-  await panel.getByText('No speech detected').waitFor({ timeout: 45_000 });
+  await sleep(40_000);
   assert.equal(await app.evaluate(() => globalThis.transcribed.length), before);
-  assert.equal(await micOpen(), false);
-  await shot('silence');
-  pass('30 s of room noise closes the microphone and transcribes nothing');
-  await panel.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await micOpen(), true);
+  await say('Still here.');
+  await text('Still here.');
+  await shot('after-silence');
+  await panel.getByRole('button', { name: 'Stop recording' }).click();
+  await until('the microphone to close', async () => !(await micOpen()));
+  await panel.getByRole('button', { name: 'Voice shortcut' }).click();
+  await page.keyboard.press('Control+Alt+Shift+F9');
+  await panel.getByRole('button', { name: /Voice shortcut ⌃⌥⇧F9/ }).waitFor();
+  await shot('stopped-with-shortcut');
+  const shortcut = () =>
+    invoke(page, 'assistant-voice:settings').then((value) => value.accelerator);
+  assert.equal(await shortcut(), 'Control+Alt+Shift+F9');
+  await panel.getByRole('button', { name: /Voice shortcut/ }).click();
+  await page.keyboard.press('Backspace');
+  await until('the shortcut to clear', async () => (await shortcut()) === null);
+  pass('the shortcut shows its keys, and a click changes or clears it');
+  pass('40 s of room noise transcribes nothing and keeps listening');
+  await close();
 
   const pairing = remote.call('server.pairingInfo');
   const { connection: machine } = await invoke(page, 'connections:add', {
@@ -354,9 +472,33 @@ try {
     const { connections } = await invoke(page, 'connections:list');
     return connections.some((record) => record.id === machine.id);
   });
-  await invoke(page, 'machine-rail:add', { id: machine.id });
+  await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1&agent=${here.agentId}`);
+  await shellReady(page);
+  await open();
+  await say('Before the other machine.');
+  await text('Before the other machine.');
+  // The first visit: its page still loads while the panel moves.
+  await frame.getByText('Remote work', { exact: true }).first().click({ timeout: 60_000 });
   const remotePage = await pageOf(app, machine.id);
   await shellReady(remotePage);
+  const remotePanel = remotePage.getByRole('region', { name: 'Talk to agent' });
+  await remotePanel.getByText(/Send to:[\s\S]*remote helper/).waitFor({ timeout: 30_000 });
+  await remotePanel.getByText('Listening').waitFor({ timeout: 15_000 });
+  assert.equal(await remotePanel.locator('textarea').inputValue(), 'Before the other machine.');
+  await panel.waitFor({ state: 'detached' });
+  assert.equal(await micOpen(), false);
+  await shot('moved-to-remote-machine', remotePage);
+  await remotePanel.getByRole('button', { name: 'Send', exact: true }).click();
+  await until('the remote agent to receive the words', () =>
+    userMessages(remote, there.workspaceId, there.agentId).includes('Before the other machine.'),
+  );
+  // And back, to a page that is already loaded.
+  await frame.getByText('Local work', { exact: true }).first().click();
+  await panel.getByText(/Send to:[\s\S]*local helper/).waitFor({ timeout: 30_000 });
+  await remotePanel.waitFor({ state: 'detached' });
+  await close();
+  await frame.getByText('Remote work', { exact: true }).first().click();
+  pass('the panel moves to another machine and back, with the text and the microphone');
   await until('the remote machine to show', async () => {
     const state = await invoke(remotePage, 'machine-rail:get-state');
     return state.shownId === machine.id;
@@ -402,6 +544,11 @@ try {
     1,
   );
   assert.equal((await invoke(page, 'machine-rail:get-state')).selectedId, 'local');
+  // The panel closes on this mark, so that no microphone stays on behind another machine.
+  assert.equal(
+    await remotePage.evaluate(() => document.documentElement.hasAttribute('data-machine-hidden')),
+    true,
+  );
   await shot('local-assistant');
   pass('a remote window sends once to the local Assistant and shows it');
 
@@ -442,6 +589,7 @@ try {
   assert.equal(received(), 2);
   await shot('auto-approved');
   pass('with the switch on, the remote agent gets one message and the user approves nothing');
+
   fs.writeFileSync(path.join(evidence, 'result.json'), JSON.stringify(results, null, 2));
 } catch (error) {
   for (const [index, page] of (app?.context().pages() ?? []).entries())

@@ -528,6 +528,7 @@ export const faEllipsis = icon('ellipsis');
 export const faEllipsisH = faEllipsis;
 export const faEllipsisV = icon('ellipsis-vertical');
 export const faEllipsisVertical = faEllipsisV;
+export const faGripVertical = icon('grip-vertical');
 export const faEnvelope = icon('envelope');
 export const faExclamationCircle = faCircleExclamation;
 export const faExclamationTriangle = icon('triangle-exclamation');

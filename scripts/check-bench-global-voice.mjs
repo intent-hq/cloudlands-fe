@@ -94,7 +94,7 @@ export default async function checkGlobalVoice({ app, page, route }) {
           .first()
           .click({ timeout: 8000 });
       await checkShortcut(app, view, view.locator('body'), view === page);
-      assert.equal(await other.getByRole('region', { name: 'Talk to Assistant' }).count(), 0);
+      assert.equal(await other.getByRole('region', { name: 'Talk to agent' }).count(), 0);
       console.log('Dual voice targeted only', view === page ? 'Default' : 'Bench');
     }
     return;
@@ -222,9 +222,9 @@ async function checkShortcut(app, page, bench, fromBrowser) {
         ),
       );
     other.stdin.write('press\n');
-    const review = bench.getByRole('region', { name: 'Talk to Assistant' });
+    const review = bench.getByRole('region', { name: 'Talk to agent' });
     await review
-      .getByText(fromInbox ? /No workspace context/ : /Last active context/)
+      .getByText(fromInbox ? /Send to:\s*Assistant/ : /Send to:/)
       .waitFor({ timeout: 8000 });
     if (minimized) {
       assert(
@@ -238,13 +238,7 @@ async function checkShortcut(app, page, bench, fromBrowser) {
     assert.equal(await review.count(), 1);
     if (fromInbox) {
       assert.equal(await review.getByText(/Coordinator/).count(), 0);
-      assert.equal(await review.getByRole('button', { name: 'Use current tab' }).count(), 0);
-    } else
-      assert(
-        await review
-          .getByText(fromBrowser ? /· browser$/ : fromShell ? /· terminal$/ : /Coordinator/)
-          .isVisible(),
-      );
+    } else assert(await review.getByText(/Coordinator/).isVisible());
     if (fromShell || fromBrowser || fromInbox) {
       const field = review.locator('textarea');
       assert(await field.evaluate((node) => document.activeElement === node));
@@ -252,7 +246,7 @@ async function checkShortcut(app, page, bench, fromBrowser) {
       assert.equal(await field.inputValue(), 'review only');
       if (fromShell) assert.equal(await terminal.getAttribute('data-voice-leak'), null);
     }
-    await review.getByRole('button', { name: 'Cancel' }).click();
+    await review.getByRole('button', { name: 'Close' }).click();
     if (fromInbox) {
       assert.equal(await inbox.getAttribute('aria-current'), 'page');
       console.log(

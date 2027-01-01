@@ -17,13 +17,14 @@ export function createSpeechPauseDetector() {
   let since = 0;
   let lastSpeechAt: number | null = null;
   let loud = false;
+  let threshold = 0;
 
   return {
     push(level: number, at: number): void {
       samples.push({ at, level });
       samples = samples.filter((sample) => at - sample.at <= WINDOW_MS);
       const sorted = samples.map((sample) => sample.level).sort((a, b) => a - b);
-      const threshold = sorted[Math.floor((sorted.length - 1) * NOISE_PERCENTILE)] + SPEECH_MARGIN;
+      threshold = sorted[Math.floor((sorted.length - 1) * NOISE_PERCENTILE)] + SPEECH_MARGIN;
       loud = level > threshold;
       // Read the whole window again: words spoken before the noise was known count too.
       const loudTimes = samples

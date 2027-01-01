@@ -18,6 +18,9 @@ const STALE_REDRIVE_NOTE = String.raw`\[SYSTEM NOTE\] This message was queued be
 const PREEMPTION_NOTE_STEM = '[SYSTEM NOTE] This message interrupted your previous turn.';
 const PREEMPTION_ATTRIBUTION_NOTE = String.raw`\[SYSTEM NOTE\] This message interrupted your previous turn\. Any "interrupted by user" text, or tool-use rejection telling you to stop and wait for the user, just before this message was caused by this message's delivery, not by the user\. Do not wait for the user because of it: act on this message, and re-run an interrupted tool call if it is still needed\.`;
 
+/** Model-facing references that earlier versions added to a spoken request. Previews can cut them. */
+const TRAILING_VOICE_CONTEXT = /(?:\r?\n){2,}Intent context: \{"connectionId":[^\r\n]*(?:\r?\n)?$/u;
+
 function trailingNotePattern(note: string): RegExp {
   return new RegExp(String.raw`(?:^|(?:\r?\n){2,})${note}[\t ]*(?:\r?\n)?$`, 'u');
 }
@@ -50,7 +53,8 @@ export function stripInternalDeliveryNotes(text: string, metadata?: unknown): st
   let previous: string;
   do {
     previous = presented;
-    for (const pattern of patterns) presented = presented.replace(pattern, '');
+    for (const pattern of [...patterns, TRAILING_VOICE_CONTEXT])
+      presented = presented.replace(pattern, '');
   } while (presented !== previous);
   if (metadata && typeof metadata === 'object') {
     const id =
@@ -60,7 +64,8 @@ export function stripInternalDeliveryNotes(text: string, metadata?: unknown): st
           ? 'bench'
           : undefined;
     const note = desktopView(id).assistantContext;
-    if (note && presented.endsWith(note)) return presented.slice(0, -note.length);
+    if (note && presented.endsWith(note))
+      return presented.slice(0, -note.length).replace(TRAILING_VOICE_CONTEXT, '');
   }
   return presented;
 }
@@ -78,6 +83,7 @@ const QUEUE_NOTE_STEM = '[SYSTEM NOTE] This message was queued';
  * use `stripInternalDeliveryNotes`.
  */
 export function stripTruncatedTrailingDeliveryNote(text: string, metadata?: unknown): string {
+  if (TRAILING_VOICE_CONTEXT.test(text)) return stripInternalDeliveryNotes(text, metadata);
   const match = /(?:\r?\n){2,}(\[[^\n]*)$/u.exec(text);
   if (!match) return text;
   const fragment = match[1];
