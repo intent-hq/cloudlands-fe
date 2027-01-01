@@ -327,10 +327,15 @@ try {
   assert.equal(await micOpen(), true);
   pass('speech without a command, ending in an ordinary "send", is not submitted');
   await say('Cancel.');
-  await panel.waitFor({ state: 'detached', timeout: 20_000 });
+  await text('');
+  assert.equal(await micOpen(), true);
+  await say('Start with the tests.');
+  await text('Start with the tests.');
   assert.equal(asked().length, sent);
+  pass('"cancel" clears the text and keeps listening');
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await panel.waitFor({ state: 'detached' });
   assert.equal(await micOpen(), false);
-  pass('"cancel" closes the panel without sending');
 
   // macOS returns no punctuation, and no words for a noise.
   await open();
@@ -354,12 +359,14 @@ try {
 
   const before = await app.evaluate(() => globalThis.transcribed.length);
   await open(0.02);
-  await panel.getByText('No speech detected').waitFor({ timeout: 45_000 });
+  await sleep(40_000);
   assert.equal(await app.evaluate(() => globalThis.transcribed.length), before);
-  assert.equal(await micOpen(), false);
-  await shot('silence');
-  pass('30 s of room noise closes the microphone and transcribes nothing');
-  await panel.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await micOpen(), true);
+  await say('Still here.');
+  await text('Still here.');
+  await shot('after-silence');
+  pass('40 s of room noise transcribes nothing and keeps listening');
+  await panel.getByRole('button', { name: 'Close' }).click();
 
   const pairing = remote.call('server.pairingInfo');
   const { connection: machine } = await invoke(page, 'connections:add', {

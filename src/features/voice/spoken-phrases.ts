@@ -60,9 +60,9 @@ function normalize(phrase: string): string {
     .replace(/\s+/g, ' ');
 }
 
-/** The text before a final send phrase, or null when the text does not end with one. */
-function beforeFinalSend(text: string, phrases: VoiceCommandPhrases): string | null {
-  for (const phrase of phrases.send) {
+/** The text before a final command, or null when the text does not end with one. */
+function beforeFinal(text: string, commands: readonly string[]): string | null {
+  for (const phrase of commands) {
     // Chinese and Japanese are written without spaces between words.
     const unspaced = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(phrase);
     const wordStart = unspaced ? '' : '(?<![\\p{L}\\p{N}])';
@@ -91,6 +91,10 @@ export function parseVoiceCommand(
     if (phrases.send.includes(phrase) && !TRAILS_OFF.test(before || previous))
       return { command: 'send', text: before };
   }
-  const before = lastPhraseApart ? beforeFinalSend(text, phrases) : null;
-  return before ? { command: 'send', text: before } : { command: null, text };
+  if (lastPhraseApart) {
+    if (beforeFinal(text, phrases.cancel)) return { command: 'cancel', text: '' };
+    const before = beforeFinal(text, phrases.send);
+    if (before) return { command: 'send', text: before };
+  }
+  return { command: null, text };
 }

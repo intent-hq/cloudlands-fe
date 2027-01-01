@@ -36,6 +36,10 @@
   let text = $state('');
   let error = $state('');
   let sending = $state(false);
+  /** Send was clicked while the last words were still on their way. */
+  let sendWhenReady = false;
+  /** Cleared when the user stops recording, so that a failed send does not reopen the microphone. */
+  let handsFree = false;
   let shortcut = $state('');
   let shortcutError = $state('');
   let savingShortcut = $state(false);
@@ -127,9 +131,18 @@
     deviceId: loadVoiceInputDevicePreference,
     phrases: () => phrases,
     text: () => text,
-    onState: (next) => (listening = next),
+    onState: (next) => {
+      listening = next;
+      if (!sendWhenReady || pending) return;
+      sendWhenReady = false;
+      if (next.phase !== 'error') void submit();
+    },
     onText: appendSpoken,
-    onCommand: (command) => (command === 'cancel' ? cancel() : void submit()),
+    onCommand: (command) => {
+      if (command === 'send') return void submit();
+      text = '';
+      error = '';
+    },
   });
   /** Words are still on their way into the text. */
   const pending = $derived(
@@ -144,19 +157,38 @@
     if (context) context = { ...context, lastActive };
     text = '';
     error = '';
+    sendWhenReady = false;
     open = true;
     void tick().then(() => {
       if (open) reviewInput?.focus({ preventScroll: true });
     });
-    if (available) void recording.start();
+    if (available) listen();
+  }
+  function listen() {
+    handsFree = true;
+    void recording.start();
+  }
+  function stopListening() {
+    handsFree = false;
+    recording.stop();
   }
   function cancel() {
     if (sending) return;
+    sendWhenReady = false;
     recording.cancel();
     closeReview();
   }
   async function submit() {
-    if (sending || !text.trim() || pending) return;
+    if (sending) return;
+    if (pending) {
+      sendWhenReady = true;
+      recording.stop();
+      return;
+    }
+    if (!text.trim()) {
+      if (handsFree) listen();
+      return;
+    }
     recording.cancel();
     sending = true;
     error = '';
@@ -171,6 +203,7 @@
       error = m.bench_voice_text3();
     } finally {
       sending = false;
+      if (open && handsFree) listen();
     }
   }
   onMount(() =>
@@ -249,8 +282,14 @@
         </span>
         <DictationMeter levels={listening.waveform} startedAt={listening.startedAt} />
       </p>
-      <p class="text-muted-foreground">{m.bench_voice_sendHint({ command: phrases.send[0] })}</p>
-      <Button onclick={() => recording.stop()}>{m.bench_voice_text12()}</Button>
+      <p class="text-muted-foreground">
+        {m.bench_voice_sendHint({
+          command: phrases.send[0],
+          restart: phrases.cancel[0],
+        })}
+      </p>
+      {#if listening.incomplete}<p role="alert">{m.bench_voice_incomplete()}</p>{/if}
+      <Button onclick={stopListening}>{m.bench_voice_text12()}</Button>
     {:else if listening.phase === 'starting' || listening.phase === 'transcribing'}
       <p role="status">
         {listening.phase === 'starting' ? m.bench_voice_text7() : m.bench_voice_text8()}
@@ -263,7 +302,7 @@
       <p role="status">{m.bench_voice_text14()}</p>
     {/if}
     {#if available && ['idle', 'empty', 'error'].includes(listening.phase)}
-      <Button onclick={() => recording.start()} disabled={sending}>{m.bench_voice_retry()}</Button>
+      <Button onclick={listen} disabled={sending}>{m.bench_voice_retry()}</Button>
     {/if}
     <details>
       <summary>{m.bench_voice_text15()}</summary><label
@@ -281,11 +320,12 @@
         bind:ref={reviewInput}
         bind:value={text}
         disabled={sending}
-        oninput={() => recording.stop()}
       /></label
     >
     {#if error}<p role="alert">{error}</p>{/if}
-    <Button onclick={submit} disabled={sending || !text.trim() || pending}
+    <Button
+      onclick={submit}
+      disabled={sending || listening.phase === 'starting' || (!text.trim() && !pending)}
       >{m.bench_voice_text20()}</Button
     >
     <Button onclick={cancel} disabled={sending}>{m.bench_voice_text21()}</Button>

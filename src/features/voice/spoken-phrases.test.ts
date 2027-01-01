@@ -39,14 +39,21 @@ describe('spoken Assistant commands', () => {
     expect(parseVoiceCommand(spoken, '', en, true)).toEqual({ command: 'send', text });
   });
 
-  it.each(['Tell him what to... send', 'Ask Bob to resend', 'Send it to Bob', 'Stop and cancel'])(
+  it.each(['Tell him what to... send', 'Ask Bob to resend', 'Send it to Bob', 'Cancel the build'])(
     '%j stays ordinary text after a short pause',
     (spoken) => {
       expect(parseVoiceCommand(spoken, '', en, true)).toEqual({ command: null, text: spoken });
     },
   );
 
-  it('accepts cancel only as the whole utterance', () => {
+  it('cancel after a short pause drops what was said before it', () => {
+    expect(parseVoiceCommand('Fix the build cancel', 'x', en, true)).toEqual({
+      command: 'cancel',
+      text: '',
+    });
+  });
+
+  it('accepts cancel only as the whole utterance without a pause', () => {
     expect(parseVoiceCommand('Cancel.', 'Fix the build.', en).command).toBe('cancel');
   });
 
