@@ -223,7 +223,9 @@ async function checkShortcut(app, page, bench, fromBrowser) {
       );
     other.stdin.write('press\n');
     const review = bench.getByRole('region', { name: 'Talk to agent' });
-    await review.getByText(fromInbox ? /No agent is open/ : /Send to:/).waitFor({ timeout: 8000 });
+    await review
+      .getByText(fromInbox ? /Send to:\s*Assistant/ : /Send to:/)
+      .waitFor({ timeout: 8000 });
     if (minimized) {
       assert(
         await app.evaluate(({ BrowserWindow }, id) => {

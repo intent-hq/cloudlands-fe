@@ -26,6 +26,7 @@
     label: 'Test agent',
   })}
   validateContext={async () => true}
+  send={async () => {}}
   deliverMessage={async (_agentId, { text }) => {
     if (failSend) return false;
     sent.push(text);

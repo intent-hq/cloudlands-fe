@@ -24,6 +24,8 @@
   import { MACHINE_HIDDEN_ATTRIBUTE } from '$shared/types/machine-rail';
   import { agentName, openAssistantChat } from '../open-agent';
 
+  /** The user chose the global Assistant instead of the open agent. */
+  let cleared = $state(false);
   const TARGET_POLL_MS = 300;
   const EDGE = 8;
   const KEY_STEP = 24;
@@ -32,6 +34,7 @@
     captureContext,
     currentContext,
     validateContext,
+    send,
     deliverMessage = deliverChatMessage,
     available = true,
     shortcutOnly = false,
@@ -40,14 +43,14 @@
     /** The agent chat that is open now. */
     currentContext?: () => AssistantVoiceContext | null;
     validateContext: (context: AssistantVoiceContext | null) => Promise<boolean>;
-    /** Not used; views made for older hosts pass it. */
-    send?: (text: string, context: AssistantVoiceContext | null) => Promise<void>;
+    /** Send to the global Assistant of this computer, which gets the text when there is no target. */
+    send: (text: string, context: AssistantVoiceContext | null) => Promise<void>;
     deliverMessage?: typeof deliverChatMessage;
     available?: boolean;
     shortcutOnly?: boolean;
   } = $props();
   let open = $state(false);
-  /** The open agent, which gets the text. */
+  /** The open agent, which gets the text; null for the global Assistant. */
   let target = $state<AssistantVoiceContext | null>(null);
   let listening = $state<HandsFreeState>({ phase: 'idle' });
   let text = $state('');
@@ -170,6 +173,7 @@
       : listening.phase === 'starting' || listening.phase === 'transcribing',
   );
   function openAgent(): AssistantVoiceContext | null {
+    if (cleared) return null;
     const context = currentContext?.();
     return context?.agentId ? context : openAssistantChat();
   }
@@ -222,6 +226,7 @@
     if (open) return;
     restoreSource = captureSource();
     captureContext();
+    cleared = false;
     target = openAgent();
     text = '';
     error = '';
@@ -265,12 +270,16 @@
       target = openAgent();
       const { workspaceId, agentId } = target ?? {};
       const known = workspaceId === CHIEF_WORKSPACE_ID ? null : target;
-      if (!workspaceId || !agentId || !(await validateContext(known))) {
+      if (!(await validateContext(known))) {
         error = m.bench_voice_text2();
         return;
       }
-      const message = { wsId: workspaceId, text: request.trim(), agentName: agentName(agentId) };
-      if (!(await deliverMessage(agentId, message))) throw new Error('The message was not sent');
+      const message = request.trim();
+      if (!workspaceId || !agentId) await send(message, null);
+      else {
+        const payload = { wsId: workspaceId, text: message, agentName: agentName(agentId) };
+        if (!(await deliverMessage(agentId, payload))) throw new Error('The message was not sent');
+      }
       // Words spoken during the send belong to the next request.
       if (text.startsWith(request)) text = text.slice(request.length).trimStart();
       sent = true;
@@ -344,9 +353,20 @@
         onkeydown={moveByKey}><Fa icon={faGripVertical} /></Button
       >
       <p class="min-w-0 break-words" aria-live="polite">
-        {#if target}{m.bench_voice_text5()} {target.label}{:else}{m.bench_voice_text2()}{/if}
+        {m.bench_voice_text5()}
+        {target?.label ?? m.layout_chiefCard_title()}
       </p>
     </div>
+    {#if target || cleared}
+      <Button
+        disabled={sending}
+        onclick={() => {
+          cleared = !cleared;
+          target = openAgent();
+          error = '';
+        }}>{cleared ? m.bench_voice_retarget() : m.bench_voice_text10()}</Button
+      >
+    {/if}
     {#if listening.phase === 'listening'}
       <p class="flex items-center justify-between gap-2">
         <span role="status">

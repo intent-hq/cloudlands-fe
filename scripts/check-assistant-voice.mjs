@@ -324,6 +324,8 @@ try {
   await showAssistant();
   await panel.getByText(/Send to:\s*Assistant/).waitFor();
   await close();
+  await page.goto(`app://workspaces/workspace/${here.workspaceId}?bench=1&agent=${here.agentId}`);
+  await shellReady(page);
   pass('speech goes word for word to the agent in view, and the panel follows the open chat');
   let sent = 0;
   for (const [name, noise] of [
@@ -331,6 +333,10 @@ try {
     ['noisy room', 0.02],
   ]) {
     await open(noise);
+    if (name === 'quiet room') {
+      await panel.getByText(/Send to:.*local helper/).waitFor();
+      await panel.getByRole('button', { name: 'Clear context' }).click();
+    }
     await panel.getByText(/Send to:\s*Assistant/).waitFor();
     await say('Check the failing build and tell me what broke.');
     await text('Check the failing build and tell me what broke.');
@@ -342,6 +348,7 @@ try {
     await until('the message', () => asked().length === sent);
     await sleep(3_000);
     assert.equal(asked().length, sent);
+    assert.equal(helper().length, 2);
     for (const message of asked()) {
       assert.match(message, /^Check the failing build and tell me what broke\./);
       assert.doesNotMatch(message, /send it|Intent context/i);
